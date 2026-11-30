@@ -398,6 +398,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 </template>
 
 <style scoped>
+.frame-picker-button, .frame-direction { font-size:12px; }
 .frame-direction { align-self:center; color:var(--muted-foreground); }
 .frame-picker-button { display:grid; place-content:center; gap:2px; align-self:center; min-width:64px; min-height:42px; padding:0 8px; border:1px dashed var(--border); border-radius:7px; background:var(--surface-hover); color:var(--foreground); cursor:pointer; }
 .frame-picker-button:disabled { opacity:.5; cursor:default; }
