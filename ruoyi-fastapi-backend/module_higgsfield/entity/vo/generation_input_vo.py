@@ -5,7 +5,14 @@ from typing import Literal, Self
 from pydantic import Field, JsonValue, model_serializer, model_validator
 
 from module_higgsfield.entity.vo.project_workspace_vo import BigId
-from module_higgsfield.entity.vo.reference_vo import Reference, ReferenceInput
+from module_higgsfield.entity.vo.reference_vo import PromptBody, Reference, ReferenceInput
+
+
+class VideoReferenceCheck(ReferenceInput):
+    project_id: BigId
+    model_version_id: BigId
+    prompt: PromptBody = Field(default_factory=PromptBody)
+    references: list[Reference] = Field(max_length=200)
 
 
 class GenerationInput(ReferenceInput):

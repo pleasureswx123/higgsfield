@@ -2,12 +2,26 @@
 
 from typing import Literal
 
-from pydantic import Field, StrictInt, field_validator
+from pydantic import Field, StrictInt, field_validator, model_validator
 
 from module_higgsfield.entity.vo.project_workspace_vo import WorkspaceInput
 
 
+class ImageDimensions(WorkspaceInput):
+    min_edge: int = Field(ge=1)
+    max_edge: int = Field(ge=1)
+    min_ratio: float = Field(gt=0, le=1)
+    max_ratio: float = Field(ge=1, allow_inf_nan=False)
+
+    @model_validator(mode='after')
+    def ordered_edges(self):
+        if self.min_edge > self.max_edge:
+            raise ValueError('图片最短边不能超过最长边')
+        return self
+
+
 class DirectUploadPolicy(WorkspaceInput):
+    image_dimensions: ImageDimensions | None = None
     roles: list[Literal['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video']] = Field(min_length=1)
     mime_limits: dict[str, StrictInt] = Field(min_length=1)
     required_seconds: StrictInt = Field(ge=1, le=604800)

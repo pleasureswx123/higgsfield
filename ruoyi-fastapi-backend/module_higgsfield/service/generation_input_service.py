@@ -23,6 +23,7 @@ from module_higgsfield.service.model_capability_service import ModelCapabilitySe
 from module_higgsfield.service.model_catalog_service import ModelCatalogService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.reference_compile_service import ReferenceCompileService
+from module_higgsfield.service.video_reference_padding import requires_copy, upload_policy
 from module_higgsfield.service.write_service import WriteService
 
 
@@ -117,6 +118,10 @@ class GenerationInputService:
         ModelCapabilityService.references(capabilities, compiled)
         if payload.kind == 'video':
             try:
+                if compiled['media']:
+                    policy = upload_policy(row[1].gateway_alias, row[1].model_version_id)
+                    for item in compiled['media']:
+                        requires_copy(item, policy)
                 VideoPlusRequestService.video(row[1].gateway_alias, capabilities,
                     {'parameters': parameters, 'compiled': compiled},
                     {index: SecretStr('https://reference.invalid/media') for index in range(len(compiled['media']))})

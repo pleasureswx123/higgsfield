@@ -2,7 +2,7 @@ from module_higgsfield.service.stored_media_service import StoredMediaService
 from common.vo import PageModel
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
-from module_higgsfield.service.video_reference_padding import needs_padding, render_padding
+from module_higgsfield.service.video_reference_padding import prepare_image, requires_copy, upload_policy
 from module_higgsfield.dao.comment_dao import CommentDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
@@ -178,13 +178,19 @@ class AssetService:
         key, size, mime, name = file.storage_key, file.byte_size, file.mime_type, asset.asset_name
         if video_model_version and mime.startswith('image/'):
             model = await ModelCatalogDao.version(db, project_id, video_model_version)
-            if model and needs_padding(model[1].gateway_alias, 'reference_image', file.width, file.height):
-                digest = file.sha256
-                await db.rollback()
-                data, mime, _ = await run_in_threadpool(render_padding, storage or StorageService(), key, digest)
-                headers = {'Content-Length': str(len(data)), 'Cache-Control': 'no-store',
-                           'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff'}
-                return None if head else iter((data,)), headers, mime, 200
+            if model:
+                policy = upload_policy(model[1].gateway_alias, video_model_version)
+                role = next((role for role in policy.roles if role != 'reference_video'), 'reference_image')
+                item = dict(mediaType='image', mediaRole=role, width=file.width, height=file.height,
+                            sha256=file.sha256, byteSize=size, mimeType=mime)
+                if requires_copy(item, policy) or not (file.width and file.height):
+                    await db.rollback()
+                    rendered = await run_in_threadpool(prepare_image, storage or StorageService(), key, item, policy)
+                    if rendered:
+                        data, mime, _ = rendered
+                        headers = {'Content-Length': str(len(data)), 'Cache-Control': 'no-store',
+                                   'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff'}
+                        return None if head else iter((data,)), headers, mime, 200
         async def record_download(byte_range):
             try:
                 # 打开文件期间事务已释放，发送前重新校验撤权及回收状态。

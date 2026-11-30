@@ -6,7 +6,8 @@ from common.aspect.pre_auth import PreAuthDependency
 from common.router import APIRouterPro
 from module_higgsfield.controller.project_workspace_controller import Db, Key, ProjectId, User, mutation_response
 from module_higgsfield.entity.vo.generation_action_vo import GenerationCancel, GenerationRetryArchive
-from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
+from module_higgsfield.entity.vo.generation_input_vo import GenerationInput, VideoReferenceCheck
+from module_higgsfield.service.video_reference_check_service import VideoReferenceCheckService
 from module_higgsfield.entity.vo.generation_query_vo import GenerationQuery, GenerationActivityQuery
 from module_higgsfield.service.generation_activity_service import GenerationActivityService
 from module_higgsfield.service.generation_accept_service import GenerationAcceptService
@@ -22,6 +23,11 @@ from utils.response_util import ResponseUtil
 generation_controller = APIRouterPro(
     prefix='/api/v1', tags=['制作平台-生成任务'], order_num=87, dependencies=[PreAuthDependency()]
 )
+
+
+@generation_controller.post('/generations/check-video-references', summary='只读检查视频参考素材及可适配性')
+async def check_video_references(request: Request, payload: VideoReferenceCheck, db: Db, user: User):
+    return ResponseUtil.success(data=await VideoReferenceCheckService.check(db, user, payload))
 
 
 @generation_controller.post('/generations/validate', summary='检查生成可受理性，不预占或发起消费')

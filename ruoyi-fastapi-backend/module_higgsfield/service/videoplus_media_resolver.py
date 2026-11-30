@@ -1,7 +1,6 @@
 """将固定平台文件上传为短期外部地址，不把NAS路径发送给供应商。"""
 
 import asyncio
-import os
 from io import BytesIO
 
 from pydantic import SecretStr
@@ -10,7 +9,6 @@ from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.model_dao import ModelDao
 from module_higgsfield.dao.provider_upload_dao import ProviderUploadDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
-from module_higgsfield.entity.vo.provider_media_policy_vo import DirectUploadPolicy
 from module_higgsfield.service.videoplus_asset_response_service import VideoPlusAssetResponseService
 from module_higgsfield.entity.vo.provider_media_policy_vo import ProviderMediaPolicies
 from module_higgsfield.service.credential_crypto_service import CredentialCryptoService
@@ -26,7 +24,7 @@ from module_higgsfield.service.provider_upload_stream import ProviderUploadStrea
 from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.write_service import WriteService
-from module_higgsfield.service.video_reference_padding import needs_padding, render_padding
+from module_higgsfield.service.video_reference_padding import prepare_image, requires_copy, upload_policy
 
 
 class VideoPlusMediaResolver:
@@ -40,14 +38,6 @@ class VideoPlusMediaResolver:
         self.credentials, self.policies, self.storage = credential_crypto, policies, storage
         self.crypto = ProviderUploadCryptoService(credential_crypto.keyring)
 
-    def configured(self) -> ProviderMediaPolicies:
-        if self.policies is not None:
-            return self.policies
-        try:
-            return ProviderMediaPolicies.model_validate_json(os.environ['HF_PROVIDER_MEDIA_POLICY'])
-        except (KeyError, ValueError):
-            WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_MISSING', '未配置已核实的供应商媒体直传策略')
-
     async def __call__(self, context: JobExecutionContext, compiled: dict) -> dict[int, SecretStr]:
         async with context.sessions() as db:
             job, _ = await JobLeaseService.guard(db, context.lease)
@@ -55,33 +45,27 @@ class VideoPlusMediaResolver:
                 WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '媒体清单与固定任务快照不一致')
             model = await ModelDao.version(db, job.model_version_id)
             alias = model.gateway_alias
-            if self.policies is None and (alias.startswith(('mm-eva-sd-', 'mm-nova-sd-')) or alias == 'mm-h3'):
-                policy = DirectUploadPolicy(roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video'],
-                    mimeLimits={**{mime: 20_000_000 for mime in ['image/jpeg', 'image/png', 'image/webp', 'image/gif']},
-                                **{mime: 500_000_000 for mime in ['video/mp4', 'video/quicktime', 'video/webm']}},
-                    requiredSeconds=3600, evidenceRef='供应商上传接口：图片20MB、视频500MB，URL有效期24小时')
-            else:
-                policy = self.configured().model_versions.get(str(job.model_version_id))
-            if policy is None:
-                WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_MISSING', '该模型版本未核实直传引用策略')
+            policy = upload_policy(alias, job.model_version_id, self.policies)
         media = compiled['media']
         for item in media:
-            limit = policy.mime_limits.get(item['mimeType'])
-            if item['mediaRole'] not in policy.roles or limit is None or not 0 < int(item['byteSize']) <= limit:
-                WorkspaceService.conflict('PROVIDER_MEDIA_UNSUPPORTED', '引用角色、类型或大小不符合已核实的直传策略')
+            try:
+                requires_copy(item, policy)
+            except ValueError as error:
+                WorkspaceService.conflict('PROVIDER_MEDIA_UNSUPPORTED', str(error))
         storage = self.storage or StorageService()
         identities, registered = {}, set()
         project = 'eva' if alias.startswith('mm-eva-') else 'nova'
         for item in media:
             padded = None
-            if needs_padding(alias, item['mediaRole'], item.get('width'), item.get('height')):
+            if item['mediaType'] == 'image' and (requires_copy(item, policy) or
+                    policy.image_dimensions and not (item.get('width') and item.get('height'))):
                 async with context.sessions() as db:
                     await JobLeaseService.guard(db, context.lease)
                     file = await AssetDao.file(db, int(item['fileId']))
                     if file is None or file.state != '1' or file.sha256 != item['sha256']:
                         WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '参考图与固定版本不一致')
                     source_key = file.storage_key
-                padded = await asyncio.to_thread(render_padding, storage, source_key, item['sha256'])
+                padded = await asyncio.to_thread(prepare_image, storage, source_key, item, policy)
             async with context.sessions() as db:
                 prepared = await ProviderUploadService.begin(
                     db,

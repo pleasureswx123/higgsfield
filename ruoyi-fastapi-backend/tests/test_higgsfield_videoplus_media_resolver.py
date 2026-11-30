@@ -18,6 +18,8 @@ from module_higgsfield.service.storage_service import StoragePolicy, StorageServ
 from module_higgsfield.service.videoplus_media_resolver import VideoPlusMediaResolver
 from module_higgsfield.service.videoplus_submit_handler import VideoPlusSubmitHandler
 from module_higgsfield.service.asset_service import AssetService
+from module_higgsfield.entity.vo.generation_input_vo import VideoReferenceCheck
+from module_higgsfield.service.video_reference_check_service import VideoReferenceCheckService
 from tests import test_higgsfield_provider_upload_service as uploads
 
 
@@ -31,8 +33,10 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         await uploads.ProviderUploadServiceTests.asyncSetUp(self)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.storage = StorageService(StoragePolicy(self.temporary.name, 'local-test', '', 100000, 100000))
-        self.data = b'test-image-bytes'
+        self.storage = StorageService(StoragePolicy(self.temporary.name, 'local-test', '', 100000, 1000000))
+        source = BytesIO()
+        Image.new('RGB', (400, 400), 'blue').save(source, 'PNG')
+        self.data = source.getvalue()
         self.key = 'media/' + 'a' * 32
         await asyncio.to_thread(self.write_source)
         self.requests, self.errors = [], []
@@ -299,6 +303,36 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             self.assertEqual(await db.scalar(text('SELECT orchestration_state FROM hf_creation_job')), '4')
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_provider_call')), 2)
+
+    async def test_preflight_small_frame_and_corrupt_original(self):
+        stream = BytesIO()
+        Image.new('RGB', (200, 200), 'red').save(stream, 'PNG')
+        raw = stream.getvalue()
+        payload = VideoReferenceCheck(projectId=str(self.project_id), modelVersionId=str(self.model_version_id),
+            references=[dict(referenceKey='1', assetVersionId=str(self.asset_version_id), mediaRole='first_frame', ordinal=0)])
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5'"))
+            for data in (raw, b'broken'):
+                key = 'media/' + ('c' if data == raw else 'd') * 32
+                with self.storage.open_key(key, write=True) as file:
+                    file.write(data)
+                await db.execute(text('UPDATE hf_stored_file SET width=200,height=200,sha256=:d,byte_size=:n,storage_key=:k'),
+                                 {'d': hashlib.sha256(data).hexdigest(), 'n': len(data), 'k': key})
+                await db.commit()
+                result = await VideoReferenceCheckService.check(db, self.owner, payload, self.storage)
+                if data == raw:
+                    self.assertEqual(result['issues'], [])
+                    self.assertEqual(len(result['adapted']), 1)
+                    preview, _, _, _ = await AssetService.media(db, self.owner, self.asset_version_id,
+                        video_model_version=int(self.model_version_id), storage=self.storage)
+                    with Image.open(BytesIO(b''.join(preview))) as frame:
+                        self.assertEqual(frame.size, (300, 300))
+                    with self.storage.open_key(key) as file:
+                        self.assertEqual(file.read(), raw)
+                else:
+                    self.assertIn('无法安全解码', result['issues'][0])
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_provider_call')), 0)
+        self.assertEqual(self.requests, [])
 
     async def test_padded_frame_preview_matches_uploaded_bytes(self):
         source = BytesIO()

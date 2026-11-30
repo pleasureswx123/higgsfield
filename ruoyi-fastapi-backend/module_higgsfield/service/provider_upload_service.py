@@ -103,6 +103,7 @@ class ProviderUploadService:
                     WorkspaceService.conflict('ASSET_RENEWAL_EXHAUSTED', '人物素材刷新后再次明确失效，已停止自动重新注册')
                 registered = await ProviderUploadDao.registration(
                     db, asset_version_id, account.account_id, version.credential_version_id, registration_project,
+                    rendition=padded_upload[0] if padded_upload else None,
                 )
                 if registered:
                     call = await ProviderCallDao.get(db, registered.provider_call_id)

@@ -1,36 +1,141 @@
-"""视频参考图预览与供应商上传共用的无裁剪补边。"""
+"""视频参考图的直传规则、只读检查和提交副本，预览与工作器共用。"""
 
+import math
+import os
 from hashlib import file_digest, sha256
 from io import BytesIO
 
 from PIL import Image, ImageOps
 
+from module_higgsfield.entity.vo.provider_media_policy_vo import (
+    DirectUploadPolicy,
+    ImageDimensions,
+    ProviderMediaPolicies,
+)
+from module_higgsfield.service.project_workspace_service import WorkspaceService
 
-def needs_padding(alias, role, width, height):
-    if alias != 'mm-eva-sd-2.5' or role not in {'reference_image', 'first_frame', 'last_frame'}:
+SD_MODELS = {
+    f'mm-{site}-sd-{version}{tier}' for site in ('eva', 'nova') for version in ('2.0', '2.5') for tier in ('', '-fast')
+}
+SD_DIMENSIONS = ImageDimensions(minEdge=300, maxEdge=6000, minRatio=0.4, maxRatio=2.5)
+
+
+def upload_policy(alias, version_id, configured=None):
+    if configured is None and os.environ.get('HF_PROVIDER_MEDIA_POLICY'):
+        try:
+            configured = ProviderMediaPolicies.model_validate_json(os.environ['HF_PROVIDER_MEDIA_POLICY'])
+        except ValueError:
+            WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_INVALID', '此模型的素材上传配置有误，请联系管理员')
+    policy = configured.model_versions.get(str(version_id)) if configured else None
+    if policy is None and (alias in SD_MODELS or alias == 'mm-h3'):
+        return DirectUploadPolicy(
+            roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video'],
+            imageDimensions=SD_DIMENSIONS if alias in SD_MODELS else None,
+            mimeLimits={
+                **{mime: 20_000_000 for mime in ('image/png', 'image/jpeg', 'image/webp', 'image/gif')},
+                **{mime: 500_000_000 for mime in ('video/mp4', 'video/quicktime', 'video/webm')},
+            },
+            requiredSeconds=3600,
+            evidenceRef='网关上传限制及对应 Seedance 版本的输入图片规格',
+        )
+    if policy is None:
+        WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_MISSING', '此模型版本缺少素材上传规则，请联系管理员')
+    if alias in SD_MODELS and policy.image_dimensions is None:
+        return policy.model_copy(update={'image_dimensions': SD_DIMENSIONS})
+    return policy
+
+
+def check_image_roles(alias, media):
+    roles = [item['mediaRole'] for item in media]
+    if alias in SD_MODELS or alias == 'mm-h3':
+        if sum(role in ('reference_image', 'reference_person') for role in roles) > 9:
+            raise ValueError('普通参考图和人物参考图合计最多 9 张，请减少参考图')
+    if alias == 'mm-h3' and set(roles) & {'first_frame', 'last_frame'} and set(roles) - {'first_frame', 'last_frame'}:
+        raise ValueError('H3 的首尾帧与普通参考素材不能混用，请选择一种模式')
+
+
+def requires_copy(item, policy):
+    mime = item['mimeType']
+    limit = policy.mime_limits.get(mime, 0)
+    if item['mediaRole'] not in policy.roles:
+        raise ValueError('模型上传通道不支持此引用角色，请更换素材用途')
+    size = int(item['byteSize'])
+    if size <= 0:
+        raise ValueError('素材为空，请重新上传')
+    if item['mediaType'] != 'image':
+        if size > limit:
+            raise ValueError('视频格式或文件大小超出模型上传范围，请更换参考视频')
         return False
-    return bool(width and height and (2 * height > 5 * width or 2 * width > 5 * height))
+    rule = policy.image_dimensions
+    w, h = item.get('width'), item.get('height')
+    transform = size > limit or (
+        rule
+        and w
+        and h
+        and (min(w, h) < rule.min_edge or max(w, h) > rule.max_edge or not rule.min_ratio <= w / h <= rule.max_ratio)
+    )
+    if transform and not any(k in policy.mime_limits for k in ('image/png', 'image/jpeg', 'image/webp')):
+        raise ValueError('模型没有可用于自动转换的图片格式，请更换图片或联系管理员')
+    return bool(transform)
 
 
-def render_padding(storage, key, expected_sha, *, max_bytes=20_000_000):
-    """只读原件，居中保留完整构图；优先无损 PNG，必要时使用 JPEG。"""
+def prepare_image(storage, key, item, policy, *, inspect_original=False):
+    """对旧记录从原件补读尺寸；检查时验证来源及解码，始终只写内存。"""
+    transform = requires_copy(item, policy)
+    if (
+        not inspect_original
+        and not transform
+        and (item.get('width') and item.get('height') or not policy.image_dimensions)
+    ):
+        return None
     with storage.open_key(key) as source:
-        if file_digest(source, 'sha256').hexdigest() != expected_sha:
-            raise ValueError('参考图内容与固定版本不一致')
+        if file_digest(source, 'sha256').hexdigest() != item['sha256']:
+            raise ValueError('原文件与素材版本不一致，请重新上传')
         source.seek(0)
-        with Image.open(source) as original:
-            if original.width * original.height > storage.policy.max_pixels or getattr(original, 'n_frames', 1) != 1:
-                raise ValueError('参考图像素或帧数超出处理范围')
-            picture = ImageOps.exif_transpose(original).convert('RGBA')
-    picture.thumbnail((6000, 6000), Image.Resampling.LANCZOS)
-    w, h = picture.size
-    size = (max(w, 300, (2 * h + 4) // 5), max(h, 300, (2 * w + 4) // 5))
+        try:
+            with Image.open(source) as original:
+                if (
+                    getattr(original, 'n_frames', 1) != 1
+                    or original.width * original.height > storage.policy.max_pixels
+                ):
+                    raise ValueError('仅能处理平台像素上限内的单帧图片，请更换静态图片')
+                transform = requires_copy(dict(item, width=original.width, height=original.height), policy)
+                if not transform:
+                    if inspect_original:
+                        original.load()
+                    return None
+                picture = ImageOps.exif_transpose(original).convert('RGBA')
+        except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise ValueError('图片无法安全解码，请重新上传有效的静态图片') from exc
+    rule = policy.image_dimensions
+    if rule:
+        picture.thumbnail((rule.max_edge, rule.max_edge), Image.Resampling.LANCZOS)
+        w, h = picture.size
+        if max(w, h) < rule.min_edge:
+            scale = rule.min_edge / max(w, h)
+            picture = picture.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)
+        w, h = picture.size
+        size = (
+            max(w, rule.min_edge, math.ceil(h * rule.min_ratio)),
+            max(h, rule.min_edge, math.ceil(w / rule.max_ratio)),
+        )
+    else:
+        size = picture.size
+    if math.prod(size) > storage.policy.max_pixels:
+        raise ValueError('适配后的画布超出平台像素上限，请降低原图分辨率')
     canvas = Image.new('RGB', size, 'black')
-    canvas.paste(picture, ((size[0] - w) // 2, (size[1] - h) // 2), picture)
-    for fmt, mime, options in [('PNG', 'image/png', {}), ('JPEG', 'image/jpeg', {'quality': 90})]:
+    canvas.paste(picture, ((size[0] - picture.width) // 2, (size[1] - picture.height) // 2), picture)
+    for fmt, mime, options in [
+        ('PNG', 'image/png', {}),
+        ('JPEG', 'image/jpeg', {'quality': 90}),
+        ('WEBP', 'image/webp', {'quality': 85}),
+        ('JPEG', 'image/jpeg', {'quality': 70}),
+    ]:
+        if mime not in policy.mime_limits:
+            continue
         stream = BytesIO()
         canvas.save(stream, format=fmt, **options)
-        if stream.tell() <= max_bytes:
+        if stream.tell() <= policy.mime_limits[mime]:
             data = stream.getvalue()
             return data, mime, sha256(data).hexdigest()
-    raise ValueError('补边后文件超过供应商上传大小限制')
+    raise ValueError('自动压缩后仍超过模型上传大小限制，请换用较小的图片')

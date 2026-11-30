@@ -5,6 +5,7 @@ import re
 from pydantic import SecretStr
 
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
+from module_higgsfield.service.video_reference_padding import check_image_roles
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from utils.output_source_util import validate_output_source
 
@@ -47,10 +48,8 @@ class VideoPlusRequestService:
         ModelCapabilityService.references(capabilities, compiled)
         urls = media_urls or {}
         media = compiled['media']
+        check_image_roles(gateway_alias, media)
         if gateway_alias == 'mm-h3':
-            roles = {item['mediaRole'] for item in media}
-            if roles & {'first_frame', 'last_frame'} and roles & {'reference_image', 'reference_video', 'reference_audio', 'reference_person'}:
-                raise ValueError('H3 首尾帧与参考素材模式不能混用')
             if not media and parameters.get('ratio') == 'adaptive':
                 raise ValueError('H3 文生视频必须选择具体比例')
         if set(urls) != set(range(len(media))):
@@ -58,11 +57,6 @@ class VideoPlusRequestService:
         labels, counters, contents = {}, {}, []
         for ordinal, item in enumerate(media):
             kind, role = item['mediaType'], item['mediaRole']
-            if gateway_alias == 'mm-eva-sd-2.5' and role == 'reference_person':
-                width, height = item.get('width'), item.get('height')
-                if width and height and not 39 * height <= 100 * width <= 250 * height:
-                    raise ValueError(f'第 {ordinal + 1} 项参考素材的图片尺寸为 {width}×{height}，'
-                                     '请裁剪或补边至宽高比 0.39～2.50 后再提交。')
             if item['ordinal'] != ordinal or role not in MEDIA_ROLES.get(kind, set()):
                 raise ValueError('引用顺序或媒体角色不受当前适配器支持')
             url = urls[ordinal].get_secret_value()

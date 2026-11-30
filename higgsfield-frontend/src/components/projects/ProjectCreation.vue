@@ -24,6 +24,7 @@ import { removePromptReference } from '@/utils/promptEditorDocument'
 import GenerationDetail from './GenerationDetail.vue'
 import type { GenerationActivityState } from '@/composables/useGenerationActivity'
 import { useCreationProgress } from '@/composables/useCreationProgress'
+import { useVideoReferenceCheck } from '@/composables/useVideoReferenceCheck'
 import { useGenerationSubmit } from '@/composables/useGenerationSubmit'
 const props = defineProps<{ projectId: string; activity: GenerationActivityState; initialPrompt?: string; initialKind?: 'image' | 'video'; dock?: boolean; landing?: boolean; emptyFolder?: boolean; projectName?: string; canCreateFolder?: boolean; currentFolder?: string | null }>()
 const emit = defineEmits<{ assetsChanged: [folders: (string | null)[]]; foldersChanged: [] }>()
@@ -85,6 +86,11 @@ watch([() => props.currentFolder, folderId, opening, draftLocked], () => {
 }, { flush: 'post', immediate: true })
 watch(draftsOpen, open => { if (open) void loadDrafts() })
 const imageReferences = computed(() => references.value.filter(item => item.mediaRole !== 'reference_video').sort((a, b) => Number(Boolean(a.elementRevisionId)) - Number(Boolean(b.elementRevisionId))))
+const referenceCheck = useVideoReferenceCheck(() => {
+  if (kind.value !== 'video' || !selected.value || !imageReferences.value.length) return
+  return { projectId: props.projectId, modelVersionId: selected.value.versionId, references: references.value }
+})
+const generationBlock = computed(() => referenceCheck.block.value || generationLocationBlock.value)
 const videoReference = computed(() => references.value.find(item => item.mediaRole === 'reference_video'))
 function removeSelected(item: DraftReference) {
   if (draftLocked.value || opening.value || generation.locked.value) return
@@ -192,10 +198,10 @@ watch(() => [latestSubmitted.value, generation.sameAsAccepted.value, draftLocked
 const generationBusy = computed(() => Boolean(submissionFeedback.value?.busy))
 const buttonLabel = computed(() => generation.submitting.value ? '保存任务…' : generation.checking.value || generation.generating.value ? '检查参数…' : submissionFeedback.value?.label)
 async function checkGeneration() {
-  if (generationLocationBlock.value || draftLocked.value || generationBusy.value || generation.sameAsAccepted.value) return
+  if (generationBlock.value || draftLocked.value || generationBusy.value || generation.sameAsAccepted.value) return
   if (elementTarget.requested.value && (!elementTarget.target.value || kind.value !== 'image'))
     return
-  if (!(await formRef.value?.validate().catch(() => false)) || draftLocked.value || generationLocationBlock.value) return
+  if (!(await formRef.value?.validate().catch(() => false)) || draftLocked.value || generationBlock.value) return
   if (props.currentFolder) folderId.value = props.currentFolder
   await generation.generate()
 }
@@ -229,7 +235,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" @submit.prevent>
     <ElFormItem prop="prompt">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
-      :generation-block="generationLocationBlock" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :parameters="parameters" :reference-count="references.length" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+      :generation-block="generationBlock" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :parameters="parameters" :reference-count="references.length" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
       @kind="changeKind" @model="choose" @parameter="setParameter" @reference="(source, anchor) => referencePicker?.show(source, anchor)"
@@ -243,7 +249,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         <button type="button" class="creation-history-toggle" title="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen"><IconHistory :size="16" /></button>
       </template>
       <template v-if="imageReferences.length" #images>
-        <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' && item.mediaRole !== 'reference_person' ? selected.versionId : undefined" v-for="item in imageReferences" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
+        <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-for="item in imageReferences" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
       </template>
       <template v-if="videoReference" #video="{ label }">
         <SelectedReference :project-id="projectId" :item="videoReference" video :label="label" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(videoReference.referenceKey)" @remove="removeSelected(videoReference)" @edit="anchor => referencePicker?.show('asset', anchor)" />
@@ -252,6 +258,12 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     </ElFormItem>
     </ElForm>
     <div class="composer-notices">
+    <p v-if="referenceCheck.error.value" class="compact-notice project-error" role="alert">
+      {{ referenceCheck.error.value }} <button type="button" @click="referenceCheck.retry">重新检查</button>
+    </p>
+    <p v-else-if="referenceCheck.block.value || referenceCheck.notice.value" class="compact-notice" role="status">
+      {{ referenceCheck.block.value || referenceCheck.notice.value }}
+    </p>
     <p v-if="autoSaveError" class="compact-notice" role="alert">
       自动保存失败，内容仍保留
       <button type="button" :disabled="saving" @click="save(true)">{{ saving ? '正在重试…' : '重试保存' }}</button>
