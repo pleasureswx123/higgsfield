@@ -26,6 +26,7 @@ const props = withDefaults(defineProps<{
   jobLabel?: string
   jobSpinning?: boolean
   activeTask?: boolean
+  creationMethod?: "free" | "frames"
   frameRatioLocked?: boolean
   referenceCount?: number
   estimate?: string
@@ -35,6 +36,7 @@ const emit = defineEmits<{
   kind: [kind: 'image' | 'video']
   model: [versionId: string]
   parameter: [name: string, value: Scalar | undefined]
+  method: [value: 'free' | 'frames']
   project: []
   reference: [source: 'asset' | 'element', anchor: HTMLElement]
   more: []
@@ -211,6 +213,11 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         <div class="composer-tool-strip">
           <div ref="toolRow" class="composer-tool-row">
           <div class="composer-tool-content">
+          <StudioPopover v-if="creationMethod" placement="top-start" :width="174" :visible="menu === 'method'" :disabled="disabled" @update:visible="menu = $event ? 'method' : ''" popper-class="creation-control-popover">
+            <template #reference><button type="button" class="composer-tool" :disabled="disabled" :aria-label="'创作方式：' + (creationMethod === 'frames' ? '首尾帧' : '自由创作')" title="创作方式"><IconLayoutColumns :size="16" />{{ creationMethod === 'frames' ? '首尾帧' : '自由创作' }} ▾</button></template>
+            <span class="parameter-label">创作方式</span>
+            <div class="parameter-options"><button v-for="option in (['free', 'frames'] as const)" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ option === 'frames' ? '首尾帧' : '自由创作' }}</button></div>
+          </StudioPopover>
           <template v-for="[name, rule] in quickParameters" :key="name">
             <div v-if="isBatch(name, rule)" class="composer-batch" aria-label="生成数量">
               <button type="button" aria-label="减少生成数量" :disabled="disabled || batchValue(name, rule) <= batchMin(rule)" @click="stepBatch(name, rule, -1)">−</button>
@@ -242,7 +249,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         </div>
         </div>
       </div>
-      <slot name="video" :label="referenceVideoLabel"><button v-if="kind === 'video'" type="button" class="composer-video-reference" :disabled="disabled" aria-label="添加参考视频" @click="reference('asset', $event)"><IconPlus :size="18" /><span>{{ referenceVideoLabel }}</span></button></slot>
+      <slot v-if="creationMethod !== 'frames'" name="video" :label="referenceVideoLabel"><button v-if="kind === 'video'" type="button" class="composer-video-reference" :disabled="disabled" aria-label="添加参考视频" @click="reference('asset', $event)"><IconPlus :size="18" /><span>{{ referenceVideoLabel }}</span></button></slot>
       <button type="button" class="composer-generate" :title="generationBlock || (activeTask ? '本次内容已提交，请修改创作内容后再生成' : undefined)" :aria-busy="checking || jobBusy" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
         <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : '生成' }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
       </button>

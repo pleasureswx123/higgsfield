@@ -946,3 +946,31 @@ test('后台保存期间可继续修改参数，迟到保存不能覆盖新输�
   assert.equal(state.dirty.value, true)
   hooks.unmount()
 })
+
+test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿按角色恢复', async () => {
+  const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useVideoCreationMethod.ts'), 'utf8')
+  const exported = {}
+  runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: exported, require: () => vue })
+  const model = vue.ref({ versionId: '3', videoReferenceMode: { adaptiveFrameRatio: true },
+    referenceRules: { roles: { reference_image: { maxCount: 9 }, first_frame: { maxCount: 1 }, last_frame: { maxCount: 1 } } } })
+  const references = vue.ref([{ referenceKey: '1', assetVersionId: '10', mediaRole: 'reference_image' }])
+  const prompt = vue.ref({ content: [{ type: 'paragraph', content: [{ type: 'text', text: '镜头推进 @分镜 ' }, { type: 'mention', referenceKey: '1' }] }] })
+  const state = exported.useVideoCreationMethod(model, references, prompt)
+  assert.equal(state.method.value, 'free')
+  assert.equal(state.inputModel.value.referenceRules.roles.first_frame, undefined)
+  state.switchMethod('frames')
+  assert.equal(references.value.length, 0)
+  assert.equal(prompt.value.content[0].content.length, 1)
+  references.value = [{ referenceKey: '1', assetVersionId: '20', mediaRole: 'first_frame' }]
+  state.switchMethod('free')
+  assert.equal(prompt.value.content[0].content[1].referenceKey, '1')
+  assert.equal(references.value[0].assetVersionId, '10')
+  state.switchMethod('frames')
+  assert.equal(references.value[0].assetVersionId, '20')
+  state.reset()
+  assert.equal(state.method.value, 'frames')
+  state.switchMethod('free')
+  assert.equal(references.value.length, 0)
+})
