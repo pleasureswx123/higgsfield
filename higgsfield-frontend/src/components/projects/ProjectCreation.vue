@@ -243,7 +243,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         <button type="button" class="creation-history-toggle" title="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen"><IconHistory :size="16" /></button>
       </template>
       <template v-if="imageReferences.length" #images>
-        <SelectedReference :project-id="projectId" v-for="item in imageReferences" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
+        <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' && item.mediaRole !== 'reference_person' ? selected.versionId : undefined" v-for="item in imageReferences" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
       </template>
       <template v-if="videoReference" #video="{ label }">
         <SelectedReference :project-id="projectId" :item="videoReference" video :label="label" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(videoReference.referenceKey)" @remove="removeSelected(videoReference)" @edit="anchor => referencePicker?.show('asset', anchor)" />

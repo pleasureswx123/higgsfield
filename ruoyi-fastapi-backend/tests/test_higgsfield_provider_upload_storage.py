@@ -40,6 +40,10 @@ class ProviderUploadStorageTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self) -> None:
         await storage.JobStorageTests.asyncSetUp(self)
+        spec = importlib.util.spec_from_file_location('call_storage', MIGRATION_PATH.with_name('20261027_35_provider_calls.py'))
+        self.migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.migration)
+        await self.migrate('upgrade')
         spec = importlib.util.spec_from_file_location(
             'provider_upload_storage',
             MIGRATION_PATH,
@@ -67,12 +71,16 @@ class ProviderUploadStorageTests(unittest.IsolatedAsyncioTestCase):
     async def test_scope_expiry_and_duplicate_call_constraints(self) -> None:
         until = self.now + timedelta(hours=1)
         async with self.sessions() as db:
+            await db.execute(text("""INSERT INTO hf_provider_call
+                (call_id,job_id,account_id,credential_version_id,operation,request_hash,request_metadata,create_time,update_time)
+                VALUES (4,1,2,3,'upload',repeat('a',64),'{}',now(),now())"""))
             row = await ProviderUploadDao.add(
                 db, self.values(state='1', url_ciphertext=b'envelope', expires_time=until)
             )
             self.assertEqual(
                 (await ProviderUploadDao.reusable(db, 1, 2, 3, self.now)).provider_upload_id, row.provider_upload_id
             )
+            self.assertIsNone(await ProviderUploadDao.reusable(db, 1, 2, 3, self.now, rendition='padded'))
             for scope in ((2, 2, 3, self.now), (1, 3, 3, self.now), (1, 2, 4, self.now), (1, 2, 3, until)):
                 self.assertIsNone(await ProviderUploadDao.reusable(db, *scope))
             with self.assertRaises(IntegrityError):

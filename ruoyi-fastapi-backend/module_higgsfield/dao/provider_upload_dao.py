@@ -26,11 +26,12 @@ class ProviderUploadDao:
 
     @staticmethod
     async def unresolved(
-        db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int
+        db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int, *, rendition=None
     ) -> HfProviderUpload | None:
         return await db.scalar(
-            select(HfProviderUpload)
+            select(HfProviderUpload).join(HfProviderCall, HfProviderUpload.provider_call_id == HfProviderCall.call_id)
             .where(
+                HfProviderCall.request_metadata['rendition'].astext == rendition,
                 HfProviderUpload.asset_version_id == asset_version_id,
                 HfProviderUpload.account_id == account_id,
                 HfProviderUpload.credential_version_id == credential_version_id,
@@ -50,11 +51,12 @@ class ProviderUploadDao:
 
     @staticmethod
     async def reusable(
-        db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int, required_until: datetime
+        db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int, required_until: datetime, *, rendition=None
     ) -> HfProviderUpload | None:
         return await db.scalar(
-            select(HfProviderUpload)
+            select(HfProviderUpload).join(HfProviderCall, HfProviderUpload.provider_call_id == HfProviderCall.call_id)
             .where(
+                HfProviderCall.request_metadata['rendition'].astext == rendition,
                 HfProviderUpload.asset_version_id == asset_version_id,
                 HfProviderUpload.account_id == account_id,
                 HfProviderUpload.credential_version_id == credential_version_id,

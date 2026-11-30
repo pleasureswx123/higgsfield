@@ -1,6 +1,8 @@
 """将固定平台文件上传为短期外部地址，不把NAS路径发送给供应商。"""
 
+import asyncio
 import os
+from io import BytesIO
 
 from pydantic import SecretStr
 
@@ -24,6 +26,7 @@ from module_higgsfield.service.provider_upload_stream import ProviderUploadStrea
 from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.write_service import WriteService
+from module_higgsfield.service.video_reference_padding import needs_padding, render_padding
 
 
 class VideoPlusMediaResolver:
@@ -70,6 +73,15 @@ class VideoPlusMediaResolver:
         identities, registered = {}, set()
         project = 'eva' if alias.startswith('mm-eva-') else 'nova'
         for item in media:
+            padded = None
+            if needs_padding(alias, item['mediaRole'], item.get('width'), item.get('height')):
+                async with context.sessions() as db:
+                    await JobLeaseService.guard(db, context.lease)
+                    file = await AssetDao.file(db, int(item['fileId']))
+                    if file is None or file.state != '1' or file.sha256 != item['sha256']:
+                        WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '参考图与固定版本不一致')
+                    source_key = file.storage_key
+                padded = await asyncio.to_thread(render_padding, storage, source_key, item['sha256'])
             async with context.sessions() as db:
                 prepared = await ProviderUploadService.begin(
                     db,
@@ -78,6 +90,7 @@ class VideoPlusMediaResolver:
                     required_seconds=policy.required_seconds,
                     crypto=self.crypto,
                     registration_project=project if item['mediaRole'] == 'reference_person' else None,
+                    padded_upload=(padded[2], len(padded[0]), padded[1]) if padded else None,
                 )
             if prepared.status == 'upload':
                 async with context.sessions() as db:
@@ -90,12 +103,12 @@ class VideoPlusMediaResolver:
                     transport = ProviderHttpService.from_versions(config, version, crypto=self.credentials)
                 async with open_source(storage, key) as handle:
                     upload = ProviderUploadStream(
-                        handle,
+                        BytesIO(padded[0]) if padded else handle,
                         file_name='reference-' + str(item['fileId']),
-                        mime_type=item['mimeType'],
-                        byte_size=int(item['byteSize']),
-                        sha256=item['sha256'],
-                        max_bytes=policy.mime_limits[item['mimeType']],
+                        mime_type=padded[1] if padded else item['mimeType'],
+                        byte_size=len(padded[0]) if padded else int(item['byteSize']),
+                        sha256=padded[2] if padded else item['sha256'],
+                        max_bytes=policy.mime_limits[padded[1] if padded else item['mimeType']],
                     )
                     ProviderExchangeService.bind(transport, context, prepared.call_id)
                     result = await transport.upload(upload)

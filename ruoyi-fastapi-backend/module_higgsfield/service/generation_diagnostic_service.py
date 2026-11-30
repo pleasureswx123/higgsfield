@@ -40,7 +40,7 @@ class GenerationDiagnosticService:
                 if call.business_code == 'INPUT_REAL_PERSON_REJECTED':
                     code, message = 'INPUT_REAL_PERSON_REJECTED', '供应商认为输入图片可能包含真人，已拒绝本次生成。请核对该模型的人物素材要求，或改用符合要求的素材后再提交。'
                 elif call.business_code == 'INPUT_IMAGE_ASPECT_RATIO':
-                    code, message = call.business_code, '参考图片宽高比超出模型范围。请裁剪或补边至 0.39～2.50，替换图片后再提交。'
+                    code, message = call.business_code, '供应商拒绝了本次提交的图片比例。新提交的普通参考图、首帧和尾帧会自动补边。'
                 elif call.http_status in {401, 403}:
                     code, message = 'SUBMISSION_AUTH_REJECTED', '供应商在提交阶段拒绝了身份或访问授权，请管理员核查接入配置。'
                 elif call.http_status == 429:

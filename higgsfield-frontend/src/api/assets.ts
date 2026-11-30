@@ -196,9 +196,11 @@ export const readMedia = (
   download: boolean,
   signal: AbortSignal,
   progress: (loaded: number) => void,
+  videoModelVersion?: string,
 ) =>
   requestBlob({
     url: `/api/v1/asset-versions/${versionId}/${download ? 'download' : 'preview'}`,
+    params: videoModelVersion ? { videoModelVersion } : undefined,
     signal,
     timeout: 120000,
     onDownloadProgress: (event) => progress(event.loaded),

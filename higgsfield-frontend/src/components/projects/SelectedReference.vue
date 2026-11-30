@@ -6,9 +6,10 @@ import { useReferencePreview } from '@/composables/useReferencePreview'
 import type { DraftReference } from '@/api/creation'
 import ReferenceThumbnail from './ReferenceThumbnail.vue'
 import { useReferenceName } from '@/composables/useReferenceName'
-const props = defineProps<{ item: DraftReference; projectId: string; disabled: boolean; protected: boolean; video?: boolean; label?: string }>()
+const props = defineProps<{ item: DraftReference; projectId: string; disabled: boolean; protected: boolean; video?: boolean; label?: string; videoModelVersion?: string }>()
 const emit = defineEmits<{ remove: []; edit: [anchor: HTMLElement] }>()
-const preview = useReferencePreview(() => !props.disabled)
+const preview = useReferencePreview(() => !props.disabled, () => props.videoModelVersion)
+const frameLabel = () => props.item.mediaRole === 'first_frame' ? '首帧' : props.item.mediaRole === 'last_frame' ? '尾帧' : ''
 const name = useReferenceName(() => props.item.elementRevisionId ? props.item.assetVersionId : '', () => props.item.elementRevisionId || '', () => props.projectId)
 function enlarge() {
   void preview.show({ displayName: name.value || (props.video ? '参考视频预览' : '参考图片预览'), assetVersionIds: [props.item.assetVersionId], allowedMediaRoles: [props.video ? 'reference_video' : 'reference_image'] })
@@ -27,9 +28,10 @@ function edit(event: MouseEvent) {
     <button class="reference-enlarge" type="button" :disabled="disabled" :aria-label="`放大参考${video ? '视频' : '图片'} ${item.assetVersionId}`" title="放大预览" @click="enlarge"><IconMaximize :size="19" /></button>
     <button class="reference-remove" type="button" :disabled="disabled" :aria-label="`移除${video ? '视频' : '图片'}引用 ${item.assetVersionId}`" title="移除引用及提示词中的对应标签" @click="$emit('remove')"><IconX :size="12" /></button>
   </div>
+  <button v-if="frameLabel()" type="button" class="frame-preview" :disabled="disabled" @click="enlarge">{{ frameLabel() }}预览</button>
   </figure>
   <ElDialog :model-value="Boolean(preview.candidate.value)" width="min(1000px, 94vw)" append-to-body :before-close="preview.close" :close-on-click-modal="false">
-    <template #header="{ titleId, titleClass }"><DialogHeading :title-id="titleId" :title-class="titleClass" :title="video ? '参考视频预览' : '参考图片预览'" /></template>
+    <template #header="{ titleId, titleClass }"><DialogHeading :title-id="titleId" :title-class="titleClass" :title="frameLabel() ? frameLabel() + '提交画面预览' : video ? '参考视频预览' : '参考图片预览'" /></template>
     <p v-if="preview.loading.value" role="status">正在读取预览…</p>
     <p v-if="preview.error.value" role="alert">{{ preview.error.value }}</p>
     <video v-if="preview.url.value && video" :src="preview.url.value" controls playsinline preload="metadata" aria-label="参考视频预览" class="selected-reference-preview" />
@@ -38,6 +40,7 @@ function edit(event: MouseEvent) {
 </template>
 <style scoped>
 .selected-reference-item { flex:0 0 48px; width:48px; margin:0; }
+.frame-preview { background:transparent; border:0; padding:3px 0; color:var(--foreground); font-size:11px; cursor:pointer; }
 .element-caption { position:absolute; bottom:0; left:0; right:0; z-index:1; padding:8px 3px 3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:0 0 7px 7px; background:linear-gradient(transparent,#000b); color:white; font-size:10px; line-height:14px; pointer-events:none; }
 .reference-video-item { flex-basis:80px; width:80px; }
 .selected-reference { position:relative; flex:0 0 48px; width:48px; height:48px; border-radius:7px; background:var(--surface-hover); }

@@ -1,6 +1,8 @@
 from module_higgsfield.service.stored_media_service import StoredMediaService
 from common.vo import PageModel
 from module_higgsfield.dao.asset_dao import AssetDao
+from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
+from module_higgsfield.service.video_reference_padding import needs_padding, render_padding
 from module_higgsfield.dao.comment_dao import CommentDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
@@ -155,7 +157,8 @@ class AssetService:
             raise
 
     @classmethod
-    async def media(cls, db, user, version_id, range_header=None, download=False, head=False, storage=None, thumbnail=False):
+    async def media(cls, db, user, version_id, range_header=None, download=False, head=False, storage=None, thumbnail=False,
+                    video_model_version=None):
         version = await AssetDao.version(db, version_id)
         if version is None:
             cls.fail('RESOURCE_NOT_FOUND', '素材版本不存在或无权访问')
@@ -173,6 +176,15 @@ class AssetService:
             from module_higgsfield.service.thumbnail_read_service import ThumbnailReadService
             return await ThumbnailReadService.stream(db, file, range_header, head, storage)
         key, size, mime, name = file.storage_key, file.byte_size, file.mime_type, asset.asset_name
+        if video_model_version and mime.startswith('image/'):
+            model = await ModelCatalogDao.version(db, project_id, video_model_version)
+            if model and needs_padding(model[1].gateway_alias, 'reference_image', file.width, file.height):
+                digest = file.sha256
+                await db.rollback()
+                data, mime, _ = await run_in_threadpool(render_padding, storage or StorageService(), key, digest)
+                headers = {'Content-Length': str(len(data)), 'Cache-Control': 'no-store',
+                           'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff'}
+                return None if head else iter((data,)), headers, mime, 200
         async def record_download(byte_range):
             try:
                 # 打开文件期间事务已释放，发送前重新校验撤权及回收状态。

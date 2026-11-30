@@ -71,9 +71,11 @@ async def thumbnail(request: Request, version_id: ProjectId, db: Db, user: User)
 
 @asset_controller.get('/asset-versions/{version_id}/preview', summary='授权媒体预览')
 @asset_controller.head('/asset-versions/{version_id}/preview', summary='授权预览元数据')
-async def preview(request: Request, version_id: ProjectId, db: Db, user: User):
+async def preview(request: Request, version_id: ProjectId, db: Db, user: User,
+                  video_model_version: Annotated[int | None, Query(alias='videoModelVersion', gt=0)] = None):
     stream, headers, mime, status = await AssetService.media(
-        db, user, version_id, request.headers.get('range'), head=request.method == 'HEAD'
+        db, user, version_id, request.headers.get('range'), head=request.method == 'HEAD',
+        video_model_version=video_model_version,
     )
     if request.method == 'HEAD':
         return Response(headers=headers, media_type=mime, status_code=status)

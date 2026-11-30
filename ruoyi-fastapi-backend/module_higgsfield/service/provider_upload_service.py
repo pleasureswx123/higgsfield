@@ -63,6 +63,7 @@ class ProviderUploadService:
         required_seconds: int,
         crypto: ProviderUploadCryptoService | None = None,
         registration_project: str | None = None,
+        padded_upload: tuple[str, int, str] | None = None,
     ) -> UploadPreparation:
         if type(required_seconds) is not int or not 1 <= required_seconds <= MAX_REQUIRED_SECONDS:
             raise ValueError('上传地址所需有效期无效')
@@ -115,6 +116,7 @@ class ProviderUploadService:
                 account.account_id,
                 version.credential_version_id,
                 now + timedelta(seconds=required_seconds),
+                rendition=padded_upload[0] if padded_upload else None,
             )
             if reusable:
                 url = (crypto or ProviderUploadCryptoService()).decrypt(
@@ -124,7 +126,8 @@ class ProviderUploadService:
                 await db.commit()
                 return result
             pending = await ProviderUploadDao.unresolved(
-                db, asset_version_id, account.account_id, version.credential_version_id
+                db, asset_version_id, account.account_id, version.credential_version_id,
+                rendition=padded_upload[0] if padded_upload else None,
             )
             if pending:
                 call = await ProviderCallDao.locked(db, pending.provider_call_id)
@@ -153,6 +156,9 @@ class ProviderUploadService:
                 'adapterVersion': config.adapter_version,
                 'fencingToken': str(lease.fencing_token),
             }
+            if padded_upload:
+                digest, size, mime = padded_upload
+                metadata.update(sourceSha256=file.sha256, rendition=digest, sha256=digest, byteSize=str(size), mimeType=mime)
             call = await ProviderCallDao.add(
                 db,
                 {

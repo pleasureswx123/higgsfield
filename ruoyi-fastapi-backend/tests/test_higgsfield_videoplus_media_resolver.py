@@ -6,6 +6,8 @@ import json
 import os
 import tempfile
 import unittest
+from io import BytesIO
+from PIL import Image
 
 from sqlalchemy import text
 
@@ -15,6 +17,7 @@ from module_higgsfield.service.job_lease_service import JobLeaseService
 from module_higgsfield.service.storage_service import StoragePolicy, StorageService
 from module_higgsfield.service.videoplus_media_resolver import VideoPlusMediaResolver
 from module_higgsfield.service.videoplus_submit_handler import VideoPlusSubmitHandler
+from module_higgsfield.service.asset_service import AssetService
 from tests import test_higgsfield_provider_upload_service as uploads
 
 
@@ -296,6 +299,36 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             self.assertEqual(await db.scalar(text('SELECT orchestration_state FROM hf_creation_job')), '4')
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_provider_call')), 2)
+
+    async def test_padded_frame_preview_matches_uploaded_bytes(self):
+        source = BytesIO()
+        Image.new('RGB', (461, 100), 'red').save(source, 'PNG')
+        raw = source.getvalue()
+        key = 'media/' + 'b' * 32
+        with self.storage.open_key(key, write=True) as file:
+            file.write(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        async with self.sessions() as db:
+            snapshot = await db.scalar(text('SELECT input_snapshot FROM hf_creation_job'))
+            snapshot['compiled']['media'][0].update(width=461, height=100, sha256=digest, byteSize=str(len(raw)))
+            await db.execute(text('UPDATE hf_creation_job SET input_snapshot=CAST(:s AS jsonb)'), {'s': json.dumps(snapshot)})
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5'"))
+            await db.execute(text('UPDATE hf_stored_file SET width=461,height=100,sha256=:d,byte_size=:n,storage_key=:k'),
+                             {'d': digest, 'n': len(raw), 'k': key})
+            await db.commit()
+            stream, _, mime, status = await AssetService.media(db, self.owner, self.asset_version_id,
+                video_model_version=int(self.model_version_id), storage=self.storage)
+            self.assertEqual((mime, status), ('image/png', 200))
+            self.data = b''.join(stream)
+        with Image.open(BytesIO(self.data)) as frame:
+            self.assertEqual(frame.size, (461, 300))
+            self.assertEqual(frame.getpixel((0, 99)), (0, 0, 0))
+            self.assertEqual(frame.getpixel((460, 199)), (255, 0, 0))
+        self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+        self.assertEqual(self.errors, [])
+        self.assertIn(self.data, self.requests[0][1])
+        with self.storage.open_key(key) as file:
+            self.assertEqual(file.read(), raw)
 
     async def test_unconfirmed_upload_never_submits_generation(self) -> None:
         self.mode = 'unknown'
