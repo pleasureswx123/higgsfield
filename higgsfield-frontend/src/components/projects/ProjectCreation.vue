@@ -85,7 +85,19 @@ watch([() => props.currentFolder, folderId, opening, draftLocked], () => {
   if (props.currentFolder && !opening.value && !draftLocked.value) folderId.value = props.currentFolder
 }, { flush: 'post', immediate: true })
 watch(draftsOpen, open => { if (open) void loadDrafts() })
-const imageReferences = computed(() => references.value.filter(item => item.mediaRole !== 'reference_video').sort((a, b) => Number(Boolean(a.elementRevisionId)) - Number(Boolean(b.elementRevisionId))))
+const imageReferences = computed(() => {
+  const images = references.value.filter(item => item.mediaRole !== 'reference_video')
+  if (selected.value?.videoReferenceMode?.adaptiveFrameRatio && images.some(item => item.mediaRole === 'first_frame'))
+    return images.sort((a, b) => Number(b.mediaRole === 'first_frame') - Number(a.mediaRole === 'first_frame'))
+  return images.sort((a, b) => Number(Boolean(a.elementRevisionId)) - Number(Boolean(b.elementRevisionId)))
+})
+const nextFrame = computed(() => {
+  const model = selected.value
+  if (!model?.videoReferenceMode?.adaptiveFrameRatio || !model.referenceRules.roles.last_frame?.maxCount ||
+      references.value.some(item => !['first_frame', 'last_frame'].includes(item.mediaRole))) return
+  if (!references.value.some(item => item.mediaRole === 'first_frame')) return 'first_frame'
+  if (!references.value.some(item => item.mediaRole === 'last_frame')) return 'last_frame'
+})
 const referenceCheck = useVideoReferenceCheck(() => {
   if (kind.value !== 'video' || !selected.value || !imageReferences.value.length) return
   return { projectId: props.projectId, modelVersionId: selected.value.versionId, references: references.value }
@@ -248,8 +260,13 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
       <template #history>
         <button type="button" class="creation-history-toggle" title="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen"><IconHistory :size="16" /></button>
       </template>
-      <template v-if="imageReferences.length" #images>
+      <template v-if="imageReferences.length || nextFrame" #images>
         <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-for="item in imageReferences" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
+        <button v-if="nextFrame" type="button" class="frame-picker-button"
+          :disabled="editingLocked || opening || generation.locked.value"
+          @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, nextFrame)">
+          {{ nextFrame === 'first_frame' ? '选择首帧' : '添加尾帧' }}
+        </button>
       </template>
       <template v-if="videoReference" #video="{ label }">
         <SelectedReference :project-id="projectId" :item="videoReference" video :label="label" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(videoReference.referenceKey)" @remove="removeSelected(videoReference)" @edit="anchor => referencePicker?.show('asset', anchor)" />
@@ -378,6 +395,8 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 </template>
 
 <style scoped>
+.frame-picker-button { align-self:center; min-height:42px; padding:0 8px; border:1px dashed var(--border); border-radius:7px; background:var(--surface-hover); color:var(--foreground); cursor:pointer; }
+.frame-picker-button:disabled { opacity:.5; cursor:default; }
 .creation-history-toggle { display:flex; align-items:center; justify-content:center; padding:6px; border:0; border-radius:6px; background:transparent; color:var(--muted-foreground); cursor:pointer; }
 .creation-history-toggle:hover,.creation-history-toggle[aria-expanded="true"] { background:var(--border); color:var(--foreground); }
 .creation-history-toggle:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }

@@ -101,7 +101,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         policies = ProviderMediaPolicies(
             modelVersions={
                 str(self.model_version_id): {
-                    'roles': ['first_frame'],
+                    'roles': ['first_frame', 'last_frame'],
                     'mimeLimits': {'image/png': 100000},
                     'requiredSeconds': 60,
                     'evidenceRef': 'test-only',
@@ -158,13 +158,14 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 response.update(getattr(self, 'asset_response_patch', {}))
                 http_status = getattr(self, 'asset_http_status', 200)
             elif '/assets/upload ' in lines[0]:
-                self.assertIn(self.data, body)
+                expected = self.frame_previews.pop(0) if self.mode == 'frame_pair' else self.data
+                self.assertIn(expected, body)
                 response = {
                     'success': True,
                     'file_name': 'reference',
                     'asset_type': 'image',
                     'content_type': 'image/png',
-                    'size': len(self.data),
+                    'size': len(expected),
                     'url': 'https://example.com/reference?signature=secret',
                     'expires_in': 3600,
                 }
@@ -333,6 +334,58 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn('无法安全解码', result['issues'][0])
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_provider_call')), 0)
         self.assertEqual(self.requests, [])
+
+    async def test_frame_pair_migration_preview_and_submission(self):
+        import importlib.util
+
+        self.mode = 'frame_pair'
+        tail = BytesIO()
+        Image.new('RGB', (460, 100), 'red').save(tail, 'PNG')
+        raw = tail.getvalue()
+        key = 'media/' + 'f' * 32
+        with self.storage.open_key(key, write=True) as handle:
+            handle.write(raw)
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5', "
+                "capabilities=jsonb_set(capabilities,'{referenceRules,maxTotal}','2')"))
+            await db.commit()
+        path = uploads.intent.pipeline.MIGRATIONS / '20261130_92_eva_last_frame.py'
+        spec = importlib.util.spec_from_file_location('frame_migration', path)
+        self.migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.migration)
+        await self.migrate('upgrade')
+        await self.migrate('upgrade')
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_audit_log WHERE action='model.last_frame_enabled'")), 1)
+            file_id = await db.scalar(text("INSERT INTO hf_stored_file(storage_key,sha256,byte_size,mime_type,width,height,state,create_time,update_time) "
+                "VALUES(:k,:d,:n,'image/png',460,100,'1',NOW(),NOW()) RETURNING file_id"),
+                {'k': key, 'd': hashlib.sha256(raw).hexdigest(), 'n': len(raw)})
+            tail_version = await db.scalar(text("INSERT INTO hf_asset_version(asset_id,version_no,file_id,create_user_id,create_time,update_time) "
+                "SELECT asset_id,version_no+1,:f,create_user_id,NOW(),NOW() FROM hf_asset_version WHERE version_id=:v RETURNING version_id"),
+                {'f': file_id, 'v': self.asset_version_id})
+            snapshot = await db.scalar(text('SELECT input_snapshot FROM hf_creation_job'))
+            first = snapshot['compiled']['media'][0]
+            snapshot['compiled']['media'].append({**first, 'ordinal': 1, 'mediaRole': 'last_frame', 'assetVersionId': str(tail_version),
+                'fileId': str(file_id), 'sha256': hashlib.sha256(raw).hexdigest(), 'byteSize': str(len(raw)), 'width': 460, 'height': 100})
+            await db.execute(text('UPDATE hf_creation_job SET input_snapshot=CAST(:s AS jsonb)'), {'s': json.dumps(snapshot)})
+            await db.commit()
+            self.frame_previews = []
+            for version, dimensions in [(self.asset_version_id, (400, 400)), (tail_version, (460, 300))]:
+                stream, _, _, _ = await AssetService.media(db, self.owner, version,
+                    video_model_version=int(self.model_version_id), storage=self.storage)
+                if hasattr(stream, '__aiter__'):
+                    data = b''.join([chunk async for chunk in stream])
+                else:
+                    data = b''.join(stream)
+                with Image.open(BytesIO(data)) as frame:
+                    self.assertEqual(frame.size, dimensions)
+                self.frame_previews.append(data)
+        self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.frame_previews, [])
+        payload = json.loads(self.requests[-1][1])
+        self.assertEqual(payload['ratio'], 'adaptive')
+        self.assertEqual([i['role'] for i in payload['messages'][0]['content'][1:]], ['first_frame', 'last_frame'])
 
     async def test_padded_frame_preview_matches_uploaded_bytes(self):
         source = BytesIO()

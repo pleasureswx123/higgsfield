@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ElButton, ElDialog, ElPopover, ElInput, ElOption, ElPagination, ElSelect, ElMessageBox } from 'element-plus'
 
-import { reactive, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { computed, reactive, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox } from '@tabler/icons-vue'
 import type { DraftReference, ModelCapability } from '@/api/creation'
 import type { ReferenceCandidate } from '@/api/references'
@@ -73,7 +73,7 @@ function showCrop(row: ReferenceCandidate) {
 }
 function cropped() {
   cropSource.value = null
-  kind.value = 'asset'; source.value = 'uploaded'; mediaType.value = props.requiredMediaType || ''; recent.value = false; sort.value = 'newest'; q.value = ''
+  kind.value = 'asset'; source.value = 'uploaded'; mediaType.value = pickerMediaType.value || ''; recent.value = false; sort.value = 'newest'; q.value = ''
   search(); emit('uploaded')
 }
 watch(contextRevision, () => { cropSource.value = null })
@@ -98,7 +98,12 @@ const labels: Record<string, string> = {
   reference_video: '参考视频',
 }
 const identity = (row: ReferenceCandidate) => `${row.kind}:${row.id}`
-const options = (row: ReferenceCandidate) => compatibleReferenceRoles(row, props.model)
+const frameRole = shallowRef<'first_frame' | 'last_frame'>()
+const pickerMediaType = computed(() => frameRole.value ? 'image' : props.requiredMediaType)
+const options = (row: ReferenceCandidate) => compatibleReferenceRoles(row, props.model).filter(role =>
+  (!frameRole.value || role === frameRole.value) &&
+  (role !== 'last_frame' || !props.model?.videoReferenceMode?.adaptiveFrameRatio || references.value.some(item => item.mediaRole === 'first_frame')))
+
 function selectedRole(row: ReferenceCandidate) {
   const available = options(row)
   return available.includes(roles[identity(row)] || '') ? roles[identity(row)] : available[0]
@@ -124,7 +129,10 @@ async function add(row: ReferenceCandidate) {
     const candidate = ['reference_image', 'reference_person'].includes(role) ? selectReferenceMedia(resolved, media) : resolved
     if (props.elementMedia) emit('mediaSelect', candidate)
     else if (props.linkPrompt && candidate.kind === 'element') { emit('elementSelect', candidate, role); close() }
-    else references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
+    else {
+      references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
+      if (frameRole.value) close()
+    }
     error.value = ''
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '添加引用失败'
@@ -150,11 +158,12 @@ watch(anchor, target => {
   anchorObserver.observe(target)
 }, { flush: 'post' })
 onBeforeUnmount(() => anchorObserver?.disconnect())
-function show(tabKind?: 'asset' | 'element', target?: HTMLElement) {
+function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame') {
   if (props.elementMedia) tabKind = 'asset'
   if (target) anchor.value = target
-  if (open.value && kind.value === tabKind) { close(); return }
-  mediaType.value = props.requiredMediaType || ''; recent.value = false
+  if (open.value && kind.value === tabKind && frameRole.value === frame) { close(); return }
+  frameRole.value = frame
+  mediaType.value = pickerMediaType.value || ''; recent.value = false
   if (tabKind === 'asset') source.value = 'uploaded'
   openPicker(tabKind)
 }
@@ -162,18 +171,18 @@ function switchTab(tab: 'asset' | 'element' | 'generated') {
   if (props.elementMedia && tab === 'element') return
   kind.value = tab === 'element' ? 'element' : 'asset'
   source.value = tab === 'generated' ? 'generated' : tab === 'asset' ? 'uploaded' : ''
-  mediaType.value = props.requiredMediaType || ''; recent.value = false
+  mediaType.value = pickerMediaType.value || ''; recent.value = false
   search()
 }
 function filterMedia(value: '' | 'image' | 'video' | 'recent') {
   recent.value = value === 'recent'
-  mediaType.value = props.requiredMediaType || (value === 'recent' ? '' : value)
+  mediaType.value = pickerMediaType.value || (value === 'recent' ? '' : value)
   search()
 }
 function isSelected(row: ReferenceCandidate) {
   row = copiedCandidates[mediaIdentity(row)] || row
   if (props.elementMedia) return row.assetVersionIds.some(id => props.selectedVersionIds?.includes(id))
-  return references.value.some(item => item.elementRevisionId === (row.elementRevisionId || null) && row.assetVersionIds.includes(item.assetVersionId))
+  return references.value.some(item => (!frameRole.value || item.mediaRole === frameRole.value) && item.elementRevisionId === (row.elementRevisionId || null) && row.assetVersionIds.includes(item.assetVersionId))
 }
 function toggleCandidate(row: ReferenceCandidate) {
   if (!canSelect(row) || elementCopy.pending.value) return
@@ -185,6 +194,7 @@ function toggleCandidate(row: ReferenceCandidate) {
     } else void add(row)
     return
   }
+  if (frameRole.value) { void add(row); return }
   if (props.linkPrompt && row.kind === 'element') { void add(row); return }
   if (!isSelected(row)) { add(row); return }
   row = copiedCandidates[mediaIdentity(row)] || row
@@ -268,8 +278,9 @@ defineExpose({ show })
     </ul>
     </template>
     <ElPopover ref="popover" :visible="open" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="{ modifiers: [{ name: 'flip', options: { fallbackPlacements: ['bottom-start', 'top-end'] } }] }">
-      <section class="reference-picker-panel" role="dialog" aria-label="选择参考素材" @keydown.esc.stop="close">
+      <section class="reference-picker-panel" role="dialog" :aria-label="frameRole ? labels[frameRole] + '选图' : '选择参考素材'" @keydown.esc.stop="close">
       <header class="reference-picker-tabs">
+        <strong v-if="frameRole">选择{{ labels[frameRole] }}</strong>
         <button type="button" :aria-pressed="kind !== 'element' && source !== 'generated'" @click="switchTab('asset')">上传素材</button>
         <button v-if="!elementMedia" type="button" :aria-pressed="kind === 'element'" @click="switchTab('element')">元素</button>
         <button type="button" :aria-pressed="kind !== 'element' && source === 'generated'" title="已归档到项目素材库的生成结果" @click="switchTab('generated')">生成素材</button>
@@ -279,9 +290,9 @@ defineExpose({ show })
         <div class="reference-picker-filters">
           <template v-if="kind !== 'element'">
             <button :aria-pressed="recent" title="最近七天添加的素材" @click="filterMedia('recent')">最近</button>
-            <button v-if="!requiredMediaType" :aria-pressed="!recent && !mediaType" @click="filterMedia('')">全部</button>
-            <button v-if="requiredMediaType !== 'video'" :aria-pressed="mediaType === 'image'" @click="filterMedia('image')">图片</button>
-            <button v-if="requiredMediaType !== 'image'" :aria-pressed="mediaType === 'video'" @click="filterMedia('video')">视频</button>
+            <button v-if="!pickerMediaType" :aria-pressed="!recent && !mediaType" @click="filterMedia('')">全部</button>
+            <button v-if="pickerMediaType !== 'video'" :aria-pressed="mediaType === 'image'" @click="filterMedia('image')">图片</button>
+            <button v-if="pickerMediaType !== 'image'" :aria-pressed="mediaType === 'video'" @click="filterMedia('video')">视频</button>
           </template>
           <ElPopover v-else trigger="click" placement="bottom-start" :width="260">
             <template #reference><button class="reference-scope-trigger" aria-label="选择元素范围"><IconAt v-if="elementScope === 'mine'" :size="20" /><IconFolder v-else :size="20" /><span>{{ elementScope === 'mine' ? '我的元素' : scopeLabel.projectName.value }}</span><IconChevronDown :size="12" /></button></template>
@@ -308,7 +319,7 @@ defineExpose({ show })
       <p v-if="newElement.error.value" class="project-error" role="alert">{{ newElement.error.value }}</p>
       <ul class="reference-candidates">
         <li v-if="kind === 'element'"><button class="reference-new-element" :disabled="disabled || newElement.loading.value" @click="newElement.show"><span class="reference-new-element-icon"><IconPlus :size="24" /></span>新建元素</button></li>
-        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :required-media-type="requiredMediaType" :project-id="projectId" :folder-id="folderId ?? null" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
+        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :required-media-type="pickerMediaType" :project-id="projectId" :folder-id="folderId ?? null" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
         <li v-for="row in rows" :key="identity(row)" class="reference-candidate" :class="{ selected: isSelected(row), 'empty-element': !row.assetVersionIds.length }">
           <div class="reference-candidate-media">
             <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || (!isSelected(row) && !options(row).length)" @click="toggleCandidate(row)">

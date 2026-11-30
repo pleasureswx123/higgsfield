@@ -186,7 +186,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
       <button type="button" :aria-pressed="kind === 'video'" :class="{ selected: kind === 'video' }" :disabled="disabled || saving" @click="emit('kind', 'video')"><IconVideo :size="17" /><span>视频</span></button>
     </div>
     <div class="composer-main-panel">
-      <div v-if="$slots.images && referenceCount" class="composer-selected-images"><slot name="images" /></div>
+      <div v-if="$slots.images" class="composer-selected-images"><slot name="images" /></div>
       <div class="composer-entry-surface">
       <div class="composer-input-tools">
         <slot name="prompt"><textarea ref="promptInput" v-model="prompt" rows="1" aria-label="创作描述" :placeholder="kind === 'video' ? '描述你想创作的视频…' : '描述你想创作的画面…'" :disabled="disabled || promptReadonly" maxlength="20000"></textarea></slot>

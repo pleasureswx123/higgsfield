@@ -72,6 +72,8 @@ export function appendCandidate(
     for (const id of fresh) byRole.add(role + ':' + id)
     const roles = [...byRole].map(key => key.split(':')[0])
     const mode = model.videoReferenceMode
+    if (mode?.adaptiveFrameRatio && role === 'last_frame' && !roles.includes('first_frame'))
+      throw new Error('请先选择首帧，再添加尾帧')
     if (mode?.adaptiveFrameRatio && roles.some(r => r === 'first_frame' || r === 'last_frame') &&
         roles.some(r => r !== 'first_frame' && r !== 'last_frame'))
       throw new Error('首尾帧与普通参考素材不能混用，请选择一种模式')
@@ -90,16 +92,16 @@ export function appendCandidate(
       0n,
     ) + 1n
   if (next > 9223372036854775807n) throw new Error('引用编号已达到上限，请新建草稿')
-  return [
-    ...current,
-    ...fresh.map((assetVersionId) => ({
+  const added = fresh.map((assetVersionId) => ({
       referenceKey: String(next),
       assetVersionId,
       elementRevisionId: candidate.elementRevisionId || null,
       mediaRole: role,
       ordinal: 0,
-    })),
-  ].map((item, ordinal) => ({ ...item, ordinal }))
+    }))
+  const ordered = role === 'first_frame' && model?.videoReferenceMode?.adaptiveFrameRatio
+    ? [...added, ...current] : [...current, ...added]
+  return ordered.map((item, ordinal) => ({ ...item, ordinal }))
 }
 
 /** 图片追加，视频替换；被提示词提及的视频不可静默替换。 */

@@ -57,6 +57,9 @@ export function sdCapabilities(model) {
     presentation: { aliases: [model.alias], family: 'SD', market: model.market === 'eva' ? 'overseas' : 'domestic',
       tier: model.alias.endsWith('-fast') ? 'fast' : 'standard', releaseLabel: '视频接入 v1' }, estimatePolicy: null,
   }
+  if (model.alias === 'mm-eva-sd-2.5') {
+    result.referenceRules.roles.last_frame = { mediaTypes: ['image'], maxCount: 1 }
+  }
   if (model.alias === 'mm-h3') {
     result.variantDimensions = {}
     result.parametersSchema.properties.duration = { type: 'integer', minimum: 4, maximum: 15 }

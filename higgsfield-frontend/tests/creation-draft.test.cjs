@@ -88,6 +88,19 @@ test('普通参考图与人物图共享模型目录下发的张数上限', () =>
   assert.throws(() => appendCandidate(accepted, { ...person, assetVersionIds: ['3'] }, 'reference_person', model), /最多 2 张/)
 })
 
+test('先选首帧再加可选尾帧；同图可用于两帧，替换首帧时顺序稳定', () => {
+  const { appendCandidate } = referenceHelpers()
+  const rule = { mediaTypes: ['image'], maxCount: 1 }
+  const model = { videoReferenceMode: { adaptiveFrameRatio: true }, referenceRules: { maxTotal: 2, roles: { first_frame: rule, last_frame: rule } } }
+  const pic = { kind: 'asset', assetVersionIds: ['11'], allowedMediaRoles: ['first_frame', 'last_frame'] }
+  assert.throws(() => appendCandidate([], pic, 'last_frame', model), /先选择首帧/)
+  const first = appendCandidate([], pic, 'first_frame', model)
+  const both = appendCandidate(first, pic, 'last_frame', model)
+  assert.equal(both.map(item => item.mediaRole).join(','), 'first_frame,last_frame')
+  const replacement = appendCandidate(both.slice(1), { ...pic, assetVersionIds: ['12'] }, 'first_frame', model)
+  assert.equal(replacement.map(item => item.assetVersionId).join(','), '12,11')
+})
+
 test('首尾帧自动跟随首帧画幅，移除后恢复原比例', async () => {
   const { state } = harness()
   await new Promise(setImmediate)
