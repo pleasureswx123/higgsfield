@@ -218,7 +218,7 @@ watch(
     "
     :can-download="brief.allowedActions.includes('asset:download')"
     :can-generate="brief.allowedActions.includes('generation:create')"
-    @create="tab = 'creation'" @reference="(asset, kind) => creation?.useAsset(asset, kind)"
+    @create="tab = 'creation'" :can-edit-video="creation?.canEditVideo" @reference="(asset, kind, action) => creation?.useAsset(asset, kind, action)"
   />
   <ProjectElements
     :visible="tab === 'elements'"

@@ -108,7 +108,9 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
             ],
           },
     modelVersionId: selectedVersion.value,
-    parameters: frameRatioLocked.value ? { ...parameters.value, ratio: 'adaptive' } : parameters.value,
+    parameters: parameters.value.omni_reference_task_type === 'edit' ? { ...parameters.value, ratio: 'adaptive', duration: -1 }
+      : parameters.value.omni_reference_task_type === 'extend' ? { ...parameters.value, ratio: 'adaptive' }
+      : frameRatioLocked.value ? { ...parameters.value, ratio: 'adaptive' } : parameters.value,
   }))
   const saved = ref('')
   const promptDocument = computed<PromptDocument>({

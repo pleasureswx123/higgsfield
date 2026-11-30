@@ -91,10 +91,11 @@ const props = defineProps<{
   canDownload: boolean
   canMove: boolean
   canGenerate?: boolean
+  canEditVideo?: boolean
   refreshKey: number
   folderSettings: FolderViewSettings
 }>()
-const emit = defineEmits<{ restoreFolders: [settings: FolderViewSettings]; create: []; reference: [asset: Asset, kind: 'image' | 'video']; selectionChange: [count: number]; contentsChanged: []; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
+const emit = defineEmits<{ restoreFolders: [settings: FolderViewSettings]; create: []; reference: [asset: Asset, kind: 'image' | 'video', action?: 'edit' | 'extend']; selectionChange: [count: number]; contentsChanged: []; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
 const {
   rows,
   total,
@@ -133,12 +134,12 @@ function downloadPreview() {
   previewDownloadIds.value = [selected.value.id]
   void previewDownload.download()
 }
-async function usePreview(kind: 'image' | 'video') {
+async function usePreview(kind: 'image' | 'video', action?: 'edit' | 'extend') {
   const asset = selected.value
   if (!asset || !props.canGenerate || !props.projectActions?.includes('asset:reference')) return
   if (comments.value && !(await comments.value.confirmLeave())) return
   if (await closePreview()) return
-  emit('reference', asset, kind)
+  emit('reference', asset, kind, action)
 }
 async function deletePreview() {
   if (!selected.value || (comments.value && !(await comments.value.confirmLeave()))) return
@@ -663,6 +664,10 @@ defineExpose({ includeDescendants })
             <p v-if="actionError" role="alert">{{ actionError }}</p>
             <div class="asset-preview-action-row">
               <Button :disabled="!canGenerate || !projectActions?.includes('asset:reference') || selected.mediaType === 'document'" :title="selected.mediaType === 'video' ? '将此视频添加为视频参考素材' : '将此图片添加为视频参考素材'" @click="usePreview('video')"><IconMovie :size="18" />用于视频创作</Button>
+              <template v-if="canEditVideo && canGenerate && selected.mediaType === 'video' && projectActions?.includes('asset:reference')">
+                <Button @click="usePreview('video', 'edit')">编辑视频</Button>
+                <Button @click="usePreview('video', 'extend')">延长视频</Button>
+              </template>
               <Button variant="outline" :disabled="!canGenerate || !projectActions?.includes('asset:reference') || selected.mediaType !== 'image'" title="将此图片添加为图片参考素材" @click="usePreview('image')"><IconPhoto :size="18" />用于图片创作</Button>
             </div>
             <div class="asset-preview-action-row">

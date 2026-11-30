@@ -125,6 +125,8 @@ class GenerationInputService:
                 video_request = VideoPlusRequestService.video(row[1].gateway_alias, capabilities,
                     {'parameters': parameters, 'compiled': compiled},
                     {index: SecretStr('https://reference.invalid/media') for index in range(len(compiled['media']))})
+                if parameters.get('omni_reference_task_type') == 'edit':
+                    parameters['duration'] = video_request['duration']
                 if 'ratio' in video_request:
                     parameters['ratio'] = video_request['ratio']
             except ValueError as error:

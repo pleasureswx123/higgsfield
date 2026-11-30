@@ -1,7 +1,11 @@
 """视频参考图的直传规则、只读检查和提交副本，预览与工作器共用。"""
 
+import json
 import math
+import subprocess
+from fractions import Fraction
 import os
+from decimal import Decimal, InvalidOperation
 from hashlib import file_digest, sha256
 from io import BytesIO
 
@@ -71,6 +75,57 @@ def check_image_roles(alias, media, rules):
             raise ValueError('使用尾帧时请同时选择首帧')
     if alias == 'mm-h3' and set(roles) & {'first_frame', 'last_frame'} and set(roles) - {'first_frame', 'last_frame'}:
         raise ValueError('H3 的首尾帧与普通参考素材不能混用，请选择一种模式')
+
+
+def check_video_stream(storage, key, mime):
+    """通过文件句柄只读探测原片，沿用平台配置的 ffprobe。"""
+    with storage.open_key(key) as handle:
+        name = str(handle.name) if os.name == 'nt' else f'/proc/self/fd/{handle.fileno()}'
+        extra = {} if os.name == 'nt' else {'pass_fds': (handle.fileno(),)}
+        try:
+            result = subprocess.run([storage.policy.ffprobe, '-v', 'error', '-protocol_whitelist', 'file,pipe',
+                '-show_entries', 'format_tags=major_brand:stream=codec_type,codec_name,avg_frame_rate',
+                '-of', 'json', name], capture_output=True, check=True, timeout=15, **extra)
+            metadata = json.loads(result.stdout)
+            streams = metadata['streams']
+            video = next(stream for stream in streams if stream['codec_type'] == 'video')
+            fps = Fraction(video['avg_frame_rate'])
+        except (OSError, StopIteration, KeyError, ValueError, ZeroDivisionError, subprocess.SubprocessError):
+            raise ValueError('无法读取视频编码或帧率，请检查原片') from None
+    if video.get('codec_name') not in ('h264', 'hevc') or not 24 <= fps <= 60:
+        raise ValueError('视频须为 H.264 或 H.265 编码，帧率为 24～60 FPS')
+    mov = mime == 'video/quicktime' or metadata.get('format', {}).get('tags', {}).get('major_brand', '').strip() == 'qt'
+    for stream in streams:
+        codec = stream.get('codec_name', '')
+        if stream['codec_type'] == 'audio' and codec not in ('aac', 'mp3') and not (mov and codec.startswith('pcm_')):
+            raise ValueError('视频音轨须为 AAC 或 MP3，MOV 也可使用 PCM')
+
+
+def check_video_inputs(media, task_type=None):
+    """按标准版规则校验视频，用入库时读取的媒体时长计算。"""
+    videos = [item for item in media if item['mediaRole'] == 'reference_video']
+    if task_type in ('edit', 'extend') and not videos:
+        raise ValueError('请先选择待编辑或延长的原片')
+    if len(videos) > 10:
+        raise ValueError('最多可添加 10 段参考视频')
+    total = Decimal(0)
+    minimum = 4 if task_type == 'edit' else 2
+    for index, item in enumerate(videos, 1):
+        try:
+            seconds = Decimal(str(item.get('seconds')))
+        except InvalidOperation:
+            raise ValueError(f'视频 {index} 缺少有效时长，请重新上传') from None
+        if not seconds.is_finite() or not minimum <= seconds <= 30:
+            raise ValueError(f'视频 {index} 时长须在 {minimum}～30 秒之间')
+        if item.get('mimeType') not in ('video/mp4', 'video/quicktime') or int(item['byteSize']) > 200_000_000:
+            raise ValueError(f'视频 {index} 需要 MP4 或 MOV 格式，且不能超过 200 MB')
+        w, h = item.get('width') or 0, item.get('height') or 0
+        if not (300 <= min(w, h) and max(w, h) <= 6000 and 407696 <= w*h <= 8847360 and 0.4 <= w/h <= 2.5):
+            raise ValueError(f'视频 {index} 的尺寸、像素数或宽高比超出模型要求')
+        total += seconds
+    if total > 30:
+        raise ValueError(f'参考视频合计 {total.normalize():f} 秒，超过 30 秒，请减少片段')
+    return total
 
 
 def requires_copy(item, policy):

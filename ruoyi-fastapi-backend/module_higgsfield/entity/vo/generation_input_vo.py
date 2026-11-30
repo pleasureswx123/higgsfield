@@ -9,6 +9,7 @@ from module_higgsfield.entity.vo.reference_vo import PromptBody, Reference, Refe
 
 
 class VideoReferenceCheck(ReferenceInput):
+    task_type: Literal['edit', 'extend'] | None = None
     project_id: BigId
     model_version_id: BigId
     prompt: PromptBody = Field(default_factory=PromptBody)

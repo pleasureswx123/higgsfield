@@ -104,7 +104,7 @@ export function appendCandidate(
   return ordered.map((item, ordinal) => ({ ...item, ordinal }))
 }
 
-/** 图片追加，视频替换；被提示词提及的视频不可静默替换。 */
+/** 多视频模型按序追加；单视频模型替换前检查已有提示词引用。 */
 export function selectCandidate(
   current: DraftReference[],
   candidate: ReferenceCandidate,
@@ -112,7 +112,7 @@ export function selectCandidate(
   model?: ModelCapability | null,
   protectedKeys: string[] = [],
 ): DraftReference[] {
-  if (role !== 'reference_video') return appendCandidate(current, candidate, role, model)
+  if (role !== 'reference_video' || (model?.referenceRules.roles.reference_video?.maxCount ?? 0) > 1) return appendCandidate(current, candidate, role, model)
   const videos = current.filter((item) => item.mediaRole === 'reference_video')
   if (videos.some((item) => protectedKeys.includes(item.referenceKey)))
     throw new Error('提示词仍提及当前视频，请先编辑提示词再替换')

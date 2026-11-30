@@ -9,6 +9,8 @@ import { IconPhoto, IconVideo, IconPlus, IconAt, IconSparkles, IconDiamond, Icon
 import { imageSize, imageSizeIssue } from '@/utils/imageSize'
 import type { ModelCapability, ParameterRule, Scalar } from '@/api/creation'
 
+import type { CreationMethod } from '@/composables/useVideoCreationMethod'
+const methodLabels: Record<CreationMethod, string> = { free: '自由创作', frames: '首尾帧', edit: '编辑视频', extend: '延长视频' }
 // 全平台共用的创作栏。只展示和发出操作，不自行请求或持有项目业务状态。
 const props = withDefaults(defineProps<{
   kind: 'image' | 'video'
@@ -26,7 +28,7 @@ const props = withDefaults(defineProps<{
   jobLabel?: string
   jobSpinning?: boolean
   activeTask?: boolean
-  creationMethod?: "free" | "frames"
+  creationMethod?: CreationMethod
   frameRatioLocked?: boolean
   referenceCount?: number
   estimate?: string
@@ -36,7 +38,7 @@ const emit = defineEmits<{
   kind: [kind: 'image' | 'video']
   model: [versionId: string]
   parameter: [name: string, value: Scalar | undefined]
-  method: [value: 'free' | 'frames']
+  method: [value: CreationMethod]
   project: []
   reference: [source: 'asset' | 'element', anchor: HTMLElement]
   more: []
@@ -214,9 +216,9 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
           <div ref="toolRow" class="composer-tool-row">
           <div class="composer-tool-content">
           <StudioPopover v-if="creationMethod" placement="top-start" :width="174" :visible="menu === 'method'" :disabled="disabled" @update:visible="menu = $event ? 'method' : ''" popper-class="creation-control-popover">
-            <template #reference><button type="button" class="composer-tool" :disabled="disabled" :aria-label="'创作方式：' + (creationMethod === 'frames' ? '首尾帧' : '自由创作')" title="创作方式"><IconLayoutColumns :size="16" />{{ creationMethod === 'frames' ? '首尾帧' : '自由创作' }} ▾</button></template>
+            <template #reference><button type="button" class="composer-tool" :disabled="disabled" :aria-label="'创作方式：' + methodLabels[creationMethod]" title="创作方式"><IconLayoutColumns :size="16" />{{ methodLabels[creationMethod] }} ▾</button></template>
             <span class="parameter-label">创作方式</span>
-            <div class="parameter-options"><button v-for="option in (['free', 'frames'] as const)" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ option === 'frames' ? '首尾帧' : '自由创作' }}</button></div>
+            <div class="parameter-options"><button v-for="option in (selected?.parametersSchema.properties.omni_reference_task_type ? ['free', 'frames', 'edit', 'extend'] as const : ['free', 'frames'] as const)" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ methodLabels[option] }}</button></div>
           </StudioPopover>
           <template v-for="[name, rule] in quickParameters" :key="name">
             <div v-if="isBatch(name, rule)" class="composer-batch" aria-label="生成数量">
@@ -225,6 +227,8 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
               <button type="button" aria-label="增加生成数量" :disabled="disabled || batchValue(name, rule) >= batchMax(rule)" @click="stepBatch(name, rule, 1)">＋</button>
             </div>
             <button v-else-if="rule.type === 'boolean' && ['audio', 'generate_audio'].includes(name)" type="button" class="composer-tool" :disabled="disabled" aria-label="生成声音" :aria-pressed="valueOf(name) === true" @click="toggleAudio(name)"><IconVolume v-if="valueOf(name) === true" :size="16" /><IconVolumeOff v-else :size="16" />{{ displayValue(name, valueOf(name)) }}</button>
+            <span v-else-if="(creationMethod === 'edit' || creationMethod === 'extend') && name === 'ratio'" class="composer-tool">画幅随原片</span>
+            <span v-else-if="creationMethod === 'edit' && isDuration(name)" class="composer-tool">时长随原片</span>
             <span v-else-if="name === 'ratio' && frameRatioLocked" class="composer-tool" title="首帧和首尾帧模式使用首帧画幅"><IconMaximize :size="16" />跟随首帧</span>
             <StudioPopover v-else placement="top" trigger="click" :width="isRatio(name) ? 224 : isDuration(name) ? 264 : name === 'resolution' && kind === 'image' ? 228 : name === 'bitrate_mode' ? 214 : 180" :show-arrow="false" :visible="menu === name" :disabled="parameterDisabled(name)" @update:visible="menu = $event ? name : ''" :popper-class="kind === 'video' ? 'creation-control-popover creation-video-popover' : isRatio(name) ? 'creation-control-popover creation-ratio-popover' : name === 'quality' ? 'creation-control-popover creation-quality-popover' : name === 'resolution' ? 'creation-control-popover creation-resolution-popover' : 'creation-control-popover'">
               <template #reference><button type="button" class="composer-tool" :disabled="parameterDisabled(name)" :title="name === 'resolution' && parameterDisabled(name) ? '尺寸由模型自动决定，切换固定比例可选择分辨率' : undefined" :aria-label="labels[name] || name"><component :is="modeIcons[String(valueOf(name))] || IconLayoutColumns" v-if="isMode(name)" :size="16" /><IconMaximize v-else-if="isRatio(name)" :size="16" /><IconDiamond v-else-if="['quality', 'bitrate_mode', 'resolution'].includes(name)" :size="16" /><IconClock v-else-if="['duration', 'duration_seconds'].includes(name)" :size="16" />{{ displayValue(name, valueOf(name)) ?? labels[name] ?? name }}</button></template>
@@ -249,7 +253,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         </div>
         </div>
       </div>
-      <slot v-if="creationMethod !== 'frames'" name="video" :label="referenceVideoLabel"><button v-if="kind === 'video'" type="button" class="composer-video-reference" :disabled="disabled" aria-label="添加参考视频" @click="reference('asset', $event)"><IconPlus :size="18" /><span>{{ referenceVideoLabel }}</span></button></slot>
+      <slot v-if="projectRequired && !selected" name="video" :label="referenceVideoLabel"><button v-if="kind === 'video'" type="button" class="composer-video-reference" :disabled="disabled" aria-label="添加参考视频" @click="reference('asset', $event)"><IconPlus :size="18" /><span>{{ referenceVideoLabel }}</span></button></slot>
       <button type="button" class="composer-generate" :title="generationBlock || (activeTask ? '本次内容已提交，请修改创作内容后再生成' : undefined)" :aria-busy="checking || jobBusy" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
         <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : '生成' }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
       </button>

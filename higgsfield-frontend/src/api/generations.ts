@@ -33,9 +33,9 @@ export interface GenerationSubmission {
   targetElementId?: string
   estimateToken?: string
 }
-export type VideoReferenceInput = Pick<GenerationSubmission, 'projectId' | 'modelVersionId' | 'references'>
+export type VideoReferenceInput = Pick<GenerationSubmission, 'projectId' | 'modelVersionId' | 'references'> & { taskType?: 'edit' | 'extend' }
 export const checkVideoReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
-  request<{ code: number; data: { issues: string[]; adapted: string[] } }>({
+  request<{ code: number; data: { issues: string[]; adapted: string[]; videoSeconds?: string; videoDurations?: Record<string, string> } }>({
     url: '/api/v1/generations/check-video-references', method: 'post', data, signal, timeout: 120000,
   })
 

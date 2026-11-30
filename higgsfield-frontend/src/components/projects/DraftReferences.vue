@@ -98,8 +98,8 @@ const labels: Record<string, string> = {
   reference_video: '参考视频',
 }
 const identity = (row: ReferenceCandidate) => `${row.kind}:${row.id}`
-const frameRole = shallowRef<'first_frame' | 'last_frame'>()
-const pickerMediaType = computed(() => frameRole.value ? 'image' : props.requiredMediaType)
+const frameRole = shallowRef<'first_frame' | 'last_frame' | 'reference_video'>()
+const pickerMediaType = computed(() => frameRole.value === 'reference_video' ? 'video' : frameRole.value ? 'image' : props.requiredMediaType)
 const options = (row: ReferenceCandidate) => compatibleReferenceRoles(row, props.model).filter(role =>
   (!frameRole.value || role === frameRole.value) &&
   (role !== 'last_frame' || !props.model?.videoReferenceMode?.adaptiveFrameRatio || references.value.some(item => item.mediaRole === 'first_frame')))
@@ -158,7 +158,7 @@ watch(anchor, target => {
   anchorObserver.observe(target)
 }, { flush: 'post' })
 onBeforeUnmount(() => anchorObserver?.disconnect())
-function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame') {
+function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame' | 'reference_video') {
   if (props.elementMedia) tabKind = 'asset'
   if (target) anchor.value = target
   if (open.value && kind.value === tabKind && frameRole.value === frame) { close(); return }
@@ -278,11 +278,11 @@ defineExpose({ show })
     </ul>
     </template>
     <ElPopover ref="popover" :visible="open" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="{ modifiers: [{ name: 'flip', options: { fallbackPlacements: ['bottom-start', 'top-end'] } }] }">
-      <section class="reference-picker-panel" role="dialog" :aria-label="frameRole ? labels[frameRole] + '选图' : '选择参考素材'" @keydown.esc.stop="close">
+      <section class="reference-picker-panel" role="dialog" :aria-label="frameRole ? '选择' + labels[frameRole] : '选择参考素材'" @keydown.esc.stop="close">
       <header class="reference-picker-tabs">
         <strong v-if="frameRole">选择{{ labels[frameRole] }}</strong>
         <button type="button" :aria-pressed="kind !== 'element' && source !== 'generated'" @click="switchTab('asset')">上传素材</button>
-        <button v-if="!elementMedia" type="button" :aria-pressed="kind === 'element'" @click="switchTab('element')">元素</button>
+        <button v-if="!elementMedia && pickerMediaType !== 'video'" type="button" :aria-pressed="kind === 'element'" @click="switchTab('element')">元素</button>
         <button type="button" :aria-pressed="kind !== 'element' && source === 'generated'" title="已归档到项目素材库的生成结果" @click="switchTab('generated')">生成素材</button>
         <button type="button" class="reference-picker-close" aria-label="关闭素材面板" @click="close"><IconX :size="18" /></button>
       </header>

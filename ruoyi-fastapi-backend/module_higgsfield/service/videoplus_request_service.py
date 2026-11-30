@@ -5,7 +5,7 @@ import re
 from pydantic import SecretStr
 
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
-from module_higgsfield.service.video_reference_padding import check_image_roles
+from module_higgsfield.service.video_reference_padding import check_image_roles, check_video_inputs
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from utils.output_source_util import validate_output_source
 
@@ -40,6 +40,12 @@ class VideoPlusRequestService:
             if 'generate_audio' in parameters:
                 raise ValueError('音频参数存在重复映射')
             parameters['generate_audio'] = parameters.pop('audio')
+        task_type = parameters.pop('omni_reference_task_type', None)
+        direction = parameters.pop('extend_direction', None)
+        if (task_type or direction) and gateway_alias != 'mm-eva-sd-2.5':
+            raise ValueError('当前模型不支持该创作方式')
+        if direction and task_type != 'extend':
+            raise ValueError('仅延长视频可以指定续接方向')
         if set(parameters) - VIDEO_PARAMETERS or parameters.get('service_tier', 'default') != 'default':
             raise ValueError('固定参数包含尚未开放的VideoPlus字段')
         compiled = snapshot['compiled']
@@ -51,6 +57,15 @@ class VideoPlusRequestService:
         check_image_roles(gateway_alias, media, capabilities.reference_rules)
         if gateway_alias == 'mm-eva-sd-2.5' and any(item['mediaRole'] == 'first_frame' for item in media):
             parameters['ratio'] = 'adaptive'
+        if gateway_alias == 'mm-eva-sd-2.5':
+            check_video_inputs(media, task_type)
+            if task_type in ('edit', 'extend'):
+                parameters['ratio'] = 'adaptive'
+                if task_type == 'edit':
+                    parameters['duration'] = -1
+                parameters['omni_reference_task_type'] = task_type
+            elif any(item['mediaRole'].startswith('reference_') for item in media):
+                parameters['omni_reference_task_type'] = 'reference'
         if gateway_alias == 'mm-h3':
             if not media and parameters.get('ratio') == 'adaptive':
                 raise ValueError('H3 文生视频必须选择具体比例')
@@ -81,6 +96,10 @@ class VideoPlusRequestService:
                     raise ValueError('不支持的提示词节点')
             paragraphs.append(''.join(segments))
         prompt = '\n'.join(paragraphs)
+        if task_type == 'edit':
+            prompt = '编辑视频 1。' + prompt
+        elif task_type == 'extend':
+            prompt = ('向前延长视频 1。' if direction == 'before' else '向后延长视频 1。') + prompt
         if gateway_alias == 'mm-h3' and not prompt.strip():
             raise ValueError('H3 必须填写提示词')
         content = [{'type': 'text', 'text': prompt}, *contents] if contents else prompt

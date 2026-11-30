@@ -335,6 +335,26 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_provider_call')), 0)
         self.assertEqual(self.requests, [])
 
+    async def test_eva_method_migration_is_idempotent(self):
+        import importlib.util
+
+        async with self.sessions() as db:
+            await db.execute(text("""UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5',
+                capabilities=jsonb_set(capabilities,'{referenceRules,roles,reference_video}',
+                      '{"mediaTypes":["video"],"maxCount": 3}'::jsonb)"""))
+            await db.commit()
+        path = uploads.intent.pipeline.MIGRATIONS / '20261130_93_eva_video_methods.py'
+        spec = importlib.util.spec_from_file_location('method_migration', path)
+        self.migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.migration)
+        await self.migrate('upgrade')
+        await self.migrate('upgrade')
+        async with self.sessions() as db:
+            cap = await db.scalar(text('SELECT capabilities FROM hf_model_profile_version'))
+            self.assertEqual(cap['referenceRules']['roles']['reference_video']['maxCount'], 10)
+            self.assertEqual(cap['parametersSchema']['properties']['duration']['enum'][-1], 30)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_audit_log WHERE action='model.video_methods_enabled'")), 1)
+
     async def test_frame_pair_migration_preview_and_submission(self):
         import importlib.util
 

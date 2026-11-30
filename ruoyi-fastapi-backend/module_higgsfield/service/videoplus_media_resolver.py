@@ -24,7 +24,7 @@ from module_higgsfield.service.provider_upload_stream import ProviderUploadStrea
 from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.write_service import WriteService
-from module_higgsfield.service.video_reference_padding import prepare_image, requires_copy, upload_policy
+from module_higgsfield.service.video_reference_padding import check_video_stream, prepare_image, requires_copy, upload_policy
 
 
 class VideoPlusMediaResolver:
@@ -56,6 +56,17 @@ class VideoPlusMediaResolver:
         identities, registered = {}, set()
         project = 'eva' if alias.startswith('mm-eva-') else 'nova'
         for item in media:
+            if alias == 'mm-eva-sd-2.5' and item['mediaType'] == 'video':
+                async with context.sessions() as db:
+                    await JobLeaseService.guard(db, context.lease)
+                    file = await AssetDao.file(db, int(item['fileId']))
+                    if file is None or file.state != '1' or file.sha256 != item['sha256']:
+                        WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '参考视频与固定版本不一致')
+                    key = file.storage_key
+                try:
+                    await asyncio.to_thread(check_video_stream, storage, key, item['mimeType'])
+                except ValueError as error:
+                    WorkspaceService.conflict('PROVIDER_MEDIA_UNSUPPORTED', str(error))
             padded = None
             if item['mediaType'] == 'image' and (requires_copy(item, policy) or
                     policy.image_dimensions and not (item.get('width') and item.get('height'))):

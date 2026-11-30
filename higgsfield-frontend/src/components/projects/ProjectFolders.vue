@@ -33,8 +33,9 @@ const props = defineProps<{
   canUpload: boolean
   canDownload: boolean
   canGenerate?: boolean
+  canEditVideo?: boolean
 }>()
-const emit = defineEmits<{ create: []; reference: [asset: Asset, kind: 'image' | 'video']; selectionChange: [count: number]; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
+const emit = defineEmits<{ create: []; reference: [asset: Asset, kind: 'image' | 'video', action?: 'edit' | 'extend']; selectionChange: [count: number]; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
 const destinationTreeBusy = ref(false)
 // 暂时隐藏侧栏文件夹搜索入口，需要时可重新开启。
 const folderSearchEnabled = false
@@ -267,14 +268,14 @@ const rules: FormRules = {
         :folder-id="currentId"
         :can-upload="canUpload && !trash"
         :can-download="canDownload"
-        :can-generate="canGenerate"
+        :can-generate="canGenerate" :can-edit-video="canEditVideo"
         :can-move="canWrite && !trash"
         :refresh-key="assetRefreshKey"
         :folder-settings="personal.settings.value"
         @contents-changed="refresh"
         @selection-change="emit('selectionChange', $event)"
         @restore-folders="personal.restore"
-        @create="emit('create')" @reference="(asset, kind) => emit('reference', asset, kind)"
+        @create="emit('create')" @reference="(asset, kind, action) => emit('reference', asset, kind, action)"
       >
         <template v-if="sidebar" #breadcrumb>
         <nav class="folder-breadcrumb" aria-label="目录路径">

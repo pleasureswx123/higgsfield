@@ -58,6 +58,13 @@ export function sdCapabilities(model) {
       tier: model.alias.endsWith('-fast') ? 'fast' : 'standard', releaseLabel: '视频接入 v1' }, estimatePolicy: null,
   }
   if (model.alias === 'mm-eva-sd-2.5') {
+    result.referenceRules.maxTotal = 50
+    result.referenceRules.roles.reference_image.maxCount = 30
+    result.referenceRules.roles.reference_person.maxCount = 30
+    result.referenceRules.roles.reference_video.maxCount = 10
+    result.parametersSchema.properties.duration.enum = [-1, ...Array.from({ length: 27 }, (_, i) => i + 4)]
+    result.parametersSchema.properties.omni_reference_task_type = { type: 'string', enum: ['edit', 'extend'] }
+    result.parametersSchema.properties.extend_direction = { type: 'string', enum: ['before', 'after'] }
     result.referenceRules.roles.last_frame = { mediaTypes: ['image'], maxCount: 1 }
   }
   if (model.alias === 'mm-h3') {

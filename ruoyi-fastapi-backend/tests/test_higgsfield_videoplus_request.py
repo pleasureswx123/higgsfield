@@ -9,6 +9,38 @@ from tests.test_higgsfield_model_capabilities import capability
 
 
 class VideoPlusRequestTests(unittest.TestCase):
+    def test_eva_multi_video_methods(self):
+        from module_higgsfield.entity.vo.model_capability_vo import ParameterRule, MediaRoleRule
+        cap = capability()
+        cap.reference_rules.max_total = 50
+        cap.reference_rules.roles['first_frame'].min_count = 0
+        cap.reference_rules.roles['reference_video'] = MediaRoleRule(mediaTypes=['video'], maxCount=10)
+        for name, choices in [('omni_reference_task_type', ['edit', 'extend']), ('extend_direction', ['before', 'after'])]:
+            cap.parameters_schema.properties[name] = ParameterRule(type='string', enum=choices)
+
+        def compile_video(lengths, **parameters):
+            media = [dict(ordinal=i, mediaRole='reference_video', mediaType='video', seconds=str(length),
+                          width=1280, height=720, mimeType='video/mp4', byteSize='4000') for i, length in enumerate(lengths)]
+            return VideoPlusRequestService.video('mm-eva-sd-2.5', cap, {
+                'compiled': {'compilerVersion': 1, 'media': media, 'promptParagraphs': []},
+                'parameters': {'duration': 6, **parameters}
+            }, {i: SecretStr(f'https://example.com/{i}') for i in range(len(media))})
+
+        self.assertEqual(compile_video([3]*10)['omni_reference_task_type'], 'reference')
+        edited = compile_video([4, 5], omni_reference_task_type='edit')
+        self.assertEqual((edited['ratio'], edited['duration']), ('adaptive', -1))
+        content = edited['messages'][0]['content']
+        self.assertIn('编辑视频 1', content[0]['text'])
+        self.assertEqual([item['video_url']['url'] for item in content[1:]],
+                         ['https://example.com/0', 'https://example.com/1'])
+        extended = compile_video([5], omni_reference_task_type='extend', extend_direction='before')
+        self.assertNotIn('extend_direction', extended)
+        self.assertIn('向前延长', extended['messages'][0]['content'][0]['text'])
+        self.assertEqual(extended['duration'], 6)
+        for lengths, mode in [([3], 'edit'), ([16, 15], 'extend'), ([], 'edit')]:
+            with self.assertRaises(ValueError):
+                compile_video(lengths, omni_reference_task_type=mode)
+
     def test_reference_dimensions_before_submission(self):
         image = {'ordinal': 0, 'mediaType': 'image', 'mediaRole': 'first_frame', 'height': 100}
         snapshot = {'parameters': {'duration': 6}, 'compiled': {

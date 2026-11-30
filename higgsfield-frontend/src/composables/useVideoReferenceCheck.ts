@@ -6,10 +6,12 @@ import { useAuthStore } from '@/stores/auth'
 export function useVideoReferenceCheck(input: () => VideoReferenceInput | undefined) {
   const auth = useAuthStore()
   const checking = ref(false), error = ref(''), notice = ref(''), revision = ref(0)
+  const durations = ref<Record<string, string>>({})
+  const videoDuration = ref('')
   const signature = computed(() => JSON.stringify(input()))
   watch([signature, revision, () => auth.token], (_, __, cleanup) => {
     const payload = input()
-    error.value = ''; notice.value = ''
+    error.value = ''; notice.value = ''; videoDuration.value = ''; durations.value = {}
     checking.value = Boolean(payload)
     if (!payload) return
     const controller = new AbortController()
@@ -17,6 +19,8 @@ export function useVideoReferenceCheck(input: () => VideoReferenceInput | undefi
       try {
         const { data } = await checkVideoReferences(payload, controller.signal)
         if (controller.signal.aborted) return
+        durations.value = data.videoDurations ?? {}
+        if (data.videoSeconds) videoDuration.value = ' · ' + Number(data.videoSeconds) + '/30 秒'
         error.value = data.issues.join('；')
         if (data.adapted.length) notice.value = data.adapted.join('、') + '将在提交时自动适配，原图保留。'
       } catch (cause) {
@@ -28,5 +32,5 @@ export function useVideoReferenceCheck(input: () => VideoReferenceInput | undefi
     cleanup(() => { clearTimeout(timer); controller.abort() })
   }, { immediate: true, flush: 'sync' })
   const block = computed(() => checking.value ? '正在检查参考图…' : error.value)
-  return { block, checking, notice, error, retry: () => revision.value++ }
+  return { block, durations, videoDuration, checking, notice, error, retry: () => revision.value++ }
 }

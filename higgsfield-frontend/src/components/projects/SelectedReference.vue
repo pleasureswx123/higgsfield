@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { IconX, IconMaximize, IconPencil } from '@tabler/icons-vue'
+import { IconX, IconMaximize } from '@tabler/icons-vue'
 import { ElDialog } from 'element-plus'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { useReferencePreview } from '@/composables/useReferencePreview'
@@ -7,15 +7,12 @@ import type { DraftReference } from '@/api/creation'
 import ReferenceThumbnail from './ReferenceThumbnail.vue'
 import { useReferenceName } from '@/composables/useReferenceName'
 const props = defineProps<{ item: DraftReference; projectId: string; disabled: boolean; protected: boolean; video?: boolean; label?: string; videoModelVersion?: string }>()
-const emit = defineEmits<{ remove: []; edit: [anchor: HTMLElement] }>()
+const emit = defineEmits<{ remove: [] }>()
 const preview = useReferencePreview(() => !props.disabled, () => props.videoModelVersion)
 const frameLabel = () => props.item.mediaRole === 'first_frame' ? '首帧' : props.item.mediaRole === 'last_frame' ? '尾帧' : ''
 const name = useReferenceName(() => props.item.elementRevisionId ? props.item.assetVersionId : '', () => props.item.elementRevisionId || '', () => props.projectId)
 function enlarge() {
   void preview.show({ displayName: name.value || (props.video ? '参考视频预览' : '参考图片预览'), assetVersionIds: [props.item.assetVersionId], allowedMediaRoles: [props.video ? 'reference_video' : 'reference_image'] })
-}
-function edit(event: MouseEvent) {
-  emit('edit', (event.currentTarget as HTMLElement).closest('.composer-main-panel') as HTMLElement)
 }
 </script>
 <template>
@@ -23,8 +20,7 @@ function edit(event: MouseEvent) {
   <div class="selected-reference" :class="{ 'selected-video': video }" :aria-label="video ? '已选参考视频' : '已选参考图片'">
     <ReferenceThumbnail :version-id="item.assetVersionId" fill passive :allow-original="!video" />
     <span v-if="item.elementRevisionId" class="element-caption" :title="name ? `@${name}` : '元素引用'">{{ name ? `@${name}` : '@元素' }}</span>
-    <span v-if="video" class="video-caption">{{ label || '参考视频' }}</span>
-    <button v-if="video" class="reference-edit" type="button" :disabled="disabled" aria-label="编辑参考视频" title="选择参考视频" @click="edit"><IconPencil :size="13" /></button>
+    <span v-if="video" class="video-caption">▶ {{ label || '参考视频' }}</span>
     <button class="reference-enlarge" type="button" :disabled="disabled" :aria-label="`放大参考${video ? '视频' : '图片'} ${item.assetVersionId}`" title="放大预览" @click="enlarge"><IconMaximize :size="19" /></button>
     <button class="reference-remove" type="button" :disabled="disabled" :aria-label="`移除${video ? '视频' : '图片'}引用 ${item.assetVersionId}`" title="移除引用及提示词中的对应标签" @click="$emit('remove')"><IconX :size="12" /></button>
   </div>
