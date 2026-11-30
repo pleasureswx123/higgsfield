@@ -161,6 +161,9 @@ class ProviderExchangeService:
                 milestone = 'responseBodyAt'
             if milestone:
                 milestones[milestone] = datetime.now(timezone.utc).isoformat()
+                # 视频状态查询的计时随结果一起保存，避免传输回调争用任务行锁。
+                if method == 'GET' and path.startswith('v1/video/tasks/'):
+                    return
                 try:
                     await writer(identity, {**milestones, 'timingsMs': dict(timings)})
                 except Exception:

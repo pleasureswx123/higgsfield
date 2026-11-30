@@ -17,6 +17,20 @@ from module_higgsfield.service.provider_upload_stream import ProviderUploadStrea
 
 
 class ProviderHttpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_poll_saves_network_timings_after_response(self):
+        records = []
+
+        async def save(identity, facts):
+            records.append(facts)
+
+        self.client.evidence_writer = save
+        await self.client.poll('video-task')
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]['request']['method'], 'GET')
+        for name in ('requestSentAt', 'responseHeadersAt', 'responseBodyAt', 'finishedAt'):
+            self.assertTrue(records[1][name])
+
     async def test_diagnostic_distinguishes_header_failure_body_failure_and_success(self):
         for mode, phase in (('disconnect', 'http11.receive_response_headers'),
                             ('broken_body', 'http11.receive_response_body'), ('ok', None)):
