@@ -294,12 +294,11 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-else v-for="item in imageReferences" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
         <template v-if="!frames">
           <button v-if="operation && !videos.length" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_video')">{{ method === 'edit' ? '选择待编辑原片' : '选择待延长原片' }}</button>
-          <div v-for="(video, index) in videos" :key="video.referenceKey" class="video-input">
-            <SelectedReference :item="video" :project-id="projectId" video :label="(operation && index === 0 ? '原片 · ' : '') + '视频 ' + (index + 1) + (referenceCheck.durations.value[video.assetVersionId] ? ' · ' + Number(referenceCheck.durations.value[video.assetVersionId]) + 's' : '')" :disabled="editingLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(video.referenceKey)" @remove="removeSelected(video)" />
-            <button v-if="index > 0" type="button" :disabled="editingLocked || generation.locked.value" @click="moveVideo(index, -1)">前移</button>
-          </div>
-          <span v-if="videos.length" class="frame-direction">视频 {{ videos.length }}/{{ selected?.referenceRules.roles.reference_video?.maxCount }}{{ referenceCheck.videoDuration.value }}</span>
-          <button v-if="method === 'extend'" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value" @click="setParameter('extend_direction', body.parameters.extend_direction === 'before' ? 'after' : 'before')">{{ body.parameters.extend_direction === 'before' ? '向前补拍 ⇄' : '向后续写 ⇄' }}</button>
+          <SelectedReference v-for="(video, index) in videos" :key="video.referenceKey" :item="video" :project-id="projectId" video
+            :label="(operation && index === 0 ? '原片 · ' : '') + '视频 ' + (index + 1) + (referenceCheck.durations.value[video.assetVersionId] ? ' · ' + Number(referenceCheck.durations.value[video.assetVersionId]) + ' 秒' : '')"
+            :video-summary="'已选视频 ' + videos.length + '/' + (selected?.referenceRules.roles.reference_video?.maxCount ?? videos.length) + referenceCheck.videoDuration.value"
+            :can-move-earlier="index > 0" :disabled="editingLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(video.referenceKey)"
+            @move-earlier="moveVideo(index, -1)" @remove="removeSelected(video)" />
         </template>
       </template>
 
@@ -427,8 +426,6 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 </template>
 
 <style scoped>
-.video-input { flex:none; text-align:center; }
-.video-input > button { color:var(--foreground); font-size:12px; }
 .frame-picker-button, .frame-direction { font-size:12px; }
 .frame-direction { align-self:center; color:var(--muted-foreground); }
 .frame-picker-button { display:grid; place-content:center; gap:2px; align-self:center; min-width:64px; min-height:42px; padding:0 8px; border:1px dashed var(--border); border-radius:7px; background:var(--surface-hover); color:var(--foreground); cursor:pointer; }

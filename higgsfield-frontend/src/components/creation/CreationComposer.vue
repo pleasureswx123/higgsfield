@@ -220,6 +220,8 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
             <span class="parameter-label">创作方式</span>
             <div class="parameter-options"><button v-for="option in (selected?.parametersSchema.properties.omni_reference_task_type ? ['free', 'frames', 'edit', 'extend'] as const : ['free', 'frames'] as const)" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ methodLabels[option] }}</button></div>
           </StudioPopover>
+          <button v-if="creationMethod === 'extend'" type="button" class="composer-tool" :disabled="disabled" title="切换延长方向"
+            @click="emit('parameter', 'extend_direction', parameters.extend_direction === 'before' ? 'after' : 'before')">{{ parameters.extend_direction === 'before' ? '向前补拍' : '向后续写' }} ⇄</button>
           <template v-for="[name, rule] in quickParameters" :key="name">
             <div v-if="isBatch(name, rule)" class="composer-batch" aria-label="生成数量">
               <button type="button" aria-label="减少生成数量" :disabled="disabled || batchValue(name, rule) <= batchMin(rule)" @click="stepBatch(name, rule, -1)">−</button>
