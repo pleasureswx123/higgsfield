@@ -18,6 +18,22 @@ class VideoPlusRequestTests(unittest.TestCase):
             image['width'] = width
             VideoPlusRequestService.video('mm-eva-sd-2.5', capability(), snapshot, urls)
 
+    def test_frame_ratio_and_ordinary_reference_modes(self):
+        cap = capability()
+        roles = cap.reference_rules.roles
+        roles['first_frame'].min_count = 0
+        roles['last_frame'] = roles['first_frame'].model_copy()
+        cap.parameters_schema.properties['ratio'] = cap.parameters_schema.properties['resolution'].model_copy(
+            update={'enum': ['16:9', 'adaptive']})
+        for kinds, expected in [(['first_frame'], 'adaptive'), (['first_frame', 'last_frame'], 'adaptive'),
+                                (['reference_image'], '16:9')]:
+            media = [dict(ordinal=i, mediaRole=k, mediaType='image') for i, k in enumerate(kinds)]
+            snapshot = {'compiled': {'compilerVersion': 1, 'media': media, 'promptParagraphs': []},
+                        'parameters': {'duration': 6, 'ratio': '16:9'}}
+            urls = {i: SecretStr('https://example.com/test') for i in range(len(media))}
+            result = VideoPlusRequestService.video('mm-eva-sd-2.5', cap, snapshot, urls)
+            self.assertEqual(result['ratio'], expected)
+
     def test_asset_reference_and_url_keep_original_order(self) -> None:
         snapshot = {
             'parameters': {'duration': 6},

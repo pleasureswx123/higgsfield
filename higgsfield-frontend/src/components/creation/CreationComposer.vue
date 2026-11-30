@@ -26,6 +26,7 @@ const props = withDefaults(defineProps<{
   jobLabel?: string
   jobSpinning?: boolean
   activeTask?: boolean
+  frameRatioLocked?: boolean
   referenceCount?: number
   estimate?: string
 }>(), { models: () => [], parameters: () => ({}) })
@@ -217,6 +218,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
               <button type="button" aria-label="增加生成数量" :disabled="disabled || batchValue(name, rule) >= batchMax(rule)" @click="stepBatch(name, rule, 1)">＋</button>
             </div>
             <button v-else-if="rule.type === 'boolean' && ['audio', 'generate_audio'].includes(name)" type="button" class="composer-tool" :disabled="disabled" aria-label="生成声音" :aria-pressed="valueOf(name) === true" @click="toggleAudio(name)"><IconVolume v-if="valueOf(name) === true" :size="16" /><IconVolumeOff v-else :size="16" />{{ displayValue(name, valueOf(name)) }}</button>
+            <span v-else-if="name === 'ratio' && frameRatioLocked" class="composer-tool" title="首帧和首尾帧模式使用首帧画幅"><IconMaximize :size="16" />跟随首帧</span>
             <StudioPopover v-else placement="top" trigger="click" :width="isRatio(name) ? 224 : isDuration(name) ? 264 : name === 'resolution' && kind === 'image' ? 228 : name === 'bitrate_mode' ? 214 : 180" :show-arrow="false" :visible="menu === name" :disabled="parameterDisabled(name)" @update:visible="menu = $event ? name : ''" :popper-class="kind === 'video' ? 'creation-control-popover creation-video-popover' : isRatio(name) ? 'creation-control-popover creation-ratio-popover' : name === 'quality' ? 'creation-control-popover creation-quality-popover' : name === 'resolution' ? 'creation-control-popover creation-resolution-popover' : 'creation-control-popover'">
               <template #reference><button type="button" class="composer-tool" :disabled="parameterDisabled(name)" :title="name === 'resolution' && parameterDisabled(name) ? '尺寸由模型自动决定，切换固定比例可选择分辨率' : undefined" :aria-label="labels[name] || name"><component :is="modeIcons[String(valueOf(name))] || IconLayoutColumns" v-if="isMode(name)" :size="16" /><IconMaximize v-else-if="isRatio(name)" :size="16" /><IconDiamond v-else-if="['quality', 'bitrate_mode', 'resolution'].includes(name)" :size="16" /><IconClock v-else-if="['duration', 'duration_seconds'].includes(name)" :size="16" />{{ displayValue(name, valueOf(name)) ?? labels[name] ?? name }}</button></template>
               <label v-if="!isMode(name)" class="parameter-label">{{ labels[name] || name }}</label>

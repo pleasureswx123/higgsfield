@@ -122,9 +122,11 @@ class GenerationInputService:
                     policy = upload_policy(row[1].gateway_alias, row[1].model_version_id)
                     for item in compiled['media']:
                         requires_copy(item, policy)
-                VideoPlusRequestService.video(row[1].gateway_alias, capabilities,
+                video_request = VideoPlusRequestService.video(row[1].gateway_alias, capabilities,
                     {'parameters': parameters, 'compiled': compiled},
                     {index: SecretStr('https://reference.invalid/media') for index in range(len(compiled['media']))})
+                if 'ratio' in video_request:
+                    parameters['ratio'] = video_request['ratio']
             except ValueError as error:
                 WorkspaceService.conflict('VIDEO_INPUT_INVALID', str(error))
         if payload.kind == 'image':

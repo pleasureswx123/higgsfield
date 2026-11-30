@@ -45,11 +45,30 @@ def upload_policy(alias, version_id, configured=None):
     return policy
 
 
-def check_image_roles(alias, media):
+def reference_mode_policy(alias, rules):
+    # 网关发布配置与底层模型分别限流；两类参考图最终使用相同的供应商角色。
+    limit = None
+    adaptive = alias == 'mm-eva-sd-2.5'
+    if adaptive:
+        published = max((rule.max_count for role, rule in rules.roles.items()
+                         if role in ('reference_image', 'reference_person')), default=0)
+        limit = min(30, published, rules.max_total)
+    elif alias in SD_MODELS or alias == 'mm-h3':
+        limit = 9
+    return {'maxReferenceImages': limit, 'adaptiveFrameRatio': adaptive}
+
+
+def check_image_roles(alias, media, rules):
     roles = [item['mediaRole'] for item in media]
-    if alias in SD_MODELS or alias == 'mm-h3':
-        if sum(role in ('reference_image', 'reference_person') for role in roles) > 9:
-            raise ValueError('普通参考图和人物参考图合计最多 9 张，请减少参考图')
+    mode = reference_mode_policy(alias, rules)
+    limit = mode['maxReferenceImages']
+    if limit is not None and sum(role in ('reference_image', 'reference_person') for role in roles) > limit:
+        raise ValueError(f'普通参考图和人物参考图合计最多 {limit} 张，请减少参考图')
+    if mode['adaptiveFrameRatio'] and set(roles) & {'first_frame', 'last_frame'}:
+        if set(roles) - {'first_frame', 'last_frame'}:
+            raise ValueError('首尾帧与普通参考素材不能混用，请选择一种模式')
+        if 'first_frame' not in roles:
+            raise ValueError('使用尾帧时请同时选择首帧')
     if alias == 'mm-h3' and set(roles) & {'first_frame', 'last_frame'} and set(roles) - {'first_frame', 'last_frame'}:
         raise ValueError('H3 的首尾帧与普通参考素材不能混用，请选择一种模式')
 

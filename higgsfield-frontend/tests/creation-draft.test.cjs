@@ -77,6 +77,30 @@ function harness(api = {}, confirm = () => true, autoSave = false) {
   return { state, auth, calls, hooks, folder }
 }
 
+test('普通参考图与人物图共享模型目录下发的张数上限', () => {
+  const { appendCandidate } = referenceHelpers()
+  const model = { videoReferenceMode: { maxReferenceImages: 2, adaptiveFrameRatio: true },
+    referenceRules: { maxTotal: 8, roles: { reference_person: { maxCount: 2, mediaTypes: ['image'] } } } }
+  const current = [{ referenceKey: '1', assetVersionId: '1', mediaRole: 'reference_image' }]
+  const person = { kind: 'asset', assetVersionIds: ['2'], allowedMediaRoles: ['reference_person'] }
+  const accepted = appendCandidate(current, person, 'reference_person', model)
+  assert.equal(accepted.length, 2)
+  assert.throws(() => appendCandidate(accepted, { ...person, assetVersionIds: ['3'] }, 'reference_person', model), /最多 2 张/)
+})
+
+test('首尾帧自动跟随首帧画幅，移除后恢复原比例', async () => {
+  const { state } = harness()
+  await new Promise(setImmediate)
+  state.selected.value = { videoReferenceMode: { adaptiveFrameRatio: true } }
+  state.parameters.value = { ratio: '16:9' }
+  state.references.value = [{ mediaRole: 'first_frame' }]
+  assert.equal(state.body.value.parameters.ratio, 'adaptive')
+  state.references.value = [{ mediaRole: 'first_frame' }, { mediaRole: 'last_frame' }]
+  assert.equal(state.body.value.parameters.ratio, 'adaptive')
+  state.references.value = [{ mediaRole: 'reference_image' }]
+  assert.equal(state.body.value.parameters.ratio, '16:9')
+})
+
 test('完成后清空输入并保留参数及历史草稿，保存中不清理', async () => {
   const { state, hooks } = harness()
   await new Promise(setImmediate)

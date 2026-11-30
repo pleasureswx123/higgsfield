@@ -34,7 +34,7 @@ class VideoReferenceCheckService:
         policy = upload_policy(alias, payload.model_version_id)
         media = compiled['media']
         try:
-            check_image_roles(alias, media)
+            check_image_roles(alias, media, cap.reference_rules)
         except ValueError as exc:
             WorkspaceService.conflict('VIDEO_INPUT_INVALID', str(exc))
         files = []

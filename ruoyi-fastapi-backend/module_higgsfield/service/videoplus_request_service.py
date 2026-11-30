@@ -48,7 +48,9 @@ class VideoPlusRequestService:
         ModelCapabilityService.references(capabilities, compiled)
         urls = media_urls or {}
         media = compiled['media']
-        check_image_roles(gateway_alias, media)
+        check_image_roles(gateway_alias, media, capabilities.reference_rules)
+        if gateway_alias == 'mm-eva-sd-2.5' and any(item['mediaRole'] == 'first_frame' for item in media):
+            parameters['ratio'] = 'adaptive'
         if gateway_alias == 'mm-h3':
             if not media and parameters.get('ratio') == 'adaptive':
                 raise ValueError('H3 文生视频必须选择具体比例')

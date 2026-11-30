@@ -68,9 +68,19 @@ export function appendCandidate(
   if (!fresh.length) throw new Error('所选引用已经加入草稿')
   if (current.length + fresh.length > 200) throw new Error('一份草稿最多保存200项素材引用')
   if (model) {
-    if (current.length + fresh.length > model.referenceRules.maxTotal)
+    const byRole = new Set(current.map(item => item.mediaRole + ':' + item.assetVersionId))
+    for (const id of fresh) byRole.add(role + ':' + id)
+    const roles = [...byRole].map(key => key.split(':')[0])
+    const mode = model.videoReferenceMode
+    if (mode?.adaptiveFrameRatio && roles.some(r => r === 'first_frame' || r === 'last_frame') &&
+        roles.some(r => r !== 'first_frame' && r !== 'last_frame'))
+      throw new Error('首尾帧与普通参考素材不能混用，请选择一种模式')
+    if (mode?.maxReferenceImages != null &&
+        roles.filter(r => r === 'reference_image' || r === 'reference_person').length > mode.maxReferenceImages)
+      throw new Error(`普通参考图和人物参考图合计最多 ${mode.maxReferenceImages} 张，请减少参考图`)
+    if (byRole.size > model.referenceRules.maxTotal)
       throw new Error('所选素材超过当前模型引用总数限制')
-    const count = current.filter((item) => item.mediaRole === role).length + fresh.length
+    const count = roles.filter(value => value === role).length
     if (count > model.referenceRules.roles[role]!.maxCount)
       throw new Error('所选素材超过当前模型对应角色的数量限制')
   }

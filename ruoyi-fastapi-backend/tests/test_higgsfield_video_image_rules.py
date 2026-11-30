@@ -45,5 +45,12 @@ class VideoImageRulesTests(unittest.TestCase):
 
     def test_shared_reference_limit(self):
         media = [dict(mediaRole='reference_image')] * 8 + [dict(mediaRole='reference_person')] * 2
+        rules = SimpleNamespace(roles={'reference_image': SimpleNamespace(max_count=9)}, max_total=15)
         with self.assertRaisesRegex(ValueError, '9 张'):
-            check_image_roles('mm-eva-sd-2.5', media)
+            check_image_roles('mm-eva-sd-2.5', media, rules)
+        check_image_roles('mm-eva-sd-2.5', media[:9], rules)
+        rules.roles['reference_image'].max_count = 30
+        rules.max_total = 40
+        check_image_roles('mm-eva-sd-2.5', [media[0]] * 30, rules)
+        with self.assertRaisesRegex(ValueError, '30 张'):
+            check_image_roles('mm-eva-sd-2.5', [media[0]] * 31, rules)

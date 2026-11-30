@@ -85,6 +85,8 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
   )
   const missingModel = computed(() => !!selectedVersion.value && !selected.value)
   const form = computed(() => ({ prompt: prompt.value }))
+  const frameRatioLocked = computed(() => !!selected.value?.videoReferenceMode?.adaptiveFrameRatio &&
+    references.value.some(item => item.mediaRole === 'first_frame' || item.mediaRole === 'last_frame'))
   const body = computed<DraftBody>(() => ({
     ...preservedBody.value,
     schemaVersion: 1,
@@ -106,7 +108,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
             ],
           },
     modelVersionId: selectedVersion.value,
-    parameters: parameters.value,
+    parameters: frameRatioLocked.value ? { ...parameters.value, ratio: 'adaptive' } : parameters.value,
   }))
   const saved = ref('')
   const promptDocument = computed<PromptDocument>({
@@ -255,7 +257,10 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       parameters.value = { ...loaded.body.parameters }
       page.value = 1
       q.value = ''
-      saved.value = signature.value
+      // 旧草稿曾保存固定比例，让自动保存记录当前首帧模式的有效参数。
+      saved.value = frameRatioLocked.value && loaded.body.parameters.ratio !== 'adaptive'
+        ? JSON.stringify({ kind: loaded.kind, body: loaded.body, references: references.value })
+        : signature.value
       notice.value = modelWarning
       await load()
     } catch (cause) {
@@ -588,6 +593,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
   scheduleAutoSave()
   return {
     folderId,
+    frameRatioLocked,
     replaceConfirmationOpen,
     confirmReplacement,
     autoSaveError,

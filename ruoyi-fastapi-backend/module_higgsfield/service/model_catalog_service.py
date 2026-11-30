@@ -8,6 +8,7 @@ from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
 from module_higgsfield.service.generation_policy_service import GenerationPolicyService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
+from module_higgsfield.service.video_reference_padding import reference_mode_policy
 
 
 class ModelCatalogService:
@@ -60,6 +61,7 @@ class ModelCatalogService:
                     'parametersSchema': config.parameters_schema.model_dump(by_alias=True),
                     'referenceRules': config.reference_rules.model_dump(by_alias=True),
                     'defaultParameters': config.default_parameters,
+                    'videoReferenceMode': reference_mode_policy(version.gateway_alias, config.reference_rules) if model.kind == 'video' else None,
                     'availableVariants': grouped.get(version.model_version_id, []),
                     'availability': cls.availability(project, config, runtime_ready),
                 }
