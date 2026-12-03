@@ -19,7 +19,7 @@ def create_video_worker(
     sessions: async_sessionmaker[AsyncSession],
     worker_id: str,
     *,
-    concurrency: int = 4,
+    concurrency: int = 100,
     lease_seconds: int = 60,
     handler_timeout: float = 300,
     credential_crypto: CredentialCryptoService | None = None,
@@ -49,4 +49,5 @@ def create_video_worker(
         lease_seconds=lease_seconds,
         handler_timeout=handler_timeout,
         kinds=('video',),
+        capacity_key='hf.worker.concurrency.video',
     )

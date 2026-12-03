@@ -16,10 +16,15 @@ export const createCredentialTest = (id, data, key) => request({
   url: `${base}/credential-versions/${encodeURIComponent(id)}/tests`, method: 'post', data,
   headers: { 'Idempotency-Key': key, repeatSubmit: false },
 })
+export const cancelQueuedTest = id => request({
+  url: `${base}/credential-tests/${encodeURIComponent(id)}/cancel-queued`, method: 'post',
+})
 export const getCredentialTest = (id, signal) =>
   request({ url: `${base}/credential-tests/${encodeURIComponent(id)}`, signal })
-export const getCredentialTestPreview = (id, params) =>
-  request({ url: `${base}/credential-versions/${encodeURIComponent(id)}/test-preview`, params })
+export const getCredentialTestPreview = (id, params, imageTest) => imageTest
+  ? request({ url: `${base}/credential-versions/${encodeURIComponent(id)}/image-test-preview`, method: 'post',
+      params, data: imageTest, headers: { repeatSubmit: false } })
+  : request({ url: `${base}/credential-versions/${encodeURIComponent(id)}/test-preview`, params })
 export const listCredentialTests = (id, params, signal) =>
   request({ url: `${base}/credential-versions/${encodeURIComponent(id)}/tests`, params, signal })
 export const changeCredentialState = (id, action, data, key) =>

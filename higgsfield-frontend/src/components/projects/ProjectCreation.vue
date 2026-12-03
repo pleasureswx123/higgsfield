@@ -21,10 +21,12 @@ import DraftReferences from './DraftReferences.vue'
 import SelectedReference from './SelectedReference.vue'
 import type { DraftReference } from '@/api/creation'
 import ComposerPrompt from '@/components/creation/ComposerPrompt.vue'
+import { imagePromptIssue } from '@/utils/promptDocument'
 import { removePromptReference } from '@/utils/promptEditorDocument'
 import GenerationDetail from './GenerationDetail.vue'
 import type { GenerationActivityState } from '@/composables/useGenerationActivity'
 import { useCreationProgress } from '@/composables/useCreationProgress'
+import { useImageCreationMethod } from '@/composables/useImageCreationMethod'
 import { useVideoReferenceCheck } from '@/composables/useVideoReferenceCheck'
 import { useGenerationSubmit } from '@/composables/useGenerationSubmit'
 const props = defineProps<{ projectId: string; activity: GenerationActivityState; initialPrompt?: string; initialKind?: 'image' | 'video'; dock?: boolean; landing?: boolean; emptyFolder?: boolean; projectName?: string; canCreateFolder?: boolean; currentFolder?: string | null }>()
@@ -86,10 +88,14 @@ watch([() => props.currentFolder, folderId, opening, draftLocked], () => {
   if (props.currentFolder && !opening.value && !draftLocked.value) folderId.value = props.currentFolder
 }, { flush: 'post', immediate: true })
 watch(draftsOpen, open => { if (open) void loadDrafts() })
+const { imageRole, imageEdit, switchImageMethod, resetImageMethod } = useImageCreationMethod(selected, references, promptDocument)
+watch([() => props.currentFolder, opening], resetImageMethod)
 const imageReferences = computed(() => {
   const images = references.value.filter(item => item.mediaRole !== 'reference_video')
   if (selected.value?.videoReferenceMode?.adaptiveFrameRatio && images.some(item => item.mediaRole === 'first_frame'))
-    return images.sort((a, b) => Number(b.mediaRole === 'first_frame') - Number(a.mediaRole === 'first_frame'))
+    if (kind.value === 'image') return images
+  return images.sort((a, b) => Number(b.mediaRole === 'first_frame') - Number(a.mediaRole === 'first_frame'))
+  if (kind.value === 'image') return images
   return images.sort((a, b) => Number(Boolean(a.elementRevisionId)) - Number(Boolean(b.elementRevisionId)))
 })
 const { available: hasMethods, frames, method, inputModel, switchMethod: selectMethod, reset: resetMethod } =
@@ -115,7 +121,8 @@ const referenceCheck = useVideoReferenceCheck(() => {
   if (kind.value !== 'video' || !selected.value || !references.value.length) return
   return { projectId: props.projectId, modelVersionId: selected.value.versionId, references: references.value, taskType: operation.value ? method.value as 'edit' | 'extend' : undefined }
 })
-const generationBlock = computed(() => (frames.value && !frameSlots.value[0]?.item ? '请先选择首帧' : '') || (operation.value && !videos.value.length ? '请添加待处理的视频' : '') || referenceCheck.block.value || generationLocationBlock.value)
+const promptIssue = computed(() => kind.value === 'image' ? imagePromptIssue(promptDocument.value, references.value) : '')
+const generationBlock = computed(() => promptIssue.value || (imageEdit.value && !references.value.length ? '请选择要编辑的图片' : '') || (frames.value && !frameSlots.value[0]?.item ? '请先选择首帧' : '') || (operation.value && !videos.value.length ? '请添加待处理的视频' : '') || referenceCheck.block.value || generationLocationBlock.value)
 function removeSelected(item: DraftReference) {
   if (draftLocked.value || opening.value || generation.locked.value) return
   const remaining = references.value.filter(value => value.referenceKey !== item.referenceKey).map((value, ordinal) => ({ ...value, ordinal }))
@@ -226,7 +233,7 @@ watch(() => [latestSubmitted.value, generation.sameAsAccepted.value, draftLocked
   if (!row || row.id !== generation.acceptedId.value || completedInputCleared.has(row.id)
     || generationFeedback(row).tone !== 'success' || !generation.sameAsAccepted.value) return
   // 只清理本次已成功且未再修改的输入，不能覆盖用户正在准备的下一次创作。
-  if (clearCompletedInput()) { resetMethod(); completedInputCleared.add(row.id) }
+  if (clearCompletedInput()) { resetMethod(); resetImageMethod(); completedInputCleared.add(row.id) }
 })
 const generationBusy = computed(() => Boolean(submissionFeedback.value?.busy))
 const buttonLabel = computed(() => generation.submitting.value ? '保存任务…' : generation.checking.value || generation.generating.value ? '检查参数…' : submissionFeedback.value?.label)
@@ -250,6 +257,18 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
       <div class="creation-guides"><span>输入描述</span><span>添加素材或 @ 元素</span><span>生成并保存到项目</span></div>
     </header>
     <div v-if="!currentFolder" class="creation-save-location"><CreationDestination v-model="folderId" :project-id="projectId" :can-create="canCreateFolder" @generation-block="destinationBlock = $event" @created="emit('foldersChanged')" :disabled="draftLocked || opening || generation.locked.value || generation.generating.value" /></div>
+    <Dialog :open="Boolean(generation.quote.value?.unresolvedJobId)" @update:open="value => { if (!value) generation.invalidate() }">
+      <DialogContent class="studio-dialog">
+        <DialogHeader>
+          <DialogTitle>相同请求已有待核实的任务</DialogTitle>
+          <DialogDescription>任务 {{ generation.quote.value?.unresolvedJobId }} 的生成结果和费用尚未确认。再次生成会创建新任务，可能重复计费。</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" :disabled="generation.submitting.value" @click="generation.submit()">仍要新建任务</Button>
+          <Button :disabled="generation.submitting.value" @click="taskId = generation.quote.value?.unresolvedJobId; generation.invalidate()">查看原任务</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     <Dialog :open="replaceConfirmationOpen" @update:open="value => { if (!value) confirmReplacement(false) }">
       <DialogContent class="studio-dialog">
         <DialogHeader>
@@ -268,20 +287,21 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" @submit.prevent>
     <ElFormItem prop="prompt">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
-      :generation-block="generationBlock" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" :parameters="body.parameters" :reference-count="references.length" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+      :generation-block="generationBlock" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" :parameters="body.parameters" :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
       @kind="changeKind" @model="choose" @parameter="setParameter" @reference="(source, anchor) => referencePicker?.show(source, anchor)"
       @generate="checkGeneration">
       <template #prompt>
-        <ComposerPrompt :key="hasMethods ? method : kind" ref="promptEditor" v-model="promptDocument" :references="references" :project-id="projectId" :model="inputModel"
+        <ComposerPrompt :image-edit="imageEdit" :key="hasMethods ? method : kind" ref="promptEditor" v-model="promptDocument" :references="references" :project-id="projectId" :model="inputModel"
           :context="kind" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
           @apply="value => { promptDocument = value.prompt; references = value.references }" />
+        <p v-if="promptIssue" role="alert">{{ promptIssue }}</p>
       </template>
       <template #history>
         <button type="button" class="creation-history-toggle" title="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen"><IconHistory :size="16" /></button>
       </template>
-      <template v-if="frames || imageReferences.length || videos.length || operation" #images>
+      <template v-if="imageEdit || frames || imageReferences.length || videos.length || operation" #images>
         <template v-if="frames">
           <template v-for="({ role, item }, index) in frameSlots" :key="role">
             <span v-if="index" aria-hidden="true" class="frame-direction">→</span>
@@ -291,7 +311,8 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
             </button>
           </template>
         </template>
-        <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-else v-for="item in imageReferences" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
+        <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-else v-for="(item, index) in imageReferences" :label="imageEdit ? '图 ' + (index + 1) : undefined" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
+        <button v-if="imageEdit && references.length < Math.min(imageRole?.maxCount ?? 0, selected?.referenceRules.maxTotal ?? 0)" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_image')">{{ references.length ? '＋ 添加参考图' : '＋ 选择要编辑的图片' }}</button>
         <template v-if="!frames">
           <button v-if="operation && !videos.length" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_video')">{{ method === 'edit' ? '选择待编辑原片' : '选择待延长原片' }}</button>
           <SelectedReference v-for="(video, index) in videos" :key="video.referenceKey" :item="video" :project-id="projectId" video

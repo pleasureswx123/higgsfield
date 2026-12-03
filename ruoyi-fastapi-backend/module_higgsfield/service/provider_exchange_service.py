@@ -1,6 +1,8 @@
 """保存发送时的脱敏交换证据；查询不会重新编译或发送请求。"""
 from module_higgsfield.dao.project_activity_notification_dao import ProjectActivityNotificationDao
 
+from module_higgsfield.service.gateway_image_test import needs_biz_id
+
 import json
 import hashlib
 import asyncio
@@ -90,6 +92,25 @@ class ProviderExchangeService:
 
         transport.evidence_writer = save
 
+    @staticmethod
+    def inline_image_sizes(payload):
+        """记录内嵌参考图的 Base64 正文字节数，不保留图片内容。"""
+        messages = payload.get('messages') if isinstance(payload, dict) else None
+        if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict):
+            return {}
+        parts = messages[0].get('content')
+        if not isinstance(parts, list):
+            return {}
+        images = (part.get('image_url') for part in parts if isinstance(part, dict) and part.get('type') == 'image_url')
+        sizes = {}
+        for index, image in enumerate(images):
+            url = image.get('url') if isinstance(image, dict) else None
+            if isinstance(url, str) and url.startswith('data:image/'):
+                offset = url.find(',')
+                if offset >= 0:
+                    sizes[str(index)] = len(url) - offset - 1
+        return sizes
+
     @classmethod
     async def capture(cls, transport, method, path, content, content_type, action):
         writer = transport.evidence_writer
@@ -98,9 +119,14 @@ class ProviderExchangeService:
         identity = uuid4().hex
         secret = transport.secret.get_secret_value()
         body = None
+        inline_sizes = {}
         if isinstance(content, bytes):
             try:
-                body = cls.redact(json.loads(content), secret, parse_embedded=False)
+                payload = json.loads(content)
+                if path == 'v1/chat/completions':
+                    inline_sizes = cls.inline_image_sizes(payload)
+                body = cls.redact(payload, secret, parse_embedded=False)
+                del payload
             except (ValueError, UnicodeError):
                 body = '[非 JSON 请求正文已省略]'
         elif content is not None:
@@ -117,8 +143,11 @@ class ProviderExchangeService:
             },
             'body': body,
         }
+        if not needs_biz_id(transport.connection.base_url, path):
+            request['headers'].pop('X-Biz-Id')
         await writer(
             identity, {'id': identity, 'request': request, 'startedAt': datetime.now(timezone.utc).isoformat(),
+                       **({'inlineMediaBytes': inline_sizes} if inline_sizes else {}),
                        'requestBodyBytes': len(content) if isinstance(content, bytes) else None,
                        'requestBodySha256': hashlib.sha256(content).hexdigest() if isinstance(content, bytes) else None}
         )

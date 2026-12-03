@@ -1,15 +1,16 @@
 /** 接入助手只补齐当前模型配置，不替换其他模型或其他供应商的路由。 */
 export function appendSetupRoute(current, modelId, accountId, credentialId) {
   const routes = structuredClone(current.routes)
+  const candidate = { credentialId, priority: 100, maxConcurrency: null }
   const existing = routes.find(row => row.modelId === modelId && row.accountId === accountId)
   if (existing) {
     existing.enabled = true
     if (!existing.credentials.some(row => row.credentialId === credentialId)) {
-      existing.credentials.push({ credentialId, priority: 100, maxConcurrency: 1 })
+      existing.credentials.push(candidate)
     }
   } else {
     routes.push({ modelId, accountId, priority: 100, enabled: true,
-      credentials: [{ credentialId, priority: 100, maxConcurrency: 1 }] })
+      credentials: [candidate] })
   }
   return { revision: current.revision, routes }
 }

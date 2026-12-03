@@ -50,6 +50,7 @@ class GenerationPipelineTests(unittest.IsolatedAsyncioTestCase):
             '20261027_25_price_publish.py',
             '20261027_27_budgets.py',
             '20261027_35_provider_calls.py',
+            '20261203_99_generation_circuit.py',
         ):
             spec = importlib.util.spec_from_file_location('pipeline_setup', MIGRATIONS / name)
             self.migration = importlib.util.module_from_spec(spec)

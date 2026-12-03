@@ -39,11 +39,13 @@ class CredentialTestRecheckService:
                 raise ValueError('仅允许复核保留完整响应的解析失败测试')
             call_id, before = call.call_id, dict(test.result)
             facts = {key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}
+            from module_higgsfield.service.gateway_image_test import BASE, EDIT_PATH, IMAGE_PATH
+            native = (call.request_metadata or {}).get('requestSnapshot', {}).get('url') in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}')
             http_status = evidence.http_status
         body = await evidence_storage.load(facts, call_id, test_id)
         result = await asyncio.to_thread(CredentialTestImageProbeService.parse,
             ProviderHttpResult(transport='response', http_status=http_status, body=body),
-            max_bytes=max_bytes, verify_media=storage.verify_media)
+            native=native, max_bytes=max_bytes, verify_media=storage.verify_media)
         after = result.diagnostic.model_dump(by_alias=True)
         if not apply or not result.diagnostic.model_verified:
             return after

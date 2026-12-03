@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
-import { generationFeedback } from '@/utils/generationFeedback'
+import { generationElapsed, generationFeedback } from '@/utils/generationFeedback'
 const feedbackNow = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { IconRefresh, IconPhoto, IconVideo } from '@tabler/icons-vue'
@@ -14,6 +14,13 @@ import GenerationOutputMetadata from './GenerationOutputMetadata.vue'
 import GenerationExecution from './GenerationExecution.vue'
 import { archiveProgressText } from '@/utils/archiveProgress'
 
+const executionPanel = ref<HTMLDetailsElement>()
+function showExecution() {
+  if (!executionPanel.value) return
+  executionPanel.value.open = true
+  executionPanel.value.querySelector('summary')?.focus()
+  executionPanel.value.scrollIntoView({ block: 'start' })
+}
 const identity = defineModel<string | undefined>()
 function closeDetail() {
   identity.value = undefined
@@ -99,7 +106,7 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
   <Sheet :open="!!identity" @update:open="value => { if (!value) closeDetail() }">
     <SheetContent side="right" class="generation-detail-sheet" close-label="关闭生成详情">
       <header class="detail-heading">
-        <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ summaryStatus }}<span v-if="detail"> · {{ formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
+        <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ summaryStatus }}<span v-if="detail"> · 任务 {{ detail.id }} · {{ generationElapsed(detail, feedbackNow) || formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
         <Button variant="ghost" class="detail-refresh" aria-label="刷新详情" title="刷新详情" :disabled="loading" @click="refresh"><IconRefresh :size="17" /></Button>
       </header>
       <div class="detail-scroll">
@@ -107,6 +114,7 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
         <p v-if="error" role="alert" class="project-error">{{ error }}</p>
         <section v-if="detail" class="generation-detail">
           <p v-if="taskFeedback && taskFeedback.tone !== 'success'" class="record-diagnostic" role="status">{{ taskFeedback.description }}</p>
+          <Button v-if="detail.execution" variant="ghost" @click="showExecution">查看执行过程与调用详情</Button>
           <div class="result-preview">
             <img v-if="mediaUrl && mediaKind === 'image'" :src="mediaUrl" alt="生成结果预览" />
             <video v-else-if="mediaUrl && mediaKind === 'video'" :src="mediaUrl" controls preload="metadata" />
@@ -133,7 +141,10 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           <p v-if="chosenOutput?.destinationIssue" class="muted">生成结果已保留，但未能加入原素材目录。</p>
           <p v-if="chosenOutput?.file?.state === 'unavailable'" class="muted">文件当前不可用</p>
           <GenerationOutputMetadata v-if="chosenOutput" :output="chosenOutput" hide-work-status />
-          <GenerationExecution v-if="detail.execution" :execution="detail.execution" />
+          <details v-if="detail.execution" ref="executionPanel" class="detail-section">
+            <summary>执行过程与调用详情</summary>
+            <GenerationExecution :execution="detail.execution" />
+          </details>
           <details v-if="detail.kind !== 'chat'" class="detail-section" @toggle="event => { if ((event.target as HTMLDetailsElement).open && !input && !inputLoading) readInput() }">
             <summary>提示词与参数</summary>
             <p v-if="inputLoading" role="status">正在读取…</p>

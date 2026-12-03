@@ -29,6 +29,7 @@ class GenerationSnapshotTests(unittest.IsolatedAsyncioTestCase):
             '20261027_16_audit.py',
             '20261027_32_generation_read_permission.py',
             '20261027_35_provider_calls.py',
+            '20261203_99_generation_circuit.py',
             '20261027_38_usage_records.py',
             '20261027_40_project_usage_permission.py',
         ):

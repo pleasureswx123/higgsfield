@@ -67,6 +67,16 @@ class CredentialTestCompletionService:
             await db.rollback()
             raise
 
+    @staticmethod
+    def end_queued(row, issue, now, actor):
+        """调用方须持有测试行锁，已写发送意图的测试不能撤回。"""
+        if row.state != '0' or row.provider_call_id is not None:
+            raise ValueError('测试已开始执行')
+        result = CredentialTestResult(transport='not_sent', authentication='unknown',
+                                      acceptance='not_applicable', issue=issue)
+        row.result = result.model_dump(by_alias=True)
+        row.state, row.finished_time, row.update_time, row.update_by = '2', now, now, actor
+
     @classmethod
     async def not_sent(cls, db, test_id, issue):
         """准备失败仅结束尚无调用意图的测试，不能抹去可能已消费的事实。"""

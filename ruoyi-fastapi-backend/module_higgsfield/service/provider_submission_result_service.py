@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_higgsfield.dao.generation_circuit_dao import GenerationCircuitDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.dao.provider_response_dao import ProviderResponseDao
@@ -63,6 +64,10 @@ class ProviderSubmissionResultService:
                 call.response_metadata = call.response_metadata | {'recoveryEvidenceId': str(recovery_evidence_id)}
             call.finished_time = now
             call.update_by, call.update_time = lease.worker, now
+            if recovery_evidence_id is None:
+                failed_channel = result.transport in ('timeout', 'network_error') or (result.http_status or 0) >= 500
+                await GenerationCircuitDao.observe(db, job, call, now, lease.worker,
+                    failure=failed_channel, accepted=result.acceptance == 'accepted')
             if result.acceptance == 'accepted':
                 job.orchestration_state, job.upstream_state = '4', '1'
                 job.upstream_task_id = result.upstream_task_id

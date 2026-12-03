@@ -40,7 +40,7 @@ class JobExecutionContext:
                 async with self.sessions() as db:
                     await JobLeaseService.renew(db, self.lease, lease_seconds=self.lease_seconds)
 
-    async def begin_submission(self, request_hash: str) -> int:
+    async def begin_submission(self, request_hash: str) -> int | None:
         async with self._lock:
             if self.closed:
                 raise RuntimeError('执行上下文已结束')
@@ -201,6 +201,7 @@ class GenerationWorkerService:
         lease_seconds: int = 60,
         handler_timeout: float = 120,
         kinds: tuple[str, ...] | None = None,
+        capacity_key: str | None = None,
     ) -> None:
         JobLeaseService.validate_worker(worker)
         JobLeaseService.validate_duration(lease_seconds)
@@ -216,6 +217,21 @@ class GenerationWorkerService:
         self.concurrency, self.lease_seconds, self.handler_timeout = concurrency, lease_seconds, handler_timeout
         self._batch_lock = asyncio.Lock()
         self.kinds = kinds
+        self.capacity_key = capacity_key
+        self.startup_concurrency = concurrency
+
+    async def read_concurrency(self):
+        from module_higgsfield.dao.production_policy_dao import ProductionPolicyDao
+
+        if self.capacity_key:
+            async with self.sessions() as db:
+                settings = await ProductionPolicyDao.settings(db, [self.capacity_key])
+            raw = settings.get(self.capacity_key)
+            if raw is None:
+                self.concurrency = self.startup_concurrency
+            elif raw.isascii() and raw.isdigit() and 1 <= int(raw) <= MAX_CONCURRENCY:
+                self.concurrency = int(raw)
+        return self.concurrency
 
     async def _execute(self, lease: JobLease) -> dict:
         context = JobExecutionContext(self.sessions, lease, self.lease_seconds)
@@ -271,6 +287,7 @@ class GenerationWorkerService:
 
     async def run_once(self) -> list[dict]:
         async with self._batch_lock:
+            await self.read_concurrency()
             async with self.sessions() as db:
                 leases = await JobLeaseService.claim(
                     db, self.worker, limit=self.concurrency, lease_seconds=self.lease_seconds, kinds=self.kinds
@@ -286,5 +303,6 @@ class GenerationWorkerService:
                 return await JobLeaseService.claim(db, self.worker, limit=limit,
                     lease_seconds=self.lease_seconds, kinds=self.kinds)
 
-        async with self._batch_lock, provider_pool_scope(self.concurrency):
-            await serve_bounded(stop, self.concurrency, claim, self._execute)
+        async with self._batch_lock, provider_pool_scope(MAX_CONCURRENCY if self.capacity_key else self.concurrency):
+            await serve_bounded(stop, self.concurrency, claim, self._execute,
+                                refresh_capacity=self.read_concurrency if self.capacity_key else None)

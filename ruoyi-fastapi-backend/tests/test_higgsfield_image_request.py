@@ -40,6 +40,46 @@ def snapshot() -> dict:
 
 
 class ImageRequestTests(unittest.TestCase):
+    def test_inline_reference_limits(self):
+        from unittest.mock import patch
+        from module_higgsfield.service.image_reference_policy import MAX_IMAGE_URL_LENGTH, validate_image_references
+
+        for mime in ('image/png', 'image/jpeg', 'image/webp'):
+            limit = (MAX_IMAGE_URL_LENGTH - len(f'data:{mime};base64,')) // 4 * 3
+            item = {'mimeType': mime, 'byteSize': limit}
+            with self.subTest(mime=mime), patch.dict('os.environ', clear=True):
+                validate_image_references([item] * 16)
+                with self.assertRaisesRegex(ValueError, '单图上限'):
+                    validate_image_references([{**item, 'byteSize': limit + 1}])
+                with self.assertRaisesRegex(ValueError, '16 张'):
+                    validate_image_references([item] * 17)
+
+    def test_custom_dimensions_and_transparency(self):
+        from module_higgsfield.service.image_size_service import ImageSizeService
+        from module_higgsfield.entity.vo.image_request_vo import ImageRequestParameters
+        values = ImageSizeService.parameters({'aspect_ratio': 'Custom', 'resolution': '2K', 'custom_size': '1536x864'})
+        self.assertEqual(values, {'size': '1536x864'})
+        self.assertEqual(ImageRequestParameters(**values, background='transparent', output_format='webp').size, '1536x864')
+        with self.assertRaises(ValueError):
+            ImageRequestParameters(**values, background='transparent', output_format='jpeg')
+
+    def test_gateway_generation_and_edit_contract(self):
+        from module_higgsfield.service.gateway_image_test import EDIT_PATH, IMAGE_PATH, image_path
+        source = snapshot()
+        source['parameters'] = {'size': '2048x1152', 'quality': 'medium', 'output_format': 'webp',
+                                'output_compression': 80, 'n': 3}
+        generate = ImageRequestService.compile('mm-imagen2', capability(), source, native=True)
+        self.assertEqual(image_path(generate), IMAGE_PATH)
+        self.assertEqual(generate['size'], '2048x1152')
+        self.assertEqual(generate['output_compression'], 80)
+        self.assertNotIn('images', generate)
+        source['compiled']['media'] = [{'ordinal': i, 'mediaRole': 'reference_image', 'mediaType': 'image'} for i in range(2)]
+        urls = {i: SecretStr(f'https://example.com/{i}.png') for i in range(2)}
+        edited = ImageRequestService.compile('mm-imagen2', capability(), source, urls, native=True)
+        self.assertEqual(image_path(edited), EDIT_PATH)
+        self.assertEqual(edited['images'], [urls[i].get_secret_value() for i in range(2)])
+        self.assertEqual(edited['n'], 3)
+
     def test_text_defaults_and_png_compression_not_sent(self) -> None:
         source = snapshot()
         source['parameters'] = {'n': 2, 'output_compression': 50}

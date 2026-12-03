@@ -8,6 +8,7 @@ from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_higgsfield.dao.credential_dao import CredentialDao
 from module_higgsfield.dao.job_lease_dao import JobLeaseDao
 from module_higgsfield.dao.provider_dao import ProviderDao
+from module_higgsfield.dao.production_capacity_dao import ProductionCapacityDao
 from module_higgsfield.dao.routing_dao import RoutingDao
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 
@@ -56,6 +57,7 @@ class GenerationRouteService:
             WorkspaceService.conflict('GENERATION_ROUTE_UNAVAILABLE', '连接固定配置版本缺失或不属于此连接')
         account_map = {row.account_id: row for row in accounts}
         credential_map = {row.credential_id: row for row in credentials}
+        limits = await ProductionCapacityDao.limits(db, credential_map.keys())
         counts = await CredentialDao.in_flight(db, [row.credential_version_id for row in keys], for_admission=True)
         now = await JobLeaseDao.now(db)
         capacity_full = False
@@ -89,13 +91,16 @@ class GenerationRouteService:
                 ]
                 if not eligible:
                     continue
-                if sum(counts.get(item.credential_version_id, 0) for item in identity_keys) >= policy.max_concurrency:
+                occupied = sum(counts.get(item.credential_version_id, 0) for item in identity_keys)
+                maximum = limits.get(policy.credential_id, 1)
+                full = maximum is not None and occupied >= maximum
+                if full:
                     capacity_full = True
                     if not allow_queue:
                         continue
                 selected = max(eligible, key=lambda item: (item.version_no, item.credential_version_id))
                 choice = {
-                    'maxConcurrency': policy.max_concurrency,
+                    'maxConcurrency': maximum,
                     'routingRevision': str(platform_group.revision if route.project_id is None else group.revision),
                     'routeId': str(route.config_id),
                     'policyId': str(policy.policy_id),
@@ -105,7 +110,7 @@ class GenerationRouteService:
                     'region': account.region,
                     'upstreamProject': account.upstream_project,
                 }
-                if sum(counts.get(item.credential_version_id, 0) for item in identity_keys) < policy.max_concurrency:
+                if not full:
                     return choice
                 if queued_route is None:
                     queued_route = choice

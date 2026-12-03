@@ -22,7 +22,7 @@ def response_facts(response):
     facts = {'httpVersion': response.http_version}
     headers = {}
     for name in ('content-type', 'content-encoding', 'content-length', 'transfer-encoding',
-                 'connection', 'date', 'x-litellm-call-id', 'x-litellm-response-duration-ms',
+                 'connection', 'date', 'gw-session-id', 'x-litellm-call-id', 'x-litellm-response-duration-ms',
                  'x-litellm-attempted-retries', 'x-litellm-attempted-fallbacks'):
         value = response.headers.get(name)
         if value and len(value) <= 200 and re.fullmatch(r'[A-Za-z0-9 .,:;/_+=()\-]+', value):

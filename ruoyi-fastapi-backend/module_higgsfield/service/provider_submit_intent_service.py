@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_higgsfield.dao.generation_circuit_dao import GenerationCircuitDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.service.generation_access_service import GenerationAccessService
@@ -15,7 +16,7 @@ from module_higgsfield.service.provider_job_binding_service import ProviderJobBi
 
 class ProviderSubmitIntentService:
     @staticmethod
-    async def begin(db: AsyncSession, lease: JobLease, request_hash: str) -> tuple[JobLease, int]:
+    async def begin(db: AsyncSession, lease: JobLease, request_hash: str) -> tuple[JobLease, int | None]:
         if not isinstance(request_hash, str) or not re.fullmatch('[0-9a-f]{64}', request_hash):
             raise ValueError('请求摘要必须是规范请求的SHA256，不接收请求正文或授权头')
         try:
@@ -36,6 +37,10 @@ class ProviderSubmitIntentService:
             operation = {'image': 'image', 'video': 'video_submit'}.get(job.kind)
             if operation is None:
                 WorkspaceService.conflict('PROVIDER_SUBMIT_UNAVAILABLE', '当前任务类型未开放发送')
+            # 素材准备期间通道也可能暂停，在新建付费发送意图前再次检查。
+            if not await GenerationCircuitDao.allow(db, job, now, lease.worker):
+                await db.commit()
+                return lease, None
             call = await ProviderCallDao.add(
                 db,
                 {

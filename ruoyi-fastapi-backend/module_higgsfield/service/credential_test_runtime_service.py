@@ -14,6 +14,7 @@ class CredentialTestRuntimeService:
     def revision():
         root = Path(__file__).parent
         names = ('credential_test_image_probe_service.py', 'image_response_service.py', 'provider_decode_service.py',
+                 'gateway_image_test.py', 'credential_test_executor_service.py', 'image_request_service.py',
                  'credential_video_test_service.py', 'videoplus_response_service.py')
         return hashlib.sha256(b''.join((root / name).read_bytes() for name in names)).hexdigest()
 

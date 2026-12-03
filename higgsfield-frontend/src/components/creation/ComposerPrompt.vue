@@ -11,6 +11,7 @@ import type { PromptDocument } from '@/utils/promptDocument'
 import { usePromptEditor } from '@/composables/usePromptEditor'
 
 const props = defineProps<{
+  imageEdit?: boolean
   disabled?: boolean
   references: DraftReference[]
   projectId: string
@@ -55,7 +56,7 @@ defineExpose({ insert })
 </script>
 
 <template>
-  <div class="composer-rich-prompt" :class="{ disabled }">
+  <div class="composer-rich-prompt" :class="{ disabled, 'is-image-edit': imageEdit }">
     <EditorContent :editor="editor" @mouseover="preview.show" @mouseleave="preview.hide" />
     <ElPopover
       :visible="visible"
@@ -155,6 +156,7 @@ defineExpose({ insert })
 </template>
 
 <style scoped>
+
 .composer-rich-prompt {
   width: 100%;
   color: var(--foreground);
@@ -186,7 +188,7 @@ defineExpose({ insert })
   padding: 0;
 }
 :deep(.tiptap p:only-child:has(> br:only-child)::before) {
-  content: '描述你想创作的画面，输入 @ 引用元素…';
+  content: var(--prompt-placeholder, '描述你想创作的画面，输入 @ 引用元素…');
   color: var(--muted-foreground);
   float: left;
   pointer-events: none;
@@ -235,6 +237,7 @@ defineExpose({ insert })
 </style>
 
 <style scoped>
+.is-image-edit { --prompt-placeholder: '描述要修改和保留的内容，输入 @ 引用元素…'; }
 :global(.dark .prompt-element-tag) {
   color: var(--primary);
 }

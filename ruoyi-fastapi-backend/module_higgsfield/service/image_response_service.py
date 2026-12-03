@@ -49,7 +49,10 @@ class ImageResponseService:
             fact.response_id = IDENTIFIER.validate_python(body.get('id'))
         except ValidationError:
             fact.issues.append('RESPONSE_ID_MISSING_OR_INVALID')
-        inner = ImageResponseService._inner(body, max_bytes)
+        if 'choices' not in body and isinstance(body.get('data'), list) and 1 <= len(body['data']) <= MAX_IMAGES:
+            inner = {**body, 'images': body['data']}
+        else:
+            inner = ImageResponseService._inner(body, max_bytes)
         if len(inner['images']) != expected_count:
             fact.issues.append('OUTPUT_COUNT_MISMATCH')
         ImageResponseService._images(inner, max_bytes, fact)

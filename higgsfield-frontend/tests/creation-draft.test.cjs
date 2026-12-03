@@ -974,3 +974,36 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
   state.switchMethod('free')
   assert.equal(references.value.length, 0)
 })
+
+test('图片方式切换隔离发送素材，恢复固定引用，只保留当前模型的编辑草稿', async () => {
+  const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useImageCreationMethod.ts'), 'utf8')
+  const exported = {}
+  runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: exported, require: () => vue })
+  const model = vue.ref({ kind: 'image', versionId: '4', referenceRules: { roles: { reference_image: { minCount: 0, maxCount: 16 } } } })
+  const references = vue.ref([{ referenceKey: '1', assetVersionId: '12', mediaRole: 'reference_image' }])
+  const prompt = vue.ref({ content: [{ type: 'paragraph', content: [{ type: 'text', text: '替换背景' }, { type: 'mention', referenceKey: '1' }] }] })
+  const state = exported.useImageCreationMethod(model, references, prompt)
+  assert.equal(state.imageEdit.value, true)
+  state.switchImageMethod(false)
+  assert.equal(references.value.length, 0)
+  assert.equal(prompt.value.content[0].content.length, 1)
+  state.switchImageMethod(true)
+  assert.equal(references.value[0].assetVersionId, '12')
+  assert.equal(prompt.value.content[0].content[1].referenceKey, '1')
+  state.switchImageMethod(false)
+  prompt.value.content[0].content[0].text = '新的描述'
+  state.switchImageMethod(true)
+  assert.equal(prompt.value.content[0].content[0].text, '新的描述')
+  assert.equal(references.value.length, 1)
+  state.switchImageMethod(false)
+  model.value = { ...model.value, versionId: '8' }
+  await vue.nextTick()
+  state.switchImageMethod(true)
+  assert.equal(state.imageEdit.value, true)
+  assert.equal(references.value.length, 0)
+  model.value = { kind: 'image', versionId: '9', referenceRules: { roles: {} } }
+  await vue.nextTick()
+  assert.equal(state.imageEdit.value, false)
+})

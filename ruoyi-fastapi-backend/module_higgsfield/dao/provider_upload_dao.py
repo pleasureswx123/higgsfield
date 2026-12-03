@@ -3,7 +3,7 @@
 import hashlib
 from datetime import datetime
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_higgsfield.entity.do.provider_upload_do import HfProviderUpload
@@ -26,8 +26,17 @@ class ProviderUploadDao:
         ).order_by(HfProviderUpload.provider_upload_id.desc()).limit(1))
 
     @staticmethod
+    async def failed_attempts(db, job_id, asset_version_id, rendition):
+        """只统计本任务同一文件版本和提交副本的失败上传。"""
+        return (await db.execute(select(HfProviderUpload.provider_upload_id, HfProviderCall.response_metadata)
+            .join(HfProviderCall, HfProviderCall.call_id == HfProviderUpload.provider_call_id)
+            .where(HfProviderUpload.asset_version_id == asset_version_id, HfProviderCall.job_id == job_id,
+                   HfProviderUpload.state == '2', HfProviderCall.request_metadata['rendition'].astext == rendition)
+            .order_by(HfProviderUpload.provider_upload_id.desc()).limit(2))).all()
+
+    @staticmethod
     async def unresolved(
-        db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int, *, rendition=None
+        db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int, *, rendition=None, unknown_job_id=None
     ) -> HfProviderUpload | None:
         return await db.scalar(
             select(HfProviderUpload).join(HfProviderCall, HfProviderUpload.provider_call_id == HfProviderCall.call_id)
@@ -37,6 +46,7 @@ class ProviderUploadDao:
                 HfProviderUpload.account_id == account_id,
                 HfProviderUpload.credential_version_id == credential_version_id,
                 HfProviderUpload.state.in_(('0', '3')),
+                or_(HfProviderUpload.state == '0', HfProviderCall.job_id == unknown_job_id) if unknown_job_id is not None else True,
             )
             .order_by(HfProviderUpload.provider_upload_id)
             .limit(1)

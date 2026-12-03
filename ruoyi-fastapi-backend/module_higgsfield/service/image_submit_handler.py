@@ -1,10 +1,12 @@
 """同步图片工作器处理器；外部请求与落盘均在数据库事务外执行。"""
 
+from module_higgsfield.service.gateway_image_test import IMAGE_PATH, resolve_image_body, probe_path
 from exceptions.exception import ServiceWarning
 from module_higgsfield.dao.model_dao import ModelDao
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
 from module_higgsfield.entity.vo.provider_submission_vo import ProviderSubmissionResult
 from module_higgsfield.service.generation_worker_service import JobExecutionContext
+from module_higgsfield.service.image_reference_policy import MAX_UPLOAD_IMAGE_BYTES, validate_image_references
 from module_higgsfield.service.image_request_service import ImageRequestService
 from module_higgsfield.service.image_response_service import ImageResponseService
 from module_higgsfield.service.image_storage_service import ImageStorageService
@@ -27,6 +29,7 @@ class ImageSubmitHandler:
         max_decoded_bytes: int,
         credential_crypto=None,
         media_resolver=None,
+        temporary_media=None,
     ):
         if type(max_decoded_bytes) is not int or not 0 < max_decoded_bytes:
             raise ValueError('图片响应解码上限必须为正整数')
@@ -37,6 +40,7 @@ class ImageSubmitHandler:
         self.credentials, self.media_resolver = credential_crypto, media_resolver
         if evidence_storage.max_bytes < self.response_limit:
             raise ValueError('响应证据容量必须覆盖HTTP响应上限')
+        self.temporary_media = temporary_media
         self.evidence_storage = evidence_storage
 
     async def __call__(self, context: JobExecutionContext) -> None:
@@ -66,18 +70,33 @@ class ImageSubmitHandler:
                 crypto=self.credentials,
                 max_response_bytes=self.response_limit,
             )
+            native = probe_path(config) == IMAGE_PATH
+            if native and model_version.gateway_alias != 'mm-imagen2':
+                WorkspaceService.conflict('PROVIDER_ADAPTER_UNSUPPORTED', '此新网关模型尚未配置图片适配器')
             transport.configure_sync_image_timeout()
             capabilities = ModelCapabilities.model_validate(model_version.capabilities)
             alias, snapshot = model_version.gateway_alias, job.input_snapshot
         urls = None
         await context.trace('references_preparing')
-        if snapshot['compiled']['media'] and self.media_resolver:
+        media = snapshot['compiled']['media']
+        if media and native:
+            validate_image_references(media, temporary_upload=True)
+            urls = await self.temporary_media.resolve_urls(
+                context, media, required_seconds=60, max_bytes=MAX_UPLOAD_IMAGE_BYTES,
+            )
+        elif media and self.media_resolver:
             urls = await self.media_resolver(context, snapshot['compiled'])
-        payload = ImageRequestService.compile(alias, capabilities, snapshot, urls)
+        payload = ImageRequestService.compile(alias, capabilities, snapshot, urls, native=native)
         await context.trace('references_ready')
         call_id = await context.begin_submission(WriteService.digest(payload))
+        if call_id is None:
+            await context.defer(2)
+            return
         ProviderExchangeService.bind(transport, context, call_id)
-        response = await transport.submit(payload)
+        if native:
+            response = await transport.submit_native_image(payload)
+        else:
+            response = await transport.submit(payload)
         if response.transport == 'response':
             await context.trace('response_received')
         if response.transport != 'response':
@@ -100,10 +119,14 @@ class ImageSubmitHandler:
                     evidence,
                     http_status=response.http_status,
                 )
+        body = response.body
+        if native:
+            # 先提交原始响应证据，再访问临时链接，下载中断也能按原调用恢复。
+            body = await resolve_image_body(response.http_status, body, self.storage.storage, self.max_decoded_bytes)
         try:
             fact = await ImageResponseService.parse_async(
                 response.http_status,
-                response.body,
+                body,
                 max_bytes=self.max_decoded_bytes,
                 expected_count=payload.get('n', 1),
             )

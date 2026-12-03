@@ -75,6 +75,16 @@ class ImageSubmitHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def respond(self, reader, writer):
         try:
             header = await reader.readuntil(b'\r\n\r\n')
+            if header.startswith(b'GET /image-result '):
+                self.downloads += 1
+                async with self.sessions() as db:
+                    self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_provider_response')), 1)
+                if self.downloads == 1:
+                    await asyncio.sleep(1.3)
+                    return
+                writer.write(f'HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {len(self.data)}\r\nConnection: close\r\n\r\n'.encode() + self.data)
+                await writer.drain()
+                return
             headers = dict(line.split(': ', 1) for line in header.decode().split('\r\n')[1:] if ': ' in line)
             self.requests.append(json.loads(await reader.readexactly(int(headers['Content-Length']))))
             async with self.sessions() as db:
@@ -93,6 +103,9 @@ class ImageSubmitHandlerTests(unittest.IsolatedAsyncioTestCase):
             if self.mode == 'unknown':
                 inner = 'invalid-json'
             body = json.dumps({'id': 'image-http-result', 'choices': [{'message': {'content': inner}}]}).encode()
+            if self.mode == 'url':
+                body = json.dumps({'id': 'image-http-result', 'data': [{'url': self.result_url}],
+                                   'usage': {'input_tokens': 12, 'output_tokens': 34}}).encode()
             writer.write(f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
             await writer.drain()
         except Exception as error:
@@ -177,6 +190,30 @@ class ImageSubmitHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(exchange['response']['id'], 'image-http-result')
             self.assertNotIn(base64.b64encode(self.data).decode(), json.dumps(exchanges))
 
+
+    async def test_url_timeout_recovers_original_result_without_second_generation(self):
+        from module_higgsfield.service.output_download_service import OutputDownloadPolicy
+
+        self.mode, self.downloads = 'url', 0
+        port = self.server.sockets[0].getsockname()[1]
+        base = f'http://127.0.0.1:{port}'
+        self.result_url = base + '/image-result'
+        self.enterContext(patch('module_higgsfield.service.gateway_image_test.BASE', base))
+        policy = OutputDownloadPolicy(('127.0.0.1',), 100000, timeout_seconds=1, allowed_ports=(port,), local_test=True)
+        self.enterContext(patch('module_higgsfield.service.archive_worker_runtime.video_download_policy', return_value=policy))
+
+        self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text('SELECT archive_state FROM hf_generated_output')), '3')
+        recovery = create_image_recovery_worker(self.sessions, 'image-recovery', storage=self.image_storage.storage,
+                                               credential_crypto=self.crypto, max_decoded_bytes=100000)
+        self.assertEqual((await recovery.run_once())[0]['status'], 'archived')
+        self.assertEqual(await recovery.run_once(), [])
+        self.assertEqual((len(self.requests), self.downloads, self.errors), (1, 2, []))
+        async with self.sessions() as db:
+            key = await db.scalar(text('SELECT storage_key FROM hf_stored_file'))
+            self.assertEqual((Path(self.temp.name) / key).read_bytes(), self.data)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_usage_record')), 1)
 
     async def test_unknown_response_is_not_resubmitted(self):
         self.mode = 'unknown'

@@ -29,22 +29,23 @@ function Get-CimInstance {
 }
 try {
     New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'scripts'), (Join-Path $fixtureRoot 'ruoyi-fastapi-backend/.venv/Scripts') -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../image-workers.ps1'), (Join-Path $PSScriptRoot '../worker-settings.json') -Destination (Join-Path $fixtureRoot 'scripts')
+    git -C $fixtureRoot init --quiet
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../image-workers.ps1'), (Join-Path $PSScriptRoot '../worker-version.ps1'), (Join-Path $PSScriptRoot '../worker-settings.json') -Destination (Join-Path $fixtureRoot 'scripts')
     New-Item -ItemType File -Path (Join-Path $fixtureRoot 'ruoyi-fastapi-backend/.venv/Scripts/python.exe') | Out-Null
     $launcher = Join-Path $fixtureRoot 'scripts/image-workers.ps1'
     & $launcher -Action start -Modes image,video -WaitSeconds 1
     & $launcher -Action start -Modes image,video -WaitSeconds 1
     if ($global:workerTestSpawnCount -ne 2) { throw '重复启动了已有进程' }
     $saved = Get-Content -LiteralPath (Join-Path $fixtureRoot 'ruoyi-fastapi-backend/output/image-workers/processes.json') -Raw | ConvertFrom-Json
-    if ($saved[0].concurrency -ne 2 -or $saved[1].concurrency -ne 4) { throw '没有按模式读取并发配置' }
+    if ($saved[0].concurrency -ne 100 -or $saved[1].concurrency -ne 100) { throw '没有按模式读取并发配置' }
     & $launcher -Action status -Modes image,video
     $stateFile = Join-Path $fixtureRoot 'ruoyi-fastapi-backend/output/image-workers/processes.json'
-    # 旧版清单没有控制目录：保留进程并放行，不把它误报为健康。
+    # 旧清单缺少指纹，启动器应保留进程并提示安全重启。
     $legacyEntries = @($saved | ForEach-Object { [PSCustomObject]@{ mode = $_.mode; id = $_.id } })
     ConvertTo-Json -InputObject $legacyEntries | Set-Content -LiteralPath $stateFile -Encoding UTF8
-    $messages = & $launcher -Action start -Modes image,video -WaitSeconds 1 3>&1
-    if ($global:workerTestSpawnCount -ne 2 -or ($messages -join '') -notmatch '无法验证就绪状态' -or ($messages -join '') -match '新版工作器健康检查通过') { throw '旧版兼容检查失败' }
-    if (($messages -join '') -notmatch '-Action restart -WaitSeconds 30') { throw '缺少可复制的重启命令' }
+    $legacyRejected = $false
+    try { & $launcher -Action start -Modes image,video -WaitSeconds 1 } catch { $legacyRejected = $_.Exception.Message -match '需要重启' }
+    if (!$legacyRejected -or $global:workerTestSpawnCount -ne 2) { throw '旧版工作器识别失败' }
     ConvertTo-Json -InputObject @($saved) | Set-Content -LiteralPath $stateFile -Encoding UTF8
     # 新版心跳缺失仍须报错，不能被兼容分支绕过。
     $healthPath = Join-Path $saved[0].controlDir 'status.json'

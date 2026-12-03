@@ -9,6 +9,7 @@ function changeModel(route, value) { route.modelId = value; route.accountId = ''
 function changeAccount(route, value) { route.accountId = value; route.credentials = [] }
 const {
   allowed,
+  scope,
   projectId,
   revision,
   routes,
@@ -29,7 +30,7 @@ function addRoute() {
   <div class="app-container routing-console">
     <ModelSetupEntry />
     <header>
-      <h2>项目专用配置</h2><p>此处为可选高级配置。全平台模型自动适用于现有和新建项目，无需在此逐项目配置；原有专用配置优先使用。</p>
+      <h2>模型使用配置</h2><p>全平台默认配置适用于现有和新建项目，项目专用配置优先使用。</p>
       <el-button
         text
         @click="settings.toggleTheme()"
@@ -37,13 +38,17 @@ function addRoute() {
       >
     </header>
     <p>
-      先选择项目，再选择允许使用的模型和供应商密钥。首次接入模型请使用上方接入助手。
+      选择配置范围后点击「查看使用配置」，展开密钥的高级设置可修改并发上限。
     </p>
     <el-form
       inline
       @submit.prevent
     >
-      <el-form-item label="选择项目">
+      <el-form-item label="配置范围"><el-radio-group v-model="scope" :disabled="pending">
+        <el-radio-button value="project">项目专用</el-radio-button>
+        <el-radio-button value="platform">全平台默认</el-radio-button>
+      </el-radio-group></el-form-item>
+      <el-form-item v-if="scope === 'project'" label="选择项目">
         <el-select v-if="choices.canProjects.value" v-model="projectId" filterable :disabled="pending" :loading="choices.loading.value" placeholder="按项目名称选择" style="min-width: 260px">
           <el-option v-for="row in choices.projects.value" :key="row.id" :label="row.name" :value="row.id" />
         </el-select>
@@ -88,7 +93,7 @@ function addRoute() {
       <p>
         当前版本：{{
           revision
-        }}。保存会替换此项目的整组路由；删除所有条目后保存将清空路由。重新读取会丢弃未保存编辑。
+        }}。保存会替换{{ scope === 'platform' ? '全平台默认' : '当前项目' }}配置。清空后保存将移除该范围的全部路由。
       </p>
       <el-empty
         v-if="!routes.length"
@@ -119,7 +124,7 @@ function addRoute() {
               :min="0"
               :max="2147483647"
               :precision="0"
-          /></el-form-item></details>
+          /></el-form-item><p>共用密钥的启用策略中，仍填写的最小上限对所有任务生效。</p></details>
           <el-form-item label="允许此项目使用"><el-switch v-model="route.enabled" /></el-form-item>
           <el-button
             text
@@ -146,13 +151,14 @@ function addRoute() {
               :max="2147483647"
               :precision="0"
           /></el-form-item>
-          <el-form-item label="并发上限"
+          <el-form-item label="通道不限并发"><el-switch :model-value="credential.maxConcurrency === null" @update:model-value="value => credential.maxConcurrency = value ? null : 100" /></el-form-item>
+          <el-form-item v-if="credential.maxConcurrency !== null" label="并发上限"
             ><el-input-number
               v-model="credential.maxConcurrency"
-              :min="1"
+              :min="2"
               :max="2147483647"
               :precision="0"
-          /></el-form-item></details>
+          /></el-form-item><p>共用密钥的启用策略中，仍填写的最小上限对所有任务生效。</p></details>
           <el-button
             text
             type="danger"
@@ -163,7 +169,7 @@ function addRoute() {
         <el-button
           :disabled="route.credentials.length >= 100"
           text
-          @click="route.credentials.push({ credentialId: '', priority: 100, maxConcurrency: 1 })"
+          @click="route.credentials.push({ credentialId: '', priority: 100, maxConcurrency: null })"
           >添加使用密钥</el-button
         >
       </el-card>
@@ -176,7 +182,7 @@ function addRoute() {
         type="primary"
         :loading="pending"
         @click="save"
-        >保存项目专用配置</el-button
+        >保存{{ scope === 'platform' ? '全平台默认' : '项目专用' }}配置</el-button
       >
     </el-form>
   </div>

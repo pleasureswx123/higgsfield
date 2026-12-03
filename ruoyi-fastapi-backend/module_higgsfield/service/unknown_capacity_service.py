@@ -1,11 +1,8 @@
-"""未知结果只在保护期内占用本地调度名额；回收不代表上游结束或未计费。"""
+"""回收已结束的异常调用占用的调度名额，保留原调用结果和费用记录。"""
 from module_higgsfield.dao.unknown_capacity_dao import UnknownCapacityDao
-from module_higgsfield.service.production_policy_service import ProductionPolicyService
 
 
 class UnknownCapacityService:
     @staticmethod
     async def recover(db, now, worker):
-        policy = await ProductionPolicyService.read(db)
-        return await UnknownCapacityDao.release_expired(
-            db, now, worker, policy['unknownCapacityHoldSeconds'])
+        return await UnknownCapacityDao.release_finished(db, now, worker)

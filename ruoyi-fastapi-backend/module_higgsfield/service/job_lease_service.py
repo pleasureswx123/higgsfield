@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import timedelta
 import re
+from module_higgsfield.dao.generation_circuit_dao import GenerationCircuitDao
 from module_higgsfield.dao.job_lease_dao import JobLeaseDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
@@ -65,11 +66,16 @@ class JobLeaseService:
             from module_higgsfield.service.unknown_capacity_service import UnknownCapacityService
             await UnknownCapacityService.recover(db, now, worker)
             rows = await JobLeaseDao.candidates(db, now, max(100, limit * 4), kinds)
+            paused = await GenerationCircuitDao.paused(db, [r for r in rows if r.orchestration_state in ('0', '1')])
             leases = []
             for row in rows:
                 if len(leases) >= limit:
                     break
                 if row.orchestration_state in ('0', '1') and not await JobLeaseDao.has_execution_capacity(db, row, now):
+                    row.next_action_time = now + timedelta(seconds=2)
+                    continue
+                if (row.orchestration_state in ('0', '1') and GenerationCircuitDao.key(row) in paused
+                        and not await GenerationCircuitDao.allow(db, row, now, worker)):
                     row.next_action_time = now + timedelta(seconds=2)
                     continue
                 row.lease_owner = worker

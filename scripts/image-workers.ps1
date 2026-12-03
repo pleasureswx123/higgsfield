@@ -58,7 +58,8 @@ try {
             if (!$entry -or !(Get-OwnedWorker $entry)) { Write-Output "$mode : 未运行"; continue }
             $health = Get-Health $entry
             $description = if (Test-Ready $entry) { '就绪，数据库连接正常' } elseif (!$entry.controlDir) { '无健康心跳，无法验证就绪状态' } elseif ($health) { "状态 $($health.state)，请检查心跳时间 $($health.updatedAt)" } else { '初始化中或心跳缺失' }
-            Write-Output "$mode : PID $($entry.id)，$description，配置并发/批量 $($entry.concurrency)"
+            $effective = if ($health.concurrency) { $health.concurrency } else { $entry.concurrency }
+            Write-Output "$mode : PID $($entry.id)，$description，当前并发/批量 $effective"
             Write-Output "  $(Get-WorkerVersionDescription $entry $fingerprint)"
         }
         Write-Output "日志目录：$logs"
@@ -101,8 +102,9 @@ try {
         $stamp = [Guid]::NewGuid().ToString('N')
         $control = Join-Path $logs "$mode-$stamp"
         New-Item -ItemType Directory -Path $control -Force | Out-Null
+        $module = if ($mode -in @('image', 'video')) { 'module_higgsfield.worker_watchdog' } else { 'module_higgsfield.worker' }
         $workerProcess = Start-Process -FilePath $python -WorkingDirectory $backend -WindowStyle Hidden -PassThru `
-            -ArgumentList @('-m', 'module_higgsfield.worker', '--mode', $mode, '--env', 'dev', '--enable-consumption', '--concurrency', $setting.concurrency, '--handler-timeout', $setting.handlerTimeout, '--drain-seconds', $config.drainSeconds, '--control-dir', ('"' + $control + '"'), '--worker-id', "manual-image-$mode-$stamp") `
+            -ArgumentList @('-m', $module, '--mode', $mode, '--env', 'dev', '--enable-consumption', '--concurrency', $setting.concurrency, '--handler-timeout', $setting.handlerTimeout, '--drain-seconds', $config.drainSeconds, '--control-dir', ('"' + $control + '"'), '--worker-id', "manual-image-$mode-$stamp") `
             -RedirectStandardOutput (Join-Path $control 'out.log') -RedirectStandardError (Join-Path $control 'err.log')
         $current += [PSCustomObject]@{ mode = $mode; id = $workerProcess.Id; controlDir = $control; concurrency = $setting.concurrency; fingerprint = $fingerprint }
         ConvertTo-Json -InputObject @($current) | Set-Content -LiteralPath $statePath -Encoding UTF8

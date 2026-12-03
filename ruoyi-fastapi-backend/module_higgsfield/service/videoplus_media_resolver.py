@@ -1,7 +1,6 @@
 """将固定平台文件上传为短期外部地址，不把NAS路径发送给供应商。"""
 
 import asyncio
-from io import BytesIO
 
 from pydantic import SecretStr
 
@@ -18,16 +17,14 @@ from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.provider_exchange_service import ProviderExchangeService
 from module_higgsfield.service.provider_http_service import ProviderHttpService
 from module_higgsfield.service.provider_job_binding_service import ProviderJobBindingService
-from module_higgsfield.service.provider_upload_crypto_service import ProviderUploadCryptoService
+from module_higgsfield.service.provider_temporary_media_service import ProviderTemporaryMediaService
 from module_higgsfield.service.provider_upload_service import ProviderUploadService
-from module_higgsfield.service.provider_upload_stream import ProviderUploadStream
-from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.write_service import WriteService
 from module_higgsfield.service.video_reference_padding import check_video_stream, prepare_image, requires_copy, upload_policy
 
 
-class VideoPlusMediaResolver:
+class VideoPlusMediaResolver(ProviderTemporaryMediaService):
     def __init__(
         self,
         *,
@@ -35,8 +32,8 @@ class VideoPlusMediaResolver:
         policies: ProviderMediaPolicies | None = None,
         storage: StorageService | None = None,
     ) -> None:
-        self.credentials, self.policies, self.storage = credential_crypto, policies, storage
-        self.crypto = ProviderUploadCryptoService(credential_crypto.keyring)
+        super().__init__(credential_crypto=credential_crypto, storage=storage)
+        self.policies = policies
 
     async def __call__(self, context: JobExecutionContext, compiled: dict) -> dict[int, SecretStr]:
         async with context.sessions() as db:
@@ -77,44 +74,13 @@ class VideoPlusMediaResolver:
                         WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '参考图与固定版本不一致')
                     source_key = file.storage_key
                 padded = await asyncio.to_thread(prepare_image, storage, source_key, item, policy)
-            async with context.sessions() as db:
-                prepared = await ProviderUploadService.begin(
-                    db,
-                    context.lease,
-                    int(item['assetVersionId']),
-                    required_seconds=policy.required_seconds,
-                    crypto=self.crypto,
-                    registration_project=project if item['mediaRole'] == 'reference_person' else None,
-                    padded_upload=(padded[2], len(padded[0]), padded[1]) if padded else None,
-                )
-            if prepared.status == 'upload':
-                async with context.sessions() as db:
-                    job, _ = await JobLeaseService.guard(db, context.lease)
-                    _, _, _, version, config = await ProviderJobBindingService.require(db, context.lease, job)
-                    file = await AssetDao.file(db, int(item['fileId']))
-                    if file is None or file.state != '1':
-                        WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '固定文件已不可读取')
-                    key = file.storage_key
-                    transport = ProviderHttpService.from_versions(config, version, crypto=self.credentials)
-                async with open_source(storage, key) as handle:
-                    upload = ProviderUploadStream(
-                        BytesIO(padded[0]) if padded else handle,
-                        file_name='reference-' + str(item['fileId']),
-                        mime_type=padded[1] if padded else item['mimeType'],
-                        byte_size=len(padded[0]) if padded else int(item['byteSize']),
-                        sha256=padded[2] if padded else item['sha256'],
-                        max_bytes=policy.mime_limits[padded[1] if padded else item['mimeType']],
-                    )
-                    ProviderExchangeService.bind(transport, context, prepared.call_id)
-                    result = await transport.upload(upload)
-                async with context.sessions() as db:
-                    await ProviderUploadService.record(
-                        db, context.lease, prepared.upload_id, result, crypto=self.crypto
-                    )
-            elif prepared.status == 'registered':
+            prepared = await self.prepare_upload(
+                context, item, required_seconds=policy.required_seconds,
+                max_bytes=policy.mime_limits[padded[1] if padded else item['mimeType']],
+                registration_project=project if item['mediaRole'] == 'reference_person' else None, padded=padded,
+            )
+            if prepared.status == 'registered':
                 registered.add(item['ordinal'])
-            elif prepared.status != 'ready':
-                WorkspaceService.conflict('PROVIDER_UPLOAD_UNRESOLVED', '上传尚未确认可用，不能提交生成')
             identities[item['ordinal']] = prepared.upload_id
         # 全部上传完成后重新检查有效期；不能为刷新刚返回的短期地址再次创建上传意图。
         urls = {}

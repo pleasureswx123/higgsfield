@@ -1,6 +1,8 @@
 """受控供应商HTTP传输：固定端点、不跟随重定向、不自动重试生成。"""
 
 import asyncio
+from module_higgsfield.service.gateway_image_test import needs_biz_id
+
 import json
 import re
 from collections.abc import AsyncIterator
@@ -105,9 +107,28 @@ class ProviderHttpService:
         content = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
         return await self._request('POST', 'v1/chat/completions', content)
 
+    async def submit_native_image(self, payload: dict) -> ProviderHttpResult:
+        from module_higgsfield.service.gateway_image_test import image_path
+        content = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        return await self._request('POST', image_path(payload), content)
+
     async def poll(self, task_id: str) -> ProviderHttpResult:
         identity = TypeAdapter(SafeIdentifier).validate_python(task_id)
         return await self._request('GET', 'v1/video/tasks/' + quote(identity, safe=''), None)
+
+    async def model_catalog(self) -> ProviderHttpResult:
+        try:
+            async with asyncio.timeout(70):
+                for attempt in range(2):
+                    try:
+                        async with asyncio.timeout(35):
+                            result = await self._request('GET', 'v1/models', None)
+                    except TimeoutError:
+                        result = ProviderHttpResult('timeout')
+                    if result.transport != 'timeout' or attempt == 1:
+                        return result
+        except TimeoutError:
+            return ProviderHttpResult('timeout')
 
     async def register_asset(self, url: str, *, project: str, asset_type: str, name: str = '') -> ProviderHttpResult:
         """注册已上传的素材；不重试注册，也不将临时签名地址写入普通日志。"""
@@ -165,11 +186,12 @@ class ProviderHttpService:
         )
         headers = {
             'Authorization': 'Bearer ' + self.secret.get_secret_value(),
-            'X-Biz-Id': config.biz_id,
             'Content-Type': content_type,
             'Accept': 'application/json',
             'Accept-Encoding': 'identity',
         }
+        if needs_biz_id(self.connection.base_url, path):
+            headers['X-Biz-Id'] = config.biz_id
         if content_length is not None:
             headers['Content-Length'] = str(content_length)
         http_status = None

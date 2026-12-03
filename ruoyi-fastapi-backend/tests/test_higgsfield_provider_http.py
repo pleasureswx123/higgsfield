@@ -5,6 +5,7 @@ import hashlib
 import io
 import unittest
 from dataclasses import asdict
+from unittest.mock import AsyncMock
 
 from pydantic import SecretStr
 
@@ -12,11 +13,21 @@ from module_higgsfield.entity.do.credential_do import HfCredentialVersion
 from module_higgsfield.entity.do.provider_do import HfProviderConnectionVersion
 from module_higgsfield.entity.vo.provider_vo import ConnectionFields
 from module_higgsfield.service.credential_crypto_service import CredentialCryptoService, CredentialKeyring
-from module_higgsfield.service.provider_http_service import ProviderHttpService
+from module_higgsfield.service.provider_http_service import ProviderHttpResult, ProviderHttpService
 from module_higgsfield.service.provider_upload_stream import ProviderUploadStream
 
 
 class ProviderHttpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_retries_only_timeout_once(self):
+        ok = ProviderHttpResult('response', 200)
+        timeout = ProviderHttpResult('timeout')
+        denied = ProviderHttpResult('response', 403)
+        for responses in ([timeout, ok], [timeout, timeout], [denied]):
+            self.client._request = AsyncMock(side_effect=responses)
+            self.assertEqual(await self.client.model_catalog(), responses[-1])
+            self.assertEqual(self.client._request.await_count, len(responses))
+            self.client._request.assert_awaited_with('GET', 'v1/models', None)
+
     async def test_poll_saves_network_timings_after_response(self):
         records = []
 

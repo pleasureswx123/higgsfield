@@ -11,13 +11,13 @@ export function useTestEvidence(props, emit) {
     catch { if (alive) { runtime.value = { ready: false, message: '暂时无法读取服务状态，请稍后刷新。' }; emit('ready', false) } }
   }
   async function refresh() {
-    if (busy || !alive) return
+    if (busy || !alive || (!props.testId && props.previewOnDemand)) return
     const ticket = epoch
     if (!props.testId && (!props.credentialVersionId || !props.modelVersionId || !props.costCenterId)) return
     busy = true; loading.value = true; error.value = ''
     try {
       const result = props.testId ? await getCredentialTestDetails(props.testId) : await getCredentialTestPreview(
-        props.credentialVersionId, { modelVersionId: props.modelVersionId, costCenterId: props.costCenterId })
+        props.credentialVersionId, { modelVersionId: props.modelVersionId, costCenterId: props.costCenterId }, props.imageTest)
       if (alive && ticket === epoch) { if (props.testId) detail.value = result.data; else preview.value = result.data }
     } catch (cause) { if (alive && ticket === epoch) error.value = cause?.message || '读取详情失败，请刷新；不会重新生成。' }
     finally { busy = false; if (alive && ticket === epoch) loading.value = false; else if (alive) refresh() }
@@ -31,10 +31,10 @@ export function useTestEvidence(props, emit) {
     try { await navigator.clipboard.writeText(curl); copied.value = true }
     catch { error.value = '复制未成功，可选中 cURL 文本手动复制。' }
   }
-  watch(() => [props.testId, props.credentialVersionId, props.modelVersionId, props.costCenterId], () => {
+  watch(() => [props.testId, props.credentialVersionId, props.modelVersionId, props.costCenterId, JSON.stringify(props.imageTest)], () => {
     epoch++; clearVideo(); detail.value = preview.value = undefined; copied.value = false; error.value = ''; refresh()
   }, { immediate: true })
-  onMounted(() => { health(); timer = setInterval(() => { health(); if (props.testId && (!detail.value || detail.value.testState === '0')) refresh() }, 5000) })
+  onMounted(() => { health(); timer = setInterval(() => { health(); if (props.testId && (!detail.value || (String(detail.value.testState) === '0' || detail.value.capacityReviewRequired))) refresh() }, 5000) })
   onBeforeUnmount(() => { alive = false; epoch++; clearInterval(timer); clearVideo() })
   return { runtime, detail, preview, loading, error, copied, videoUrl, health, refresh, copy, loadVideo }
 }

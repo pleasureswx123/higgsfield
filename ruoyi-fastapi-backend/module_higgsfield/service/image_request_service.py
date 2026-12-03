@@ -2,13 +2,14 @@
 
 from pydantic import SecretStr
 
-from module_higgsfield.entity.vo.image_request_vo import ImageRequestParameters
+from module_higgsfield.entity.vo.image_request_vo import ImageRequestParameters, LegacyImageRequestParameters
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
+from module_higgsfield.service.image_reference_policy import MAX_IMAGE_REFERENCES, MAX_IMAGE_URL_LENGTH
 from module_higgsfield.service.image_size_service import ImageSizeService
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from utils.output_source_util import validate_output_source
 
-MAX_REFERENCES, MAX_PROMPT = 16, 32000
+MAX_PROMPT = 32000
 
 
 class ImageRequestService:
@@ -18,9 +19,11 @@ class ImageRequestService:
         capabilities: ModelCapabilities,
         snapshot: dict,
         media_urls: dict[int, SecretStr] | None = None,
+        *, native: bool = False,
     ) -> dict:
         normalized = ModelCapabilityService.parameters(capabilities, snapshot['parameters'])
-        parameters = ImageRequestParameters.model_validate(ImageSizeService.parameters(normalized)).model_dump(exclude_unset=True, exclude_none=True)
+        contract = ImageRequestParameters if native else LegacyImageRequestParameters
+        parameters = contract.model_validate(ImageSizeService.parameters(normalized)).model_dump(exclude_unset=True, exclude_none=True)
         if parameters.get('output_format', 'png') == 'png':
             parameters.pop('output_compression', None)
         compiled = snapshot['compiled']
@@ -28,18 +31,25 @@ class ImageRequestService:
             raise ValueError('不支持的固定图片输入版本')
         ModelCapabilityService.references(capabilities, compiled)
         media, urls = compiled['media'], media_urls or {}
-        if len(media) > MAX_REFERENCES or set(urls) != set(range(len(media))):
+        if len(media) > MAX_IMAGE_REFERENCES or set(urls) != set(range(len(media))):
             raise ValueError('参考图数量超限或缺少固定序号的可访问地址')
         contents, labels = [], {}
         for ordinal, item in enumerate(media):
             if item['ordinal'] != ordinal or item['mediaType'] != 'image' or item['mediaRole'] != 'reference_image':
                 raise ValueError('图片接口仅支持按固定序号排列的参考图')
             url = urls[ordinal].get_secret_value()
+            if native and len(url) > MAX_IMAGE_URL_LENGTH:
+                raise ValueError('参考图地址超出图片编辑接口的长度上限')
             if not url.startswith(('data:image/png;base64,', 'data:image/jpeg;base64,', 'data:image/webp;base64,')):
                 validate_output_source(url)
             labels[ordinal] = f'图片 {ordinal + 1}'
             contents.append({'type': 'image_url', 'image_url': {'url': url}})
         prompt = ImageRequestService._prompt(compiled['promptParagraphs'], labels)
+        if native:
+            payload = {'model': gateway_alias, 'prompt': prompt, **parameters}
+            if contents:
+                payload['images'] = [item['image_url']['url'] for item in contents]
+            return payload
         content = [{'type': 'text', 'text': prompt}, *contents] if contents else prompt
         return {'model': gateway_alias, 'messages': [{'role': 'user', 'content': content}], **parameters}
 
@@ -60,6 +70,8 @@ class ImageRequestService:
                     raise ValueError('不支持的提示词节点')
             result.append(''.join(segments))
         prompt = '\n'.join(result)
-        if not prompt.strip() or len(prompt) > MAX_PROMPT:
-            raise ValueError('图片提示词为空或超出契约长度')
+        if not prompt.strip():
+            raise ValueError('请填写图片提示词')
+        if len(prompt) > MAX_PROMPT:
+            raise ValueError(f'图片提示词最多 {MAX_PROMPT} 个字符，请删减 {len(prompt) - MAX_PROMPT} 个字符')
         return prompt

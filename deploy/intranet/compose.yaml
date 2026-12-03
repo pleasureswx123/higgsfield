@@ -81,13 +81,13 @@ services:
       - ./admin:/srv/admin:ro
   worker-image:
     <<: *app
-    command: ["python","-m","module_higgsfield.worker","--env","prod","--mode","image","--enable-consumption","--concurrency","2","--handler-timeout","1200","--control-dir","/tmp/hf-worker"]
+    command: ["python","-m","module_higgsfield.worker_watchdog","--env","prod","--mode","image","--enable-consumption","--concurrency","${HF_IMAGE_WORKER_CONCURRENCY:-100}","--handler-timeout","1200","--control-dir","/tmp/hf-worker"]
   worker-image-recovery:
     <<: *app
     command: ["python","-m","module_higgsfield.worker","--env","prod","--mode","image-recovery","--enable-consumption","--concurrency","1","--handler-timeout","300","--control-dir","/tmp/hf-worker"]
   worker-video:
     <<: *app
-    command: ["python","-m","module_higgsfield.worker","--env","prod","--mode","video","--enable-consumption","--concurrency","4","--handler-timeout","300","--control-dir","/tmp/hf-worker"]
+    command: ["python","-m","module_higgsfield.worker_watchdog","--env","prod","--mode","video","--enable-consumption","--concurrency","${HF_VIDEO_WORKER_CONCURRENCY:-100}","--handler-timeout","300","--control-dir","/tmp/hf-worker"]
   worker-archive:
     <<: *app
     command: ["python","-m","module_higgsfield.worker","--env","prod","--mode","archive","--enable-consumption","--concurrency","2","--handler-timeout","300","--control-dir","/tmp/hf-worker"]

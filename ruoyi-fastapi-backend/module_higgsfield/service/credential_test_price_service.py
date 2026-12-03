@@ -19,7 +19,7 @@ class CredentialTestPriceService:
         if not isinstance(currency, str) or not re.fullmatch('[A-Z]{3}', currency):
             raise ValueError('采购币种必须由服务端策略明确指定')
         capabilities = ModelCapabilities.model_validate(binding.model_version.capabilities)
-        parameters = {key: value for key, value in payload.items() if key not in {'model', 'messages'}}
+        parameters = {key: value for key, value in payload.items() if key not in {'model', 'messages', 'prompt', 'images'}}
         if binding.model_kind == 'image':
             parameters = ImageRequestParameters.model_validate(parameters).model_dump(exclude_none=True)
         elif 'has_video_input' in capabilities.variant_dimensions:
@@ -33,7 +33,7 @@ class CredentialTestPriceService:
             code = exc.data.get('errorCode') if isinstance(exc.data, dict) else None
             if code not in {'MODEL_VARIANT_UNAVAILABLE', 'PROCUREMENT_PRICE_UNAVAILABLE'}:
                 raise
-            if code == 'PROCUREMENT_PRICE_UNAVAILABLE' and binding.model_kind == 'video':
+            if code == 'PROCUREMENT_PRICE_UNAVAILABLE' and (binding.model_kind == 'video' or 'prompt' in payload):
                 # 首次模型测试发生在发布前，固定管理员刚确认的最新价格草稿。
                 books = await GenerationPriceDao.procurement_books(db, variant.variant_id, binding.account.account_id, currency)
                 if len(books) == 1:

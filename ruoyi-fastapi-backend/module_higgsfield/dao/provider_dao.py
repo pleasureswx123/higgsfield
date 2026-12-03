@@ -1,10 +1,41 @@
 from hashlib import sha256
 from sqlalchemy import select, func, text
+from module_higgsfield.entity.do.credential_do import HfCredentialVersion, HfProviderCredential
 from module_higgsfield.entity.do.model_do import HfProviderConnection
 from module_higgsfield.entity.do.provider_do import HfProviderConnectionVersion, HfProviderAccount
 
 
 class ProviderDao:
+    @staticmethod
+    async def key_summaries(db, version_ids):
+        """只读连接卡片需要的密钥尾号和状态，不读取密文。"""
+        v, c, a = HfCredentialVersion, HfProviderCredential, HfProviderAccount
+        valid = (v.valid_from <= func.now()) & (v.valid_until.is_(None) | (v.valid_until > func.now()))
+        query = select(v.connection_version_id, v.masked_suffix, v.state, valid.label('valid')).join(
+            c, c.credential_id == v.credential_id
+        ).join(a, a.account_id == c.account_id).where(
+            v.connection_version_id.in_(version_ids), a.status == '0', c.status.in_(['0', '1']),
+            v.state.in_(['0', '1']), v.revoked_time.is_(None),
+        ).order_by(v.state.desc(), v.credential_version_id.desc())
+        grouped = {}
+        for version_id, suffix, state, is_valid in await db.execute(query):
+            grouped.setdefault(version_id, []).append({
+                'maskedSuffix': suffix, 'status': ('active' if state == '1' else 'draft') if is_valid else 'invalid',
+            })
+        return grouped
+
+    @staticmethod
+    async def catalog_key(db, connection_id, version_id):
+        """目录是网关级只读数据，优先使用当前连接有效的启用密钥，其次用草稿密钥。"""
+        v, c, a = HfCredentialVersion, HfProviderCredential, HfProviderAccount
+        return await db.scalar(select(v).join(c, c.credential_id == v.credential_id)
+            .join(a, a.account_id == c.account_id).where(
+                a.connection_id == connection_id, a.status == '0', c.status.in_(['0', '1']),
+                v.connection_version_id == version_id, v.state.in_(['0', '1']),
+                v.valid_from <= func.now(), (v.valid_until.is_(None) | (v.valid_until > func.now())),
+                v.revoked_time.is_(None),
+            ).order_by(v.state.desc(), v.credential_version_id.desc()).limit(1))
+
     @staticmethod
     async def account_exists(db, payload):
         return await db.scalar(

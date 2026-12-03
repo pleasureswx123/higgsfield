@@ -32,7 +32,7 @@ export function routingPayload(revision, routes) {
         if (!validRoutingId(candidate.credentialId) || ids.has(candidate.credentialId))
           throw new Error('凭据ID无效或重复')
         ids.add(candidate.credentialId)
-        if (!integer(candidate.priority, 0) || !integer(candidate.maxConcurrency, 1))
+        if (!integer(candidate.priority, 0) || (candidate.maxConcurrency !== null && !integer(candidate.maxConcurrency, 2)))
           throw new Error('凭据优先级或并发上限无效')
         return {
           credentialId: candidate.credentialId,

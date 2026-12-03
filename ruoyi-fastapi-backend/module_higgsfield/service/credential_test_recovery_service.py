@@ -40,12 +40,14 @@ class CredentialTestRecoveryService:
             if evidence.provider_call_id != call_id:
                 raise ValueError('测试响应索引与调用身份不匹配')
             facts = {key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}
+            from module_higgsfield.service.gateway_image_test import BASE, EDIT_PATH, IMAGE_PATH
+            native = (call.request_metadata or {}).get('requestSnapshot', {}).get('url') in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}')
             http_status = evidence.http_status
         # 密文读取、认证和图片解码均在事务外；文件暂不可用时保持待回收，不伪造诊断。
         body = await self.executor.evidence_storage.load(facts, call_id, test_id)
         result = await asyncio.to_thread(CredentialTestImageProbeService.parse,
             ProviderHttpResult(transport='response', http_status=http_status, body=body),
-            max_bytes=self.executor.max_decoded_bytes, verify_media=self.executor.storage.verify_media)
+            native=native, max_bytes=self.executor.max_decoded_bytes, verify_media=self.executor.storage.verify_media)
         async with self.executor.sessions() as db:
             return await CredentialTestCompletionService.finish(db, test_id, call_id, result.diagnostic,
                 usage_fact=result.image_fact.usage_fact if result.image_fact else None)

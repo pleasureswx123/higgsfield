@@ -24,13 +24,15 @@ def arguments() -> argparse.Namespace:
         '--enable-consumption', action='store_true',
         help='显式启用任务消费；恢复核验期间不要设置，此选项也适用于--once和本地写入模式',
     )
-    parser.add_argument('--concurrency', type=int, default=4)
+    parser.add_argument('--concurrency', type=int)
     parser.add_argument('--lease-seconds', type=int, default=60)
     parser.add_argument('--handler-timeout', type=int, default=300)
     parser.add_argument('--control-dir', help='本地管理脚本专用控制目录')
     parser.add_argument('--drain-seconds', type=int, default=1200, help='停止领取后等待在途任务的最长秒数')
     parser.add_argument('--test-stale-seconds', type=int, default=600, help='测试发送意图回收窗口，须大于处理超时加60秒')
     options = parser.parse_args()
+    if options.concurrency is None:
+        options.concurrency = 100 if options.mode in ('image', 'video') else 4
     if not 1 <= options.concurrency <= 100 or not 1 <= options.drain_seconds <= 3600:
         parser.error('并发须为1到100，停机等待须为1到3600秒')
     if not options.enable_consumption:

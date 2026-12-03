@@ -39,12 +39,12 @@ class HfRoutingPolicy(ContentRecord):
     __tablename__ = 'hf_routing_policy'
     __table_args__ = (
         UniqueConstraint('project_provider_config_id', 'credential_id', name='uq_hf_route_credential'),
-        CheckConstraint("priority>=0 AND max_concurrency>0 AND enabled IN ('Y','N')", name='ck_hf_routing_policy'),
+        CheckConstraint("priority>=0 AND max_concurrency>1 AND enabled IN ('Y','N')", name='ck_hf_routing_policy'),
         {'comment': '项目显式路由候选凭据及并发上限', 'info': {'migration_managed': True}},
     )
     policy_id = Column(BigInteger, primary_key=True, autoincrement=True, comment='路由凭据候选ID')
     project_provider_config_id = Column(BigInteger, nullable=False, comment='项目路由配置ID')
     credential_id = Column(BigInteger, nullable=False, comment='候选凭据身份ID')
     priority = Column(Integer, nullable=False, server_default='100', comment='凭据优先级，数值越小越优先')
-    max_concurrency = Column(Integer, nullable=False, comment='候选凭据最大并发数')
+    max_concurrency = Column(Integer, nullable=True, comment='候选凭据最大并发数，空值表示该策略不限')
     enabled = Column(CHAR(1), nullable=False, server_default='N', comment='是否启用：Y是N否')

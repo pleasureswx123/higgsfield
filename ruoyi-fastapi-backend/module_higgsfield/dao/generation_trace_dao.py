@@ -21,8 +21,23 @@ class GenerationTraceDao:
         return list(reversed(rows.all()))
 
     @staticmethod
+    async def reused_ordinals(db, job_id):
+        value = HfTaskEvent.payload['reusedOrdinal'].as_integer()
+        return set(await db.scalars(select(value).distinct().where(
+            HfTaskEvent.job_id == job_id, HfTaskEvent.payload.has_key('reusedOrdinal'),
+        )))
+
+    @staticmethod
     async def calls(db, job_id):
+        # 较长视频任务可能有很多轮查询，仍须保留最初的生成和素材上传证据。
+        recent = select(HfProviderCall.call_id).where(
+            HfProviderCall.job_id == job_id,
+        ).order_by(HfProviderCall.call_id.desc()).limit(20)
         rows = await db.scalars(select(HfProviderCall).where(
             HfProviderCall.job_id == job_id,
-        ).order_by(HfProviderCall.call_id.desc()).limit(20))
-        return list(reversed(rows.all()))
+            HfProviderCall.operation.in_(('image', 'video_submit', 'upload'))
+            | ((HfProviderCall.operation == 'video_poll')
+               & HfProviderCall.response_metadata['upstreamState'].astext.in_(('succeeded', 'failed')))
+            | HfProviderCall.call_id.in_(recent),
+        ).order_by(HfProviderCall.call_id))
+        return rows.all()

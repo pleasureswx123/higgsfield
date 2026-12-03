@@ -26,6 +26,17 @@ class ProviderUploadResponseService:
             raise ValueError('上传开始时间必须包含时区且不晚于接收时间')
         if type(safety_seconds) is not int or safety_seconds < 0:
             raise ValueError('安全余量必须为非负整数')
+        if isinstance(body, dict) and 'code' in body:
+            data = body.get('data')
+            if type(body['code']) is not int or body['code'] != 0 or not isinstance(data, dict):
+                raise ValueError('供应商返回上传失败')
+            names = {'assetType': 'asset_type', 'contentType': 'content_type', 'fileName': 'file_name',
+                     'expiresIn': 'expires_in', 'expiresAt': 'expires_at'}
+            body = {names.get(key, key): value for key, value in data.items()}
+            # 新网关也会用十进制字符串返回字节数，仍需与固定文件大小精确匹配。
+            if body.get('size') == str(expected_size):
+                body['size'] = expected_size
+            body['success'] = True
         if (
             not HTTP_SUCCESS_START <= http_status < HTTP_SUCCESS_END
             or not isinstance(body, dict)

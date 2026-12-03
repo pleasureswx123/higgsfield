@@ -10,6 +10,7 @@ from module_higgsfield.service.image_reference_service import ImageReferenceServ
 from module_higgsfield.service.image_storage_service import ImageStorageService
 from module_higgsfield.service.image_submit_handler import ImageSubmitHandler
 from module_higgsfield.service.provider_http_service import HARD_RESPONSE_BYTES
+from module_higgsfield.service.provider_temporary_media_service import ProviderTemporaryMediaService
 from module_higgsfield.service.provider_response_crypto_service import ProviderResponseCryptoService
 from module_higgsfield.service.provider_response_storage_service import ProviderResponseStorageService
 from module_higgsfield.service.storage_service import StorageService
@@ -41,7 +42,7 @@ def create_image_worker(
     sessions,
     worker_id,
     *,
-    concurrency=4,
+    concurrency=100,
     lease_seconds=60,
     handler_timeout=300,
     storage=None,
@@ -62,6 +63,7 @@ def create_image_worker(
                 evidence_storage=evidence,
                 max_decoded_bytes=maximum,
                 credential_crypto=credentials,
+                temporary_media=ProviderTemporaryMediaService(credential_crypto=credentials, storage=storage),
                 media_resolver=ImageReferenceService(storage),
             ),
             'reconcile_submission': ImageReconciliationHandler(
@@ -73,6 +75,7 @@ def create_image_worker(
         # 覆盖15分钟同步HTTP及后续解码归档，仍由工作器心跳续租。
         handler_timeout=max(handler_timeout, 1200),
         kinds=('image',),
+        capacity_key='hf.worker.concurrency.image',
     )
 
 

@@ -18,6 +18,7 @@ function enlarge() {
 <template>
   <figure class="selected-reference-item">
   <div class="selected-reference" :aria-label="video ? '已选参考视频' : '已选参考图片'">
+    <span v-if="label && !video" class="image-ordinal">{{ label }}</span>
     <ReferenceThumbnail :version-id="item.assetVersionId" :alt="video ? label : undefined" fill passive :allow-original="!video" />
     <span v-if="item.elementRevisionId" class="element-caption" :title="name ? `@${name}` : '元素引用'">{{ name ? `@${name}` : '@元素' }}</span>
     <IconPlayerPlayFilled v-if="video" class="play-mark" :size="12" aria-hidden="true" />
@@ -38,6 +39,7 @@ function enlarge() {
   </ElDialog>
 </template>
 <style scoped>
+.image-ordinal { position:absolute; bottom:2px; left:2px; z-index:1; pointer-events:none; background:rgb(0 0 0 / 72%); color:white; font-size:10px; padding:0 3px; border-radius:3px; }
 .selected-reference-item { flex:0 0 48px; width:48px; margin:0; }
 .frame-preview { background:transparent; border:0; padding:3px 0; color:var(--foreground); font-size:11px; cursor:pointer; }
 .element-caption { position:absolute; bottom:0; left:0; right:0; z-index:1; padding:8px 3px 3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:0 0 7px 7px; background:linear-gradient(transparent,#000b); color:white; font-size:10px; line-height:14px; pointer-events:none; }

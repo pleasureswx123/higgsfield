@@ -19,6 +19,19 @@ class ConfigService:
     参数配置管理模块服务层
     """
 
+    WORKER_LIMIT_KEYS = {'hf.worker.concurrency.image', 'hf.worker.concurrency.video'}
+
+    @classmethod
+    def validate_worker_limit(cls, config, original_key=None):
+        if original_key in cls.WORKER_LIMIT_KEYS and original_key != config.config_key:
+            raise ServiceException(message='生成并发参数的键名不可修改')
+        if config.config_key in cls.WORKER_LIMIT_KEYS:
+            value = config.config_value or ''
+            if not (value.isascii() and value.isdecimal() and 1 <= int(value) <= 100):
+                raise ServiceException(message='生成并发必须为 1 至 100 的整数')
+            if config.config_type != 'Y':
+                raise ServiceException(message='生成并发须保留为系统内置参数')
+
     @classmethod
     async def get_config_list_services(
         cls, query_db: AsyncSession, query_object: ConfigPageQueryModel, is_page: bool = False
@@ -96,6 +109,7 @@ class ConfigService:
         :param page_object: 新增参数配置对象
         :return: 新增参数配置校验结果
         """
+        cls.validate_worker_limit(page_object)
         if not await cls.check_config_key_unique_services(query_db, page_object):
             raise ServiceException(message=f'新增参数{page_object.config_name}失败，参数键名已存在')
         try:
@@ -124,6 +138,7 @@ class ConfigService:
         edit_config = page_object.model_dump(exclude_unset=True, exclude={'create_time', 'update_time'})
         config_info = await cls.config_detail_services(query_db, page_object.config_id)
         if config_info.config_id:
+            cls.validate_worker_limit(page_object, config_info.config_key)
             if not await cls.check_config_key_unique_services(query_db, page_object):
                 raise ServiceException(message=f'修改参数{page_object.config_name}失败，参数键名已存在')
             try:

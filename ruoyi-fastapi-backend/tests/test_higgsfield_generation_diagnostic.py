@@ -58,6 +58,14 @@ class GenerationDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['code'], 'IMAGE_MANUAL_REVIEW_REQUIRED')
         self.assertIn('自动恢复已停止', result['message'])
 
+    async def test_image_gateway_timeout_takes_priority_over_generic_recovery_message(self):
+        call = self.call(operation='image', state='3', acceptance='unknown', http_status=504,
+                         response_metadata={'transport': 'response'})
+        with patch('module_higgsfield.service.generation_diagnostic_service.GenerationReadDao.latest_execution_call', AsyncMock(return_value=call)):
+            result = await Service.read(None, self.job(kind='image', orchestration_state='3', upstream_state='6'))
+        self.assertEqual(result['code'], 'SUBMISSION_GATEWAY_TIMEOUT')
+        self.assertIn('HTTP 504', result['message'])
+
     async def test_actual_connection_error_takes_priority_over_generic_recovery_message(self):
         call = self.call(operation='image', state='3', acceptance='unknown', http_status=None,
                          response_metadata={'transport': 'network_error'},

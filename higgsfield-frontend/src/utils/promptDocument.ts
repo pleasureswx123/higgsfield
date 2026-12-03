@@ -1,4 +1,4 @@
-import type { DraftBody, PromptNode } from '@/api/creation'
+import type { DraftBody, DraftReference, PromptNode } from '@/api/creation'
 export type PromptDocument = DraftBody['prompt']
 export function promptText(body: PromptDocument): string {
   return body.content
@@ -7,6 +7,24 @@ export function promptText(body: PromptDocument): string {
     )
     .join('\n')
 }
+/** 按图片请求的固定引用顺序计算长度，同一素材版本和角色共用一个图片序号。 */
+export function imagePromptIssue(body: PromptDocument, references: DraftReference[]): string {
+  const positions = new Map<string, number>()
+  const labels = new Map<string, Set<string>>()
+  for (const item of [...references].sort((a, b) => a.ordinal - b.ordinal)) {
+    const identity = item.assetVersionId + '/' + item.mediaRole
+    if (!positions.has(identity)) positions.set(identity, positions.size + 1)
+    const names = labels.get(item.referenceKey) ?? new Set<string>()
+    names.add(`图片 ${positions.get(identity)}`)
+    labels.set(item.referenceKey, names)
+  }
+  const text = body.content.map(paragraph => paragraph.content.map(node =>
+    node.type === 'text' ? node.text : [...(labels.get(node.referenceKey) ?? [])].join('、')
+  ).join('')).join('\n')
+  const excess = [...text].length - 32000
+  return excess > 0 ? `图片提示词最多 32,000 个字符，请删减 ${excess} 个字符。` : ''
+}
+
 export function editPrompt(
   body: PromptDocument,
   edit: (copy: PromptDocument) => void,

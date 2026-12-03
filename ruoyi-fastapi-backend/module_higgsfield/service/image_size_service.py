@@ -21,6 +21,14 @@ class ImageSizeService:
     @classmethod
     def parameters(cls, values: dict) -> dict:
         result = dict(values)
+        custom = result.pop('custom_size', None)
+        if result.get('aspect_ratio') == 'Custom':
+            result.pop('aspect_ratio')
+            result.pop('resolution', None)
+            if not custom or custom == 'auto' or ('size' in result and result['size'] != custom):
+                raise ValueError('请填写自定义图片尺寸')
+            result['size'] = custom
+            return result
         if 'aspect_ratio' in result or 'resolution' in result:
             size = cls.size(result.pop('aspect_ratio', 'Auto'), result.pop('resolution', '2K'))
             if 'size' in result and result['size'] != size:

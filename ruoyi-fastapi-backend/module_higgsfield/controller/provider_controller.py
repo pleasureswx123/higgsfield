@@ -25,6 +25,14 @@ async def get(request: Request, connection_id: ProjectId, db: Db, user: User):
     return ResponseUtil.success(data=await ProviderService.get(db, user, connection_id))
 
 
+@provider_controller.get('/provider-connections/{connection_id}/model-catalog', summary='读取供应商实时模型目录')
+async def model_catalog(request: Request, connection_id: ProjectId, db: Db, user: User, includeBilling: bool = False):
+    if includeBilling:
+        ProviderService.require(user, 'billing:price:read')
+    entries = await ProviderService.model_catalog(db, user, connection_id, request.app.state.redis)
+    return ResponseUtil.success(data=entries if includeBilling else [row['requestModelName'] for row in entries])
+
+
 @provider_controller.post('/provider-connections', summary='登记草稿连接与首个配置版本')
 @Log(title='登记供应商连接', business_type=BusinessType.INSERT)
 async def create(request: Request, payload: ConnectionCreate, key: Key, db: Db, user: User):

@@ -24,6 +24,7 @@ test('生成、保存和完成分开显示；未知结果继续防重复提交',
  assert.equal(generationFeedback({ ...base, upstreamState: 'failed' }).label, '生成失败')
  assert.equal(generationFeedback({ ...base, orchestrationState: 'submitting', requestState: 'awaiting_response' }).label, '等待响应')
  assert.equal(generationFeedback({ ...base, orchestrationState: 'submission_unknown', requestState: 'transport_error' }).label, '结果暂未确认')
+ assert.equal(generationFeedback({ ...base, orchestrationState: 'submission_unknown', requestState: 'gateway_timeout' }).label, '供应商网关超时')
 })
 
 test('受理后按钮恢复，排队准备生成均不锁住创作入口', () => {
@@ -34,11 +35,16 @@ test('受理后按钮恢复，排队准备生成均不锁住创作入口', () =>
  }
 })
 test('供应商名额与未知占用有明确原因且不持续转圈', () => {
+ for (const state of ['accepted', 'preparing']) {
+  const paused = generationFeedback({...base, orchestrationState: state, queueReason: 'channel_paused'})
+  assert.equal(paused.label, '等待供应商恢复')
+  assert.equal(paused.busy, false)
+ }
  const full = generationFeedback({ ...base, queueReason: 'capacity_full' })
  assert.equal(full.label, '等待生成名额'); assert.equal(full.spinning, false)
  const unknown = generationFeedback({ ...base, queueReason: 'capacity_unknown' })
  assert.equal(unknown.label, '排队暂时延迟'); assert.equal(unknown.busy, false)
- assert.match(unknown.description, /保护等待/)
+ assert.match(unknown.description, /自动开始/)
 })
 
  test('只显示真实已用时间，结束和未知结果不继续计时，不虚构完成百分比', () => {

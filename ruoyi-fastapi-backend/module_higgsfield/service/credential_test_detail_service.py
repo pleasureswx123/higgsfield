@@ -4,8 +4,10 @@ import base64
 import io
 import json
 import shlex
+from module_higgsfield.service.gateway_image_test import BASE, EDIT_PATH, IMAGE_PATH, probe_path
 from types import SimpleNamespace
 from PIL import Image
+from module_higgsfield.dao.production_capacity_dao import ProductionCapacityDao
 from module_higgsfield.dao.credential_test_dao import CredentialTestDao
 from module_higgsfield.dao.credential_test_response_dao import CredentialTestResponseDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
@@ -27,6 +29,8 @@ class CredentialTestDetailService:
     def request_view(url, body=None, method='POST'):
         headers = {'Authorization': 'Bearer <YOUR_API_KEY>', 'X-Biz-Id': 'op',
                    'Content-Type': 'application/json', 'Accept': 'application/json', 'Accept-Encoding': 'identity'}
+        if url in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}'):
+            headers.pop('X-Biz-Id')
         request = {'method': method, 'url': url, 'headers': headers}
         curl = 'curl --request ' + method + ' ' + shlex.quote(url) + ''.join(
             ' --header ' + shlex.quote(key + ': ' + value) for key, value in headers.items())
@@ -36,16 +40,16 @@ class CredentialTestDetailService:
         return {'request': request, 'curl': curl}
 
     @classmethod
-    async def preview(cls, db, user, version_id, model_version_id, cost_center_id):
+    async def preview(cls, db, user, version_id, model_version_id, cost_center_id, options=None):
         """只编译待发送内容；不解密密钥、不建立调用记录、不访问供应商。"""
         from module_higgsfield.service.credential_test_binding_service import CredentialTestBindingService
         await AdminScopeService.global_access(db, user, 'credential:read')
         binding = await CredentialTestBindingService.require(db, version_id, cost_center_id, model_version_id)
         try:
-            body = CredentialTestImageProbeService.compile(binding)
-        except ValueError:
-            WorkspaceService.conflict('TEST_PREVIEW_UNAVAILABLE', '此模型配置暂不支持生成测试，请检查模型能力')
-        result = cls.request_view(binding.config.base_url + 'v1/chat/completions', body)
+            body = CredentialTestImageProbeService.compile(binding, options)
+        except ValueError as exc:
+            WorkspaceService.conflict('TEST_PREVIEW_UNAVAILABLE', '请检查测试设置：' + str(exc).split(' [type=')[0][:240])
+        result = cls.request_view(binding.config.base_url.rstrip('/') + '/' + probe_path(binding.config, body), body)
         result['requestSource'] = 'preview'
         if binding.model_kind == 'video':
             result['pollPreview'] = cls.request_view(binding.config.base_url + 'v1/video/tasks/<TASK_ID>', method='GET')
@@ -60,7 +64,7 @@ class CredentialTestDetailService:
             return [CredentialTestDetailService.redact(item, depth + 1) for item in value[:16]]
         if isinstance(value, dict):
             allowed = {'id', 'created', 'model', 'object', 'choices', 'index', 'message', 'role', 'content',
-                       'finish_reason', 'images', 'b64_json', 'output_format', 'size', 'usage', 'input_tokens',
+                       'data', 'finish_reason', 'images', 'b64_json', 'output_format', 'size', 'usage', 'input_tokens',
                        'output_tokens', 'total_tokens', 'prompt_tokens', 'completion_tokens', 'input_tokens_details',
                        'output_tokens_details', 'text_tokens', 'image_tokens', 'cached_tokens'}
             allowed.update({'task', 'status', 'resolution', 'duration', 'ratio', 'generate_audio', 'base_resp',
@@ -69,6 +73,8 @@ class CredentialTestDetailService:
             for key, item in value.items():
                 if key == 'b64_json':
                     result[key] = f'[图片 Base64 已省略，{len(item) if isinstance(item, str) else 0} 字符]'
+                elif key == 'url':
+                    result[key] = '[图片临时地址已脱敏]'
                 elif key == 'video_url':
                     result[key] = '[视频临时签名地址已脱敏；归档后可在下方播放]'
                 elif key == 'content' and isinstance(item, str):
@@ -89,7 +95,7 @@ class CredentialTestDetailService:
         return value if value is None or isinstance(value, (bool, int, float)) else '[已省略]'
 
     @staticmethod
-    def inspect(body, status, storage, maximum):
+    def inspect(body, status, storage, maximum, native=False):
         if isinstance(body, dict) and ('status' in body or 'task' in body):
             from module_higgsfield.service.videoplus_response_service import VideoPlusResponseService
             task = body.get('task', body)
@@ -97,7 +103,7 @@ class CredentialTestDetailService:
             return {'response': CredentialTestDetailService.redact(body), 'images': [], 'preview': None,
                     'usage': CredentialTestDetailService.redact(task.get('usage')), 'currentValidation': {'upstreamState': fact.upstream_state, 'issues': fact.issues}}
         parsed = CredentialTestImageProbeService.parse(ProviderHttpResult(transport='response', http_status=status, body=body),
-            max_bytes=maximum, verify_media=storage.verify_media)
+            max_bytes=maximum, verify_media=storage.verify_media, native=native)
         images, preview = [], None
         fact = parsed.image_fact
         if fact:
@@ -131,9 +137,18 @@ class CredentialTestDetailService:
                   'httpStatus': call.http_status if call else None,
                   'startedAt': call.started_time.isoformat() if call and call.started_time else None,
                   'finishedAt': call.finished_time.isoformat() if call and call.finished_time else None}
+        if row.state == '0' and row.provider_call_id is None:
+            reasons = await ProductionCapacityDao.capacity_reasons(db, [row.credential_version_id])
+            result['queueReason'] = reasons.get(row.credential_version_id, 'queued')
+        result['blockingTestId'] = (row.result or {}).get('blockingTestId')
+        if row.finished_time and not call:
+            result['finishedAt'] = row.finished_time.isoformat()
         result['elapsedSeconds'] = round((call.finished_time - call.started_time).total_seconds(), 3) if call and call.finished_time and call.started_time else None
         result['capacityReviewRequired'] = bool(call and row.state != '0' and call.acceptance == 'unknown'
                                                 and not call.request_metadata.get('capacityReleasedAt'))
+        result['capacityReleasedAt'] = call.request_metadata.get('capacityReleasedAt') if call else None
+        if result['capacityReviewRequired']:
+            result['releaseAfter'] = call.finished_time.isoformat() if call.finished_time else None
         from module_higgsfield.service.credential_test_cost_service import CredentialTestCostService
         cost = (await CredentialTestCostService.attach(db, user, [CredentialTestService.result(row)]))[0]
         result['billing'] = cost.get('cost')
@@ -158,7 +173,7 @@ class CredentialTestDetailService:
             try:
                 payload = CredentialTestImageProbeService.compile(SimpleNamespace(model_kind='image', config=config, model_version=version))
                 if call and WriteService.digest(payload) == call.request_hash:
-                    snapshot = {'url': config.base_url + 'v1/chat/completions', 'body': payload}
+                    snapshot = {'url': config.base_url.rstrip('/') + '/' + probe_path(config), 'body': payload}
                     result['requestSource'] = 'reconstructed_hash_verified'
             except ValueError:
                 pass
@@ -170,7 +185,8 @@ class CredentialTestDetailService:
             storage, crypto, response, maximum = image_resources()
             saved = ProviderResponseStorageService(storage, CredentialTestResponseCryptoService(crypto.keyring), max_bytes=response.max_bytes)
             body = await saved.load({key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}, evidence.provider_call_id, test_id)
-            result.update(await asyncio.to_thread(cls.inspect, body, evidence.http_status, storage, maximum))
+            result.update(await asyncio.to_thread(cls.inspect, body, evidence.http_status, storage, maximum,
+                bool(snapshot and snapshot['url'] in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}'))))
         else:
             result['evidenceMessage'] = '尚无保存的完整响应；仅显示已记录状态，不重发请求。'
         return result

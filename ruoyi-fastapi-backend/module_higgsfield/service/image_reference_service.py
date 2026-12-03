@@ -14,17 +14,12 @@ from module_higgsfield.service.job_lease_service import JobLeaseService
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.write_service import WriteService
 
-MAX_REFERENCES = 16
-
-
 class ImageReferenceService:
     def __init__(self, storage: StorageService) -> None:
         self.storage = storage
 
     async def __call__(self, context: JobExecutionContext, compiled: dict) -> dict[int, SecretStr]:
         validate_image_references(compiled['media'])
-        if len(compiled['media']) > MAX_REFERENCES:
-            raise ValueError('参考图最多16张')
         media = compiled['media']
         for ordinal, item in enumerate(media):
             if item['ordinal'] != ordinal or item['mediaType'] != 'image' or item['mediaRole'] != 'reference_image':

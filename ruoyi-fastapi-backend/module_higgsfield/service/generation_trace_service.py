@@ -1,6 +1,19 @@
 """按已持久化证据展示执行过程，未观察到的节点不推测为成功。"""
+from datetime import datetime
+
 from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
 from module_higgsfield.service.provider_exchange_service import ProviderExchangeService
+
+
+def elapsed(start, end):
+    """从发送完成算到可确认的网络节点，旧记录缺少时间时留空。"""
+    if not start or not end:
+        return None
+    try:
+        delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+    except (TypeError, ValueError):
+        return None
+    return round(delta.total_seconds() * 1000, 3) if delta.total_seconds() >= 0 else None
 
 
 class GenerationTraceService:
@@ -16,6 +29,8 @@ class GenerationTraceService:
         # PostgreSQL JSONB 不保留字典插入顺序，必须按实际开始时间选择。
         latest = max(exchanges.values(), key=lambda row: row.get('startedAt') or '')
         if latest.get('finishedAt'):
+            if latest.get('transport') == 'response' and latest.get('httpStatus') == 504:
+                return 'gateway_timeout'
             return 'response_received' if latest.get('transport') == 'response' else 'transport_error'
         if latest.get('requestSentAt'):
             return 'awaiting_response'
@@ -40,7 +55,7 @@ class GenerationTraceService:
     @classmethod
     def event(cls, event):
         data = event.payload or {}
-        if data.get('downloadProgress'):
+        if data.get('downloadProgress') or 'reusedOrdinal' in data:
             return None
         label = cls.STAGES.get(data.get('stage'))
         if not label and event.event_type == 'task.state':
@@ -59,7 +74,14 @@ class GenerationTraceService:
         exchanges = []
         for row in sorted(metadata.get('exchanges', {}).values(), key=lambda item: item.get('startedAt') or '')[-20:]:
             request = row.get('request') or {}
+            response = row.get('response')
+            upload_issue = (call.response_metadata or {}).get('issue') if call.operation == 'upload' else None
+            message = response.get('msg') if isinstance(response, dict) else None
             exchanges.append({
+                'uploadIssue': upload_issue,
+                'uploadReason': message[:300] if include_body and upload_issue == 'UPLOAD_REJECTED' and isinstance(message, str) else None,
+                'uploadEndpoint': request.get('url') if include_body and call.operation == 'upload' else None,
+                'gatewaySessionId': ((row.get('diagnostic') or {}).get('responseHeaders') or {}).get('gw-session-id') if include_body else None,
                 'startedAt': row.get('startedAt'), 'finishedAt': row.get('finishedAt'),
                 'requestSentAt': row.get('requestSentAt'), 'responseHeadersAt': row.get('responseHeadersAt'),
                 'responseBodyAt': row.get('responseBodyAt'), 'timingsMs': row.get('timingsMs', {}),
@@ -82,6 +104,48 @@ class GenerationTraceService:
                 'startedAt': call.started_time, 'finishedAt': call.finished_time,
                 'exchanges': exchanges}
 
+    @staticmethod
+    def transfer_summary(media, reused, calls):
+        """按固定引用顺序列出各次传输，只有请求体发送完成才确认字节数。"""
+        media = [{**item, 'ordinal': item.get('ordinal', index)} for index, item in enumerate(media)]
+        transfers = {item['ordinal']: [] for item in media}
+        waits = []
+        terminal_at = next((row['responseBodyAt'] for call in calls if call.operation == 'video_poll'
+                            and (call.response_metadata or {}).get('upstreamState') in {'succeeded', 'failed'}
+                            for row in (call.request_metadata or {}).get('exchanges', {}).values()
+                            if row.get('responseBodyAt') and row.get('transport') == 'response'), None)
+        for call in calls:
+            meta = call.request_metadata or {}
+            if call.operation not in {'upload', 'image', 'video_submit'}:
+                continue
+            ordinal = meta.get('ordinal')
+            if call.operation == 'upload' and ordinal is None:
+                matches = [item['ordinal'] for item in media if item.get('assetVersionId') == meta.get('assetVersionId')]
+                ordinal = matches[0] if len(matches) == 1 else None
+            for row in sorted(meta.get('exchanges', {}).values(), key=lambda x: x.get('startedAt') or ''):
+                sent = row.get('requestSentAt')
+                timings = row.get('timingsMs') or {}
+                upload_ms = next((v for k, v in timings.items() if k.endswith('.send_request_body')), None)
+                if call.operation == 'upload':
+                    if ordinal in transfers:
+                        transfers[ordinal].append({'mode': 'upload', 'bytes': int(meta['byteSize']) if sent else None,
+                                                   'durationMs': upload_ms if sent else None})
+                    continue
+                for index, size in (row.get('inlineMediaBytes') or {}).items():
+                    if int(index) in transfers:
+                        transfers[int(index)].append({'mode': 'inline', 'bytes': size if sent else None,
+                                                      'durationMs': upload_ms if sent else None})
+                waits.append({'operation': call.operation, 'headersMs': elapsed(sent, row.get('responseHeadersAt')),
+                              'bodyMs': elapsed(sent, row.get('responseBodyAt')),
+                              'videoResultMs': elapsed(sent, terminal_at) if call.operation == 'video_submit' else None, 'sent': bool(sent),
+                              'finished': bool(row.get('finishedAt')), 'elapsedMs': elapsed(sent, row.get('finishedAt'))})
+        for ordinal in reused:
+            if ordinal in transfers:
+                transfers[ordinal].append({'mode': 'reuse', 'bytes': 0, 'durationMs': 0})
+        return {'references': [{'ordinal': item['ordinal'], 'mediaType': item.get('mediaType'),
+                                'transfers': transfers[item['ordinal']]} for item in media],
+                'supplierWaits': waits}
+
     @classmethod
     async def read(cls, db, job, *, include_body=True):
         events = await GenerationTraceDao.events(db, job.job_id)
@@ -94,6 +158,8 @@ class GenerationTraceService:
                 item['sincePreviousMs'] = max(0, round((event.occurred_time - previous).total_seconds() * 1000)) if previous else None
                 previous = event.occurred_time
                 timeline.append(item)
-        return {'attemptCount': job.attempt_count,
+        media = (job.input_snapshot or {}).get('compiled', {}).get('media', [])
+        reused = await GenerationTraceDao.reused_ordinals(db, job.job_id) if media else set()
+        return {**cls.transfer_summary(media, reused, calls), 'attemptCount': job.attempt_count,
                 'events': timeline,
                 'calls': [cls.call(call, include_body=include_body) for call in calls]}

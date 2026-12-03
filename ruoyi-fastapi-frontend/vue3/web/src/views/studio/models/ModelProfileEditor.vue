@@ -1,10 +1,17 @@
 <script setup>
+import { computed } from 'vue'
+import { catalogChoice } from '@/utils/modelHub'
 import { useModelProfileEditor } from '@/composables/studio/useModelProfileEditor'
 import { videoModels } from '@/utils/videoModels'
-defineProps({ supplierName: { type: String, default: '' } })
+const props = defineProps({ supplierName: { type: String, default: '' }, liveCatalog: Boolean, existing: { type: Array, default: () => [] } })
 const emit = defineEmits(['saved'])
-const { canWrite, open, pending, error, formRef, form, start, close, submit } =
-  useModelProfileEditor(() => emit('saved'))
+const { editingId, canWrite, open, pending, error, formRef, form, start, close, submit, catalog, catalogLoading, catalogError, loadCatalog } =
+  useModelProfileEditor(() => emit('saved'), () => props.liveCatalog)
+const choices = computed(() => catalog.value.map(alias => catalogChoice(alias, props.existing)))
+function selectCatalog(alias) {
+  const choice = choices.value.find(item => item.alias === alias)
+  if (choice && !choice.added) Object.assign(form, { code: choice.code, displayName: alias, kind: choice.kind })
+}
 defineExpose({ start })
 const rules = {
   connectionId: [
@@ -45,7 +52,7 @@ const rules = {
 <template>
   <el-dialog
     :model-value="open"
-    title="新增模型"
+    :title="editingId ? '修改名称' : '新增模型'"
     width="min(580px, 95vw)"
     :show-close="!pending"
     :close-on-click-modal="!pending"
@@ -53,7 +60,7 @@ const rules = {
     @close="close"
     destroy-on-close
   >
-    <p>
+    <p v-if="!editingId">
       模型使用当前供应商的连接与密钥。保存后返回列表继续配置；仅登记不会生成图片、视频或产生供应商费用。
     </p>
     <el-form
@@ -64,13 +71,23 @@ const rules = {
       :disabled="pending"
     >
       <p v-if="supplierName">供应商：{{ supplierName }}。沿用已有密钥，无需重新填写。</p>
-      <el-form-item v-if="supplierName" label="选择模型" prop="code">
+      <template v-if="!editingId">
+      <el-form-item v-if="liveCatalog" label="选择模型" prop="code">
+        <el-select :model-value="choices.find(item => item.code === form.code)?.alias" filterable :loading="catalogLoading" :disabled="catalogLoading || !!catalogError" placeholder="选择供应商模型" no-data-text="供应商目录为空" @change="selectCatalog">
+          <el-option v-for="item in choices" :key="item.alias" :value="item.alias" :label="item.alias" :disabled="item.added">
+            {{ item.alias }} · {{ item.added ? '已添加' : '待适配' }}
+          </el-option>
+        </el-select>
+        <template v-if="catalogError"><el-alert :title="catalogError" type="error" :closable="false" /><el-button @click="loadCatalog">重新读取目录</el-button></template>
+      </el-form-item>
+      <el-form-item v-else-if="supplierName" label="选择模型" prop="code">
         <el-select :model-value="form.code || undefined" placeholder="选择要添加的图片或视频模型" @change="code => { const model = videoModels.find(item => item.code === code); Object.assign(form, { code, displayName: model?.alias || 'mm-imagen2', kind: model ? 'video' : 'image' }) }">
           <el-option label="mm-imagen2 · 图片生成与编辑" value="mm-imagen2" />
           <el-option v-for="model in videoModels" :key="model.alias" :label="`${model.name}（${model.alias}）`" :value="model.code" />
         </el-select>
       </el-form-item>
-      <p v-if="supplierName">下一步确认价格、手动测试并启用。保存模型不会自动发起付费生成，已有图片模型保持可用。</p>
+      <p v-if="liveCatalog">登记后需完成新版接口适配和验证，才能在制作端启用。</p>
+      <p v-else-if="supplierName">下一步确认价格、手动测试并启用。保存模型不会自动发起付费生成，已有图片模型保持可用。</p>
       <el-form-item
         v-if="!supplierName"
         label="供应商连接ID"
@@ -86,15 +103,16 @@ const rules = {
           maxlength="100"
           placeholder="例如 image-model-a"
       /></el-form-item>
+      </template>
       <el-form-item
-        label="模型名称"
+        label="显示名称"
         prop="displayName"
         ><el-input
           v-model="form.displayName"
           maxlength="200"
       /></el-form-item>
       <el-form-item
-        v-if="!supplierName"
+        v-if="!editingId && (!supplierName || (liveCatalog && form.code && !choices.find(item => item.code === form.code)?.kind))"
         label="模型类型"
         prop="kind"
         ><el-radio-group v-model="form.kind"
@@ -116,10 +134,10 @@ const rules = {
         >取消</el-button
       ><el-button
         type="primary"
-        :disabled="!canWrite"
+        :disabled="!canWrite || (!editingId && liveCatalog && (!form.code || !form.kind || catalogLoading || !!catalogError))"
         :loading="pending"
         @click="submit"
-        >保存模型</el-button
+        >{{ editingId ? '保存名称' : '保存模型' }}</el-button
       ></template
     >
   </el-dialog>

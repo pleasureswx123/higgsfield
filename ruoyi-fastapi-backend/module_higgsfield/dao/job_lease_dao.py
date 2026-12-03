@@ -1,4 +1,5 @@
 from sqlalchemy import select, func, or_
+from module_higgsfield.dao.generation_circuit_dao import GenerationCircuitDao
 from module_higgsfield.entity.do.job_do import HfCreationJob
 from module_higgsfield.entity.do.outbox_do import HfTaskEvent, HfOutboxEvent
 
@@ -29,6 +30,7 @@ class JobLeaseDao:
                                order_by=(HfCreationJob.next_action_time, HfCreationJob.job_id)
                            ).label('turn'))
                     .where(HfCreationJob.orchestration_state.in_(('0', '1', '2', '3', '4')),
+                           GenerationCircuitDao.eligible(HfCreationJob, now),
                            HfCreationJob.next_action_time <= now,
                            or_(HfCreationJob.lease_until.is_(None), HfCreationJob.lease_until <= now),
                            HfCreationJob.kind.in_(kinds) if kinds is not None else True).subquery())

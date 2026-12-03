@@ -15,6 +15,8 @@ test('路由切换隔离迟到响应，失败重试沿用幂等键且撤权清�
     'vue-router': { onBeforeRouteLeave: fn => { hooks.leave = fn } },
     '@/store/modules/user': { default: () => user },
     '@/api/studio/routing': {
+      getPlatformRouting: signal => new Promise(resolve => reads.push({ id: 'platform', signal, resolve })),
+      savePlatformRouting: (data, key) => new Promise(resolve => writes.push({ id: 'platform', data, key, resolve })),
       getRouting: (id, signal) => new Promise(resolve => reads.push({ id, signal, resolve })),
       saveRouting: (id, data, key) => new Promise((resolve, reject) => writes.push({ id, data, key, resolve, reject })),
     },
@@ -60,5 +62,14 @@ test('路由切换隔离迟到响应，失败重试沿用幂等键且撤权清�
   state.projectId.value = '5'
   validated(true); await validating
   assert.equal(writes.length, 3)
+  state.scope.value = 'platform'
+  const platform = state.load()
+  assert.equal(reads[4].id, 'platform')
+  reads[4].resolve({ data: { revision: '7', routes: [] } }); await platform
+  state.formRef.value = { validate: async () => true }
+  const saving = state.save(); await new Promise(resolve => setImmediate(resolve))
+  assert.equal(writes[3].id, 'platform')
+  writes[3].resolve({ data: { revision: '8', routes: [] } }); await saving
+  assert.equal(state.message.value, '全平台默认配置已保存')
   scope.stop()
 })

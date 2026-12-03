@@ -5,11 +5,12 @@ from sqlalchemy.exc import InterfaceError, OperationalError, TimeoutError as Poo
 from module_higgsfield.service.worker_wakeup_service import current_wakeup
 
 
-async def serve_bounded(stop, capacity, claim, execute, *, wakeup=None, poll_seconds=1):
+async def serve_bounded(stop, capacity, claim, execute, *, wakeup=None, poll_seconds=1, refresh_capacity=None):
     wakeup = wakeup if wakeup is not None else current_wakeup.get()
     pending = set()
     stopping = asyncio.create_task(stop.wait())
     retry_at = 0.0
+    refresh_at = 0.0
     loop = asyncio.get_running_loop()
 
     async def execute_isolated(item):
@@ -21,6 +22,13 @@ async def serve_bounded(stop, capacity, claim, execute, *, wakeup=None, poll_sec
 
     try:
         while not stop.is_set():
+            if refresh_capacity and loop.time() >= refresh_at:
+                try:
+                    capacity = await refresh_capacity()
+                except (OperationalError, InterfaceError, PoolTimeoutError, OSError):
+                    logging.getLogger(__name__).warning('生成并发读取失败，暂停领取直到下次刷新')
+                    capacity = 0
+                refresh_at = loop.time() + 5
             if len(pending) < capacity and loop.time() >= retry_at:
                 if wakeup is not None:
                     wakeup.clear()  # 在查询前清除，查询期间到达的通知不能丢失。

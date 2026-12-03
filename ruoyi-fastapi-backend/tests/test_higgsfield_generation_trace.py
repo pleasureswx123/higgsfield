@@ -21,6 +21,8 @@ class GenerationTraceTests(unittest.TestCase):
         self.assertEqual(GenerationTraceService.request_state(call), 'awaiting_response')
         exchanges['b'].update(transport='response', httpStatus=400, finishedAt='end')
         self.assertEqual(GenerationTraceService.request_state(call), 'response_received')
+        exchanges['b']['httpStatus'] = 504
+        self.assertEqual(GenerationTraceService.request_state(call), 'gateway_timeout')
 
     def test_milestone_and_old_event(self):
         event = SimpleNamespace(sequence=2, occurred_time='time', event_type='task.state',
@@ -56,3 +58,24 @@ class GenerationTraceTests(unittest.TestCase):
         result = GenerationTraceService.call(call)
         self.assertEqual([row['startedAt'] for row in result['exchanges']],
                          ['2026-11-05T01:00:00+00:00', '2026-11-05T02:00:00+00:00'])
+
+    def test_inline_bytes_wait_and_missing_historical_evidence(self):
+        row = {'requestSentAt': '2026-12-03T00:00:00+00:00', 'responseHeadersAt': '2026-12-03T00:00:01+00:00',
+               'inlineMediaBytes': {'0': 400}, 'timingsMs': {'http11.send_request_body': 5}}
+        call = SimpleNamespace(operation='image', request_metadata={'exchanges': {'a': row}})
+        result = GenerationTraceService.transfer_summary([{'mediaType': 'image'}, {'ordinal': 1}], set(), [call])
+        self.assertEqual(result['references'][0]['transfers'], [{'mode': 'inline', 'bytes': 400, 'durationMs': 5}])
+        self.assertEqual(result['references'][1]['transfers'], [])
+        self.assertEqual(result['supplierWaits'][0]['headersMs'], 1000)
+        self.assertIsNone(result['supplierWaits'][0]['bodyMs'])
+        del row['requestSentAt']
+        result = GenerationTraceService.transfer_summary([{'ordinal': 0}], set(), [call])
+        self.assertIsNone(result['references'][0]['transfers'][0]['bytes'])
+
+    def test_video_ack_and_terminal_poll_are_separate(self):
+        def call(operation, meta, response=None):
+            return SimpleNamespace(operation=operation, request_metadata={'exchanges': {'a': meta}}, response_metadata=response)
+        submit = call('video_submit', {'requestSentAt': '2026-12-03T00:00:00Z', 'responseBodyAt': '2026-12-03T00:00:01Z'})
+        poll = call('video_poll', {'responseBodyAt': '2026-12-03T00:01:00Z', 'transport': 'response'}, {'upstreamState': 'succeeded'})
+        wait = GenerationTraceService.transfer_summary([], set(), [submit, poll])['supplierWaits'][0]
+        self.assertEqual((wait['bodyMs'], wait['videoResultMs']), (1000, 60000))

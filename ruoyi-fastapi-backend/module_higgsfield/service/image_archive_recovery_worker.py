@@ -1,8 +1,9 @@
-"""从已认证的响应证据恢复失败图片，不请求供应商、不修改原始用量。"""
+"""从已认证响应中的图片或原结果链接恢复归档，沿用原始用量。"""
 
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.dao.job_lease_dao import JobLeaseDao
 from module_higgsfield.dao.provider_response_dao import ProviderResponseDao
+from module_higgsfield.service.gateway_image_test import resolve_image_body
 from module_higgsfield.service.image_response_service import ImageResponseService
 from module_higgsfield.service.output_archive_service import OutputArchiveService
 from module_higgsfield.service.output_archive_worker import OutputArchiveWorker
@@ -35,6 +36,7 @@ class ImageArchiveRecoveryWorker(OutputArchiveWorker):
                 evidence.http_status,
             )
         body = await self.evidence_storage.load(file_facts, call_id, job_id)
+        body = await resolve_image_body(status, body, self.image_storage.storage, self.max_decoded_bytes, ordinal=ordinal)
         # 以原批次登记数量核对响应；请求级用量仍保留在原调用事实中。
         fact = await ImageResponseService.parse_async(status, body, max_bytes=self.max_decoded_bytes, expected_count=output_count)
         image = next((item for item in fact.images if item.ordinal == ordinal), None)

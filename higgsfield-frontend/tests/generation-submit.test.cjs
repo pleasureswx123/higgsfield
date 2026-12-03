@@ -274,6 +274,20 @@ test('旧组件迟到成功清除同一请求，其他登录会话不能读取�
 })
 
 
+test('相同图片任务未决时先停在预检，明确选择新建才提交', async () => {
+  const h = harness()
+  const run = h.state.generate()
+  h.calls[0].resolve({ data: { ...valid(), unresolvedJobId: '30' } })
+  await run
+  assert.equal(h.calls.length, 1)
+  assert.equal(h.state.quote.value.unresolvedJobId, '30')
+  const sending = h.state.submit()
+  assert.equal(h.calls[1].type, 'submit')
+  h.calls[1].resolve({ data: { id: '31' } })
+  await sending
+  h.cleanup()
+})
+
 test('点击生成自动检查并提交，重复点击不会新增请求', async () => {
   const h = harness()
   const running = h.state.generate()

@@ -30,12 +30,12 @@ export function useModelSetup(options = {}) {
   const connection = ref(), account = ref(), credential = ref(), credentialVersion = ref()
   const model = ref(), modelVersion = ref(), variant = ref(), test = ref(), priceReady = ref(false)
   const videoPreset = computed(() => findVideoModel(model.value?.code))
-  const modelName = computed(() => videoPreset.value?.alias || model.value?.displayName || 'mm-imagen2')
+  const modelName = computed(() => videoPreset.value?.alias || modelVersion.value?.gatewayAlias || model.value?.code || 'mm-imagen2')
   const isVideo = computed(() => model.value?.kind === 'video')
   let pricingVariants = [], editorModel = null
   const priceSaved = ref(false)
   const selection = reactive({ connection: options.initialConnection || '', account: '', credential: '', version: '', source: '', center: '' })
-  const form = reactive({ name: 'VideoPlus MM', baseUrl: 'http://llm-gw.videoplus.cc/', environment: 'test',
+  const form = reactive({ extendImageCapabilities: false, imageMax: 10, imageTest: { operation: 'generate', ratio: '1:1', resolution: '2K', quality: 'medium', format: 'png', compression: 90 }, name: 'VideoPlus MM', baseUrl: 'http://llm-gw.videoplus.cc/', environment: 'test',
     accountCode: 'videoplus-mm-main', region: 'default', upstreamProject: '', apiKey: '',
     exchangeRate: '6.69', videoPrices: [], secondPrice: '0.13', extraImagePrice: '0.04', inputPrice: '5', outputPrice: '30', priceEvidence: '供应商确认 mm-imagen2 按实际输入、输出 Token 计费。输入 5 USD/百万 Token，输出 30 USD/百万 Token；按张计价常量不适用。' })
   let active = true, session = user.token, timer, lastAction
@@ -150,15 +150,31 @@ export function useModelSetup(options = {}) {
     if (!modelVersions.value.length && createMissing) {
       const version = await write('配置模型能力', (data, key) => api.createModelVersion(model.value.id, data, key), {
         region: account.value.region, gatewayAlias: videoPreset.value?.alias || 'mm-imagen2', underlyingModelId: isVideo.value ? null : 'gpt-image-2',
-        schemaVersion: 1, capabilities: isVideo.value ? sdCapabilities(videoPreset.value) : mmImagen2Capabilities(),
+        schemaVersion: 1, capabilities: isVideo.value ? sdCapabilities(videoPreset.value) : mmImagen2Capabilities(connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw'),
       })
       modelVersions.value = [version]
     }
     if (!modelVersions.value.some(row => row.id === selection.version))
       selection.version = modelVersions.value.length === 1 ? modelVersions.value[0].id : ''
-    if (editorModel !== model.value.id) { editorModel = model.value.id; await loadPriceEditor() }
+    if (editorModel !== model.value.id) { await loadPriceEditor(); editorModel = model.value.id }
   }
   async function loadPriceEditor() {
+    if (connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw') {
+      const { data } = await read(() => api.readModelCatalog(connection.value.id, true))
+      const raw = data.find(item => item.requestModelName === modelName.value)?.billingConfig
+      const config = typeof raw === 'string' ? JSON.parse(raw) : raw
+      const rules = config?.rules
+      const price = field => rules?.find(item => item.usage_field === field && item.per === 1000000 &&
+        item.unit === 'token' && !Object.keys(item.conditions || {}).length && !item.free_quantity)?.price
+      if (rules?.length !== 2 || price('input_tokens') == null || price('output_tokens') == null)
+        throw new Error('当前文生图报价无法匹配输入和输出单价，请核对供应商规则后重试')
+      form.inputPrice = String(price('input_tokens'))
+      form.outputPrice = String(price('output_tokens'))
+      form.priceEvidence = JSON.stringify({ model: modelName.value, currency: 'USD', rules })
+      selection.source = ''
+      if (selection.version) modelVersion.value = (await read(() => api.getModelVersion(selection.version))).data
+      return
+    }
     form.videoPrices = videoPreset.value && modelName.value !== 'mm-h3' ? videoPreset.value.resolutions.map(resolution => ({ resolution,
       withVideo: sdPriceItems(modelName.value, resolution, true)[0].unitPrice,
       withoutVideo: sdPriceItems(modelName.value, resolution, false)[0].unitPrice })) : []
@@ -265,6 +281,23 @@ export function useModelSetup(options = {}) {
   async function savePrices() {
     if (!selection.version && !modelVersions.value.length) await loadModel()
     if (!selection.version) throw new Error('请选择要接入的模型版本')
+    if (form.extendImageCapabilities && modelVersion.value?.status === 'draft' && modelName.value === 'mm-imagen2' &&
+        connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw') {
+      const current = modelVersion.value
+      const capabilities = JSON.parse(JSON.stringify(current.capabilities))
+      const fields = capabilities.parametersSchema.properties
+      const preset = mmImagen2Capabilities(true).parametersSchema.properties
+      fields.n = { ...fields.n, maximum: form.imageMax }
+      fields.custom_size ??= preset.custom_size
+      fields.background ??= preset.background
+      if (!fields.aspect_ratio.enum.includes('Custom')) fields.aspect_ratio.enum.push('Custom')
+      capabilities.defaultParameters.n = Math.min(capabilities.defaultParameters.n ?? 1, form.imageMax)
+      modelVersion.value = await write(`保存图片参数 ${current.id} ${current.revision} ${form.imageMax}`,
+        (data, key) => api.updateModelVersion(current.id, data, key), {
+          revision: current.revision, capabilities, gatewayAlias: current.gatewayAlias, underlyingModelId: current.underlyingModelId,
+        })
+      form.extendImageCapabilities = false
+    }
     const imageItems = isVideo.value ? null : setupPriceItems(form.inputPrice.trim(), form.outputPrice.trim())
     if (isVideo.value) { selection.source = ''; form.priceEvidence = modelName.value === 'mm-h3' ? '供应商确认 H3：输出与参考视频合计每秒 0.13 USD，输入图片前五张免费，超过五张每张 0.04 USD。' : `${modelName.value}：按完成后的 completion_tokens 计费；人民币基准价按 1 USD = 6.69 CNY 换算，分辨率和实际视频输入分别计价。` }
     if (!selection.source && !form.priceEvidence.trim()) throw new Error('请填写供应商价格确认依据')
@@ -350,6 +383,7 @@ export function useModelSetup(options = {}) {
     const label = retest ? `重新测试模型（原记录 ${test.value.id}）` : '申请模型生成测试'
     const result = await write(label, (data, key) => api.createCredentialTest(credentialVersion.value.id, data, key), {
       modelVersionId: modelVersion.value.id, costCenterId: selection.center, acknowledgePotentialCharge: true,
+      ...(connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw' && modelName.value === 'mm-imagen2' ? { imageTest: { ...form.imageTest } } : {}),
     })
     test.value = (await read(() => api.getCredentialTest(result.id))).data
     schedulePoll()
@@ -365,6 +399,8 @@ export function useModelSetup(options = {}) {
     for (const label of attempts.keys()) if (/^保存(采购|平台).*价格 |^同步发布价格 /.test(label)) attempts.delete(label)
   }
   async function activate() {
+    if (modelName.value !== 'mm-imagen2' && connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw')
+      throw new Error('新网关目前仅开放管理员测试')
     if (!enabled.value) {
       if (test.value?.state !== 'passed' || !test.value.result?.modelVerified)
         throw new Error('请先等待模型生成测试通过')

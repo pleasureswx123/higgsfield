@@ -40,8 +40,15 @@ class CredentialTestWorker:
                         pass
                     # 不输出供应商、密钥、数据库异常正文。轮询下一批前暂停，避免错误热循环。
                     return {'testId': str(identity), 'status': 'failed'}
-        return await asyncio.gather(*(handle(identity, True) for identity in stale),
+        results = await asyncio.gather(*(handle(identity, True) for identity in stale),
                                     *(handle(identity, False) for identity in pending))
+
+        # 独立启动测试工作器时，也应按已有保护期回收名额。
+        from module_higgsfield.service.unknown_capacity_service import UnknownCapacityService
+        async with self.executor.sessions() as db:
+            await UnknownCapacityService.recover(db, await JobLeaseDao.now(db), 'credential-test-worker')
+            await db.commit()
+        return results
 
     async def serve(self, stop):
         from module_higgsfield.service.credential_test_runtime_service import CredentialTestRuntimeService

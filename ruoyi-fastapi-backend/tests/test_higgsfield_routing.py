@@ -95,7 +95,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             await self.save(self.payload(revision='2', accountId='99999'))
         with self.assertRaises(ServiceWarning):
             await self.save(
-                self.payload(revision='2', credentials=[dict(credentialId='99999', priority=1, maxConcurrency=1)])
+                self.payload(revision='2', credentials=[dict(credentialId='99999', priority=1, maxConcurrency=2)])
             )
         async with self.sessions() as db:
             current = await RoutingService.get(db, self.owner, self.project_id)

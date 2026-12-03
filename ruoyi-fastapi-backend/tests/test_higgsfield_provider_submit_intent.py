@@ -62,6 +62,17 @@ class SubmitIntentTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await db.scalar(text('SELECT orchestration_state FROM hf_creation_job')), '2')
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_task_event')), before_events + 1)
 
+    async def test_channel_pauses_between_prepare_and_send(self):
+        from module_higgsfield.dao.generation_circuit_dao import GenerationCircuitDao
+        async with self.sessions() as db:
+            job, now = await JobLeaseService.guard(db, self.lease)
+            row = await GenerationCircuitDao.locked(db, job, self.lease.worker)
+            row.resume_time = now + GenerationCircuitDao.COOLDOWN
+            await db.commit()
+            _, identity = await ProviderSubmitIntentService.begin(db, self.lease, 'a' * 64)
+            self.assertIsNone(identity)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_provider_call')), 0)
+
     async def test_event_failure_rolls_back_intent_and_revoked_key_rejected(self) -> None:
         async with self.sessions() as db:
             with (

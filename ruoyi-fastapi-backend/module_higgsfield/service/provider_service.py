@@ -1,6 +1,10 @@
 """供应商连接登记与配置版本管理，不执行网络探测或激活。"""
 
+import json
+from contextlib import suppress
+
 from pydantic import ValidationError
+from redis.exceptions import RedisError
 from common.vo import PageModel
 from exceptions.exception import PermissionException
 from module_higgsfield.dao.provider_dao import ProviderDao
@@ -13,6 +17,49 @@ from module_higgsfield.service.write_service import WriteService
 
 class ProviderService:
     fail = staticmethod(WorkspaceService.conflict)
+
+    @classmethod
+    async def model_catalog(cls, db, user, connection_id, redis):
+        from module_higgsfield.service.provider_http_service import ProviderHttpService
+
+        cls.require(user, 'provider:read')
+        cls.require(user, 'model:write')
+        connection = await ProviderDao.connection(db, int(connection_id))
+        if not connection or connection.status == '2':
+            cls.fail('CONNECTION_UNAVAILABLE', '供应商连接不存在或已停用')
+        version = await ProviderDao.version(db, connection.current_version_id)
+        if not version or version.base_url.rstrip('/') != 'https://mode-gw.videoplus.cc/gw':
+            cls.fail('CATALOG_UNSUPPORTED', '当前连接不支持新版模型目录')
+        key = await ProviderDao.catalog_key(db, connection.connection_id, version.connection_version_id)
+        if key is None:
+            cls.fail('CATALOG_KEY_MISSING', '请先为当前连接保存有效密钥')
+        client = ProviderHttpService.from_versions(version, key)
+        cache_key = f'hf:model_catalog:rules:{connection.connection_id}:{version.connection_version_id}:{key.credential_version_id}'
+        await db.commit()
+        with suppress(RedisError, ValueError):
+            cached = await redis.get(cache_key)
+            if cached is not None:
+                entries = json.loads(cached)
+                if isinstance(entries, list) and all(isinstance(item, dict) and 'requestModelName' in item for item in entries):
+                    return entries
+        response = await client.model_catalog()
+        body = response.body
+        if response.transport == 'timeout':
+            cls.fail('CATALOG_TIMEOUT', '供应商模型目录响应超时，请重新读取')
+        if response.http_status in (401, 403):
+            cls.fail('CATALOG_AUTH_FAILED', '供应商拒绝访问模型目录，请检查密钥')
+        if response.http_status != 200 or not isinstance(body, dict) or body.get('code') != 0:
+            cls.fail('CATALOG_UNAVAILABLE', '供应商模型目录读取失败，请检查连接和密钥后重试')
+        rows = body.get('data')
+        if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(
+            row.get('requestModelName'), str) or not row['requestModelName'].strip() for row in rows):
+            cls.fail('CATALOG_INVALID', '供应商返回的模型目录格式异常')
+        entries = {row['requestModelName']: {'requestModelName': row['requestModelName'],
+                   'billingConfig': row.get('billingConfig')} for row in rows}
+        catalog = list(entries.values())
+        with suppress(RedisError):
+            await redis.set(cache_key, json.dumps(catalog), ex=300)
+        return catalog
 
     @staticmethod
     def account_result(row):
@@ -118,8 +165,13 @@ class ProviderService:
     async def listing(cls, db, user, query):
         cls.require(user, 'provider:read')
         rows, total = await ProviderDao.page(db, query)
+        items = [await cls.result(db, row) for row in rows]
+        if rows and ('*:*:*' in user.permissions or 'credential:read' in user.permissions):
+            summaries = await ProviderDao.key_summaries(db, [row.current_version_id for row in rows])
+            for row, item in zip(rows, items):
+                item['configuredKeys'] = summaries.get(row.current_version_id, [])
         return PageModel(
-            rows=[await cls.result(db, row) for row in rows],
+            rows=items,
             total=total,
             pageNum=query.page_num,
             pageSize=query.page_size,

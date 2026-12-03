@@ -5,6 +5,9 @@ export function generationFeedback(row: GenerationSummary, now = Date.now()) {
   const state = row.orchestrationState
   const age = Math.max(0, now - Date.parse(row.createTime))
   const result = (label: string, description: string, busy = false, tone = 'neutral', spinning = false) => ({ label, description, busy, tone, spinning })
+  if (state === 'submission_unknown' && row.requestState === 'gateway_timeout') {
+    return result('供应商网关超时', '网关返回 HTTP 504，平台未取得生成结果。上游是否完成及是否扣费仍待核实。', false, 'warning')
+  }
   if (state === 'submission_unknown') return row.requestState === 'transport_error'
     ? result('结果暂未确认', '未收到完整的生成结果，暂时无法确认是否成功或扣费。系统不会自动重新生成；请查看详情，必要时联系管理员核查。', false, 'warning')
     : result('结果暂未确认', '暂时无法确认是否生成成功。系统不会自动重新生成，请勿重复提交同一任务；可查看详情或继续其他创作。', false, 'warning')
@@ -13,7 +16,9 @@ export function generationFeedback(row: GenerationSummary, now = Date.now()) {
   if (row.archiveSummary.failed) return result('保存异常', '部分结果未保存成功，已保存的结果仍可查看。', false, 'warning')
   if (row.archiveSummary.pending) return result('保存结果中', '生成结果正在保存到素材库，请勿重复提交。', true, 'progress', true)
   if (state === 'finished') return result(row.archiveSummary.ready ? '已完成' : '已结束', row.archiveSummary.ready ? `已保存 ${row.archiveSummary.ready} 个结果，可在素材列表中查看。` : '任务已结束，暂无可见结果。', false, row.archiveSummary.ready ? 'success' : 'neutral')
-  if (state === 'accepted' && row.queueReason === 'capacity_unknown') return result('排队暂时延迟', '生成服务正在处理此前的异常请求，本任务还未开始生成。系统会在保护等待结束后自动恢复安排，无需重新提交。', false, 'warning')
+  if ((state === 'accepted' || state === 'preparing') && row.queueReason === 'channel_paused')
+    return result('等待供应商恢复', '通道短时间内多次出现故障。任务已保存，恢复后自动继续，无需重新提交。', false, 'warning')
+  if (state === 'accepted' && row.queueReason === 'capacity_unknown') return result('排队暂时延迟', '任务已保存，后台正在核对可用名额。轮到本任务时会自动开始，无需重新提交。', false, 'warning')
   if (state === 'accepted' && row.queueReason === 'capacity_full') return result('等待生成名额', '生成服务当前名额已满，空出后会自动执行。本任务已保存，无需重复提交。', false, 'neutral')
   if (state === 'accepted') return age >= 120000
     ? result('请求尚未发出', '任务已保存，但尚未向生成服务发送请求，因此暂无生成结果。无需重复提交。', true, 'warning')

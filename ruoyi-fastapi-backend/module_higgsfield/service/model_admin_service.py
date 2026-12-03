@@ -15,6 +15,30 @@ class ModelAdminService:
     fail = staticmethod(WorkspaceService.conflict)
 
     @classmethod
+    async def rename(cls, db, user, model_id, payload, key):
+        cls.require(user, 'model:write')
+        path, prefix = f'/model-profiles/{model_id}/display-name', '/api/admin/v1'
+        data = payload.model_dump(by_alias=True)
+        try:
+            await WriteService.lock(db, user, path, key, api_prefix=prefix)
+            row = await ModelDao.model(db, model_id, lock=True)
+            if row is None:
+                cls.fail('RESOURCE_NOT_FOUND', '模型不存在')
+            replay = await WriteService.replay(db, user, path, key, data, 'PATCH', api_prefix=prefix)
+            if replay:
+                await db.commit()
+                return replay, True
+            audit = WriteService.audit(user)
+            row.display_name = payload.display_name
+            row.update_by, row.update_time = audit['update_by'], audit['update_time']
+            return await WriteService.finish(
+                db, user, path, key, data, cls.result(row), 'model', model_id, 'PATCH', api_prefix=prefix
+            )
+        except Exception:
+            await db.rollback()
+            raise
+
+    @classmethod
     def validate_variants(cls, capabilities, variants, required=False):
         if required and not variants:
             cls.fail('MODEL_VARIANTS_REQUIRED', '验证或发布前必须登记至少一个完整规格')

@@ -34,6 +34,9 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.storage = StorageService(StoragePolicy(self.temporary.name, 'local-test', '', 100000, 1000000))
+        from pathlib import Path
+        from unittest.mock import patch
+        self.enterContext(patch('module_higgsfield.service.reference_png_cache.CACHE_ROOT', Path(self.temporary.name) / 'cache'))
         source = BytesIO()
         Image.new('RGB', (400, 400), 'blue').save(source, 'PNG')
         self.data = source.getvalue()
@@ -159,22 +162,37 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 http_status = getattr(self, 'asset_http_status', 200)
             elif '/assets/upload ' in lines[0]:
                 expected = self.frame_previews.pop(0) if self.mode == 'frame_pair' else self.data
-                self.assertIn(expected, body)
+                boundary = body.split(b'\r\n', 1)[0]
+                received = body.split(b'\r\n\r\n', 1)[1].removesuffix(b'\r\n' + boundary + b'--\r\n')
+                if received != expected:
+                    self.assertLess(len(received), len(expected))
+                    with Image.open(BytesIO(expected)) as source, Image.open(BytesIO(received)) as upload:
+                        self.assertEqual((source.size, source.mode, source.info, source.tobytes()),
+                                         (upload.size, upload.mode, upload.info, upload.tobytes()))
                 response = {
                     'success': True,
                     'file_name': 'reference',
                     'asset_type': 'image',
                     'content_type': 'image/png',
-                    'size': len(expected),
+                    'size': len(received),
                     'url': 'https://example.com/reference?signature=secret',
                     'expires_in': 3600,
                 }
+                if self.mode == 'image_edit':
+                    self.assertNotIn('X-Biz-Id', headers)
+                    response = {'code': 0, 'data': {'fileName': 'reference.png', 'url': response['url'], 'expiresIn': 3600,
+                                'assetType': 'image', 'contentType': 'image/png', 'size': str(len(received))}}
+                    if getattr(self, 'upload_responses', []):
+                        response = self.upload_responses.pop(0)
                 if self.mode == 'unknown':
                     response.pop('expires_in')
                 if self.mode == 'revoke_after_upload':
                     async with self.sessions() as db:
                         await db.execute(text("UPDATE sys_role SET status='1'"))
                         await db.commit()
+            elif lines[0] == 'POST /v1/content/models/image/edits HTTP/1.1':
+                self.assertEqual(json.loads(body)['images'], ['https://example.com/reference?signature=secret'])
+                http_status, response = 400, {'error': '测试在确认编辑请求后结束'}
             else:
                 payload = json.loads(body)
                 content = payload['messages'][0]['content']
@@ -183,7 +201,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 response = {'id': 'outer', 'choices': [{'message': {'content': '{"id":"task"}'}}]}
             encoded = json.dumps(response).encode()
             writer.write(
-                f'HTTP/1.1 {http_status} Response\r\nContent-Length: {len(encoded)}\r\nConnection: close\r\n\r\n'.encode() + encoded
+                f'HTTP/1.1 {http_status} Response\r\nGw-Session-Id: gw-test-123\r\nContent-Length: {len(encoded)}\r\nConnection: close\r\n\r\n'.encode() + encoded
             )
             await writer.drain()
         except Exception as error:
@@ -191,6 +209,83 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def run_native_image_edits(self, responses, rounds):
+        from unittest.mock import patch
+        from module_higgsfield.service.image_worker_runtime import create_image_worker
+        from tests.test_higgsfield_image_request import capability
+
+        self.mode = 'image_edit'
+        self.upload_responses = list(responses)
+        async with self.sessions() as db:
+            snapshot = await db.scalar(text('SELECT input_snapshot FROM hf_creation_job'))
+            snapshot['compiled']['media'][0]['mediaRole'] = 'reference_image'
+            snapshot['parameters'] = {}
+            await db.execute(text("UPDATE hf_creation_job SET kind='image', input_snapshot=CAST(:s AS jsonb)"),
+                             {'s': json.dumps(snapshot)})
+            await db.execute(text("UPDATE hf_model_profile SET kind='image'"))
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-imagen2', capabilities=CAST(:c AS jsonb)"),
+                             {'c': capability().model_dump_json(by_alias=True)})
+            await db.commit()
+        worker = create_image_worker(self.sessions, 'image-edit-test', storage=self.storage,
+                                     credential_crypto=self.crypto, max_decoded_bytes=100000)
+        port = self.server.sockets[0].getsockname()[1]
+        with patch('module_higgsfield.service.gateway_image_test.BASE', f'http://127.0.0.1:{port}'):
+            for _ in range(rounds):
+                async with self.sessions() as db:
+                    await db.execute(text("UPDATE hf_creation_job SET next_action_time=clock_timestamp() WHERE orchestration_state IN ('0','1')"))
+                    await db.commit()
+                await worker.run_once()
+        self.assertEqual(self.errors, [])
+        async with self.sessions() as db:
+            trace = await db.scalar(text("SELECT request_metadata->'exchanges' FROM hf_provider_call WHERE operation='upload' ORDER BY call_id LIMIT 1"))
+            exchange = next(iter(trace.values()))
+            self.assertEqual(exchange['diagnostic']['responseHeaders']['gw-session-id'], 'gw-test-123')
+            self.assertNotIn('X-Biz-Id', exchange['request']['headers'])
+            return await db.scalar(text('SELECT orchestration_state FROM hf_creation_job'))
+
+    async def test_corrupt_png_copy_uploads_original_bytes(self):
+        from module_higgsfield.service import reference_png_cache as cache
+
+        digest = hashlib.sha256(self.data).hexdigest()
+        path = cache.prepare_copy(BytesIO(self.data), self.asset_version_id, digest, len(self.data))
+        corrupted = bytearray(path.read_bytes())
+        corrupted[-1] ^= 1
+        path.write_bytes(corrupted)
+        await self.run_native_image_edits([], 1)
+        self.assertEqual(len(self.requests), 2)
+        multipart = self.requests[0][1]
+        boundary = multipart.split(b'\r\n', 1)[0]
+        uploaded = multipart.split(b'\r\n\r\n', 1)[1].removesuffix(b'\r\n' + boundary + b'--\r\n')
+        self.assertEqual(uploaded, self.data)
+        self.assertIsNone(cache.prepare_copy(BytesIO(self.data), self.asset_version_id, digest, len(self.data)))
+        self.assertFalse(path.exists())
+
+    async def test_native_upload_rejected_stops_before_edit(self):
+        state = await self.run_native_image_edits([{'code': 409, 'msg': '文件类型错误'}], 2)
+        self.assertEqual(state, '6')
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_native_upload_retries_only_once(self):
+        state = await self.run_native_image_edits([{'code': 0, 'data': {}}] * 2, 4)
+        self.assertEqual(state, '6')
+        self.assertEqual([line.split()[1] for line, _ in self.requests], ['/v1/assets/upload'] * 2)
+
+    async def test_native_upload_recovers_and_submits_edit_once(self):
+        await self.run_native_image_edits([{'code': 0, 'data': {}}], 2)
+        self.assertEqual([line.split()[1] for line, _ in self.requests],
+                         ['/v1/assets/upload', '/v1/assets/upload', '/v1/content/models/image/edits'])
+
+    async def test_native_image_edits_use_uploaded_url(self):
+        await self.run_native_image_edits([], 1)
+
+        self.assertEqual([line.split()[1] for line, _ in self.requests],
+                         ['/v1/assets/upload', '/v1/content/models/image/edits'])
+        async with self.sessions() as db:
+            meta = await db.scalar(text("SELECT request_metadata FROM hf_provider_call WHERE operation='upload'"))
+            self.assertTrue(meta['losslessPng'])
+            self.assertEqual(meta['sourceSha256'], hashlib.sha256(self.data).hexdigest())
+            self.assertLess(int(meta['byteSize']), int(meta['sourceByteSize']))
 
     async def test_access_revoked_before_upload_sends_no_media(self):
         changes = (
@@ -292,6 +387,21 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item[0].split(' ')[1] for item in self.requests],
                          ['/v1/assets/upload', '/v1/chat/completions'])
         self.assertEqual(self.errors, [])
+
+        from module_higgsfield.entity.do.job_do import HfCreationJob
+        from module_higgsfield.service.generation_trace_service import GenerationTraceService
+        async with self.sessions() as db:
+            job = await db.get(HfCreationJob, self.lease.job_id)
+            trace = await GenerationTraceService.read(db, job, include_body=False)
+        upload, reuse = trace['references'][0]['transfers']
+        body = self.requests[0][1]
+        boundary = body.split(b'\r\n', 1)[0]
+        raw = body.split(b'\r\n\r\n', 1)[1].removesuffix(b'\r\n' + boundary + b'--\r\n')
+        self.assertEqual(upload['bytes'], len(raw))
+        self.assertGreaterEqual(upload['durationMs'], 0)
+        self.assertEqual(reuse, {'mode': 'reuse', 'bytes': 0, 'durationMs': 0})
+        wait = trace['supplierWaits'][0]
+        self.assertGreaterEqual(wait['bodyMs'], wait['headersMs'])
 
     async def test_upload_then_submit_reference_without_nas_path(self) -> None:
         result = await self.worker.run_once()

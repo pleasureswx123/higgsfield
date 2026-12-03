@@ -46,7 +46,7 @@ class GenerationInputService:
         return matched[0]
 
     @classmethod
-    async def prepare(cls, db: AsyncSession, user: CurrentUserModel, payload: GenerationInput) -> dict:
+    async def prepare(cls, db: AsyncSession, user: CurrentUserModel, payload: GenerationInput, *, native_image: bool = False) -> dict:
         project_id = int(payload.project_id)
         await WorkspaceService.authorize(db, user, project_id, 'generation:create', write=True)
         if payload.target_element_id:
@@ -133,11 +133,12 @@ class GenerationInputService:
                 WorkspaceService.conflict('VIDEO_INPUT_INVALID', str(error))
         if payload.kind == 'image':
             try:
-                validate_image_references(compiled['media'])
+                validate_image_references(compiled['media'], temporary_upload=native_image)
                 # 仅校验编译及长度，不读取图片、不调用网络。
                 ImageRequestService.compile(row[1].gateway_alias, capabilities,
                     {'parameters': parameters, 'compiled': compiled},
-                    {index: SecretStr('https://reference.invalid/image') for index in range(len(compiled['media']))})
+                    {index: SecretStr('https://reference.invalid/image') for index in range(len(compiled['media']))},
+                    native=native_image)
             except ValueError as error:
                 WorkspaceService.conflict('IMAGE_INPUT_INVALID', str(error))
         return {

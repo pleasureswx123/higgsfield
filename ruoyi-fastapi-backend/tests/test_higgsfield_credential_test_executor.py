@@ -199,7 +199,32 @@ class CredentialTestExecutorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await db.scalar(text('SELECT result FROM hf_credential_test WHERE test_id=:id'), {'id': identity}), original)
             self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_audit_log WHERE action='release_test_capacity'")), 1)
         await self.executor.execute(queued_id)
+        self.assertEqual(self.calls, 1)
+        async with self.sessions() as db:
+            result = await db.scalar(text('SELECT result FROM hf_credential_test WHERE test_id=:id'), {'id': queued_id})
+            self.assertEqual(result['issue'], 'QUEUE_BLOCKED')
+            self.assertEqual(result['blockingTestId'], str(identity))
+        fresh, _ = await self.request(modelVersionId=str(self.model_version_id))
+        await self.executor.execute(int(fresh['data']['id']))
         self.assertEqual(self.calls, 2)
+
+    async def test_cancel_queued_is_idempotent_and_cannot_cancel_after_intent(self):
+        from module_higgsfield.service.credential_test_service import CredentialTestService
+        from exceptions.exception import ServiceWarning
+        receipt, _ = await self.request(modelVersionId=str(self.model_version_id))
+        identity = int(receipt['data']['id'])
+        async with self.sessions() as db:
+            for _ in range(2):
+                self.assertEqual(await CredentialTestService.cancel_queued(db, self.owner, identity), {'cancelled': True})
+        self.assertFalse(await self.executor.execute(identity))
+        self.assertEqual(self.calls, 0)
+        receipt, _ = await self.request(modelVersionId=str(self.model_version_id))
+        identity = int(receipt['data']['id'])
+        await self.executor.execute(identity)
+        async with self.sessions() as db:
+            with self.assertRaises(ServiceWarning):
+                await CredentialTestService.cancel_queued(db, self.owner, identity)
+        self.assertEqual(self.calls, 1)
 
     async def test_disabled_cost_center_ends_before_transport(self):
         receipt, _ = await self.request(modelVersionId=str(self.model_version_id))

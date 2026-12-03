@@ -4,11 +4,8 @@ from module_higgsfield.entity.vo.project_workspace_vo import BigId, WorkspaceInp
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities, Scalar
 
 
-class ModelCreate(WorkspaceInput):
-    connection_id: BigId
-    code: str = Field(min_length=1, max_length=100, pattern=r'^[a-z][a-z0-9_-]*$')
+class ModelDisplayName(WorkspaceInput):
     display_name: str = Field(min_length=1, max_length=200)
-    kind: Literal['image', 'video']
 
     @field_validator('display_name')
     @classmethod
@@ -16,6 +13,12 @@ class ModelCreate(WorkspaceInput):
         if not value.strip() or any(ord(char) < 32 for char in value):
             raise ValueError('模型名称不能为空或包含控制字符')
         return value.strip()
+
+
+class ModelCreate(ModelDisplayName):
+    connection_id: BigId
+    code: str = Field(min_length=1, max_length=100, pattern=r'^[a-z][a-z0-9_-]*$')
+    kind: Literal['image', 'video']
 
 
 class ModelVersionCreate(WorkspaceInput):

@@ -5,7 +5,7 @@ from common.annotation.log_annotation import Log
 from common.enums import BusinessType
 from common.router import APIRouterPro
 from module_higgsfield.controller.project_workspace_controller import Db, User, Key, ProjectId, mutation_response
-from module_higgsfield.entity.vo.model_vo import ModelCreate, ModelVersionCreate, ModelVariantCreate, ModelQuery
+from module_higgsfield.entity.vo.model_vo import ModelCreate, ModelDisplayName, ModelVersionCreate, ModelVariantCreate, ModelQuery
 from module_higgsfield.service.model_admin_service import ModelAdminService
 from module_higgsfield.entity.vo.model_vo import ModelVersionPatch, ModelVersionAction, ModelVersionVerify
 from utils.response_util import ResponseUtil
@@ -30,6 +30,12 @@ async def models(request: Request, query: Annotated[ModelQuery, Query()], db: Db
 @Log(title='登记模型身份', business_type=BusinessType.INSERT)
 async def create_model(request: Request, payload: ModelCreate, key: Key, db: Db, user: User):
     return mutation_response(await ModelAdminService.create(db, user, 'model', payload, key))
+
+
+@model_admin_controller.patch('/model-profiles/{model_id}/display-name', summary='修改模型显示名称')
+@Log(title='修改模型显示名称', business_type=BusinessType.UPDATE)
+async def rename_model(request: Request, model_id: ProjectId, payload: ModelDisplayName, key: Key, db: Db, user: User):
+    return mutation_response(await ModelAdminService.rename(db, user, model_id, payload, key))
 
 
 @model_admin_controller.get('/model-profiles/{model_id}/versions', summary='读取能力版本列表')

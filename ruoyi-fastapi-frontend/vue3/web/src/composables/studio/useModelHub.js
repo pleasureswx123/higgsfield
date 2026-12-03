@@ -2,7 +2,7 @@ import { ref, computed, watch, onMounted, onActivated, onDeactivated, onBeforeUn
 import useUserStore from '@/store/modules/user'
 import * as api from '@/api/studio/modelSetup'
 import { setupRows } from '@/utils/modelSetup'
-import { modelHubState, toggleModelRoutes } from '@/utils/modelHub'
+import { modelHubState, toggleModelRoutes, usesGatewayCatalog } from '@/utils/modelHub'
 
 export function useModelHub() {
   const user = useUserStore()
@@ -62,7 +62,13 @@ export function useModelHub() {
       const result = []
       for (const parent of parents) {
         const versions = await rows(query => api.listModelVersions(parent.id, query))
-        result.push({ ...parent, versions, state: modelHubState(parent, versions, routes), canToggle: !!routes?.some(row => row.modelId === parent.id) && versions.some(row => row.status === 'published'), enabled: !!routes?.some(row => row.modelId === parent.id && row.enabled) })
+        const route = routes?.find(row => row.modelId === parent.id)
+        const published = versions.some(row => row.status === 'published')
+        const enabled = !!(published && route?.enabled && route.credentials.length)
+        const availability = !published ? '未启用' : routes === null ? '状态未读取' :
+          enabled ? '已启用' : route && !route.enabled ? '已停用' : '未启用'
+        result.push({ ...parent, versions, state: modelHubState(parent, versions, routes, usesGatewayCatalog(connection.value)),
+          availability, canToggle: !!route?.credentials.length && published, enabled })
       }
       if (current()) models.value = result
     } catch (cause) { if (current()) error.value = cause?.message || '读取失败，请重试' }

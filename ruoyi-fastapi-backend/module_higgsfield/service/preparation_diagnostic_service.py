@@ -6,6 +6,7 @@ from module_higgsfield.dao.job_event_dao import JobEventDao
 
 class PreparationDiagnosticService:
     MESSAGES = {
+        'UPLOAD_ADDRESS_UNUSABLE': '供应商返回的素材地址不可用，后台会核对重传次数。',
         'ASSET_ID_INVALID': '人物素材已明确失效，后台会刷新素材后再提交生成，无需重复点击。',
         'ASSET_QUERY_UNCONFIRMED': '人物素材状态暂未确认，后台会继续查询；不会因此重新注册或提交生成。',
         'ASSET_RENEWAL_EXHAUSTED': '人物素材刷新后再次失效，已停止自动注册，请核查供应商素材状态；尚未提交生成。',

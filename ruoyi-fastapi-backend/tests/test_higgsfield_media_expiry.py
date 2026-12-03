@@ -148,8 +148,8 @@ class MediaExpiryOrderingTests(unittest.IsolatedAsyncioTestCase):
         from module_higgsfield.service.provider_upload_service import UploadPreparation
 
         compiled = {'media': [
-            dict(ordinal=0, assetVersionId='1', mediaRole='reference_image', mimeType='image/png', byteSize='10'),
-            dict(ordinal=1, assetVersionId='2', mediaRole='reference_person', mimeType='image/png', byteSize='10'),
+            dict(ordinal=0, assetVersionId='1', mediaRole='reference_image', mediaType='image', mimeType='image/png', byteSize='10', width=512, height=512),
+            dict(ordinal=1, assetVersionId='2', mediaRole='reference_person', mediaType='image', mimeType='image/png', byteSize='10', width=512, height=512),
         ]}
         @asynccontextmanager
         async def sessions():

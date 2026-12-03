@@ -7,7 +7,7 @@ from module_higgsfield.entity.vo.project_workspace_vo import WorkspaceInput, Big
 class RouteCredential(WorkspaceInput):
     credential_id: BigId
     priority: StrictInt = Field(default=100, ge=0, le=2147483647)
-    max_concurrency: StrictInt = Field(ge=1, le=2147483647)
+    max_concurrency: StrictInt | None = Field(default=None, ge=2, le=2147483647)
 
 
 class RouteInput(WorkspaceInput):

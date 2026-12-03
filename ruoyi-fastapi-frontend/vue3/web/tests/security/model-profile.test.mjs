@@ -12,7 +12,11 @@ test('模型登记保留连接ID、失败输入和幂等键，权限撤销后不
     vue: { computed, reactive, ref, onBeforeUnmount: fn => { hooks.unmount = fn } },
     'vue-router': { onBeforeRouteLeave: fn => { hooks.leave = fn } },
     '@/store/modules/user': { default: () => user },
-    '@/api/studio/models': { createModelProfile: (...args) => new Promise((resolve, reject) => calls.push({ args, resolve, reject })) },
+    '@/api/studio/models': {
+      renameModelProfile: async (...args) => calls.push({ args }),
+      readModelCatalog: () => Promise.reject(new Error('目录读取失败')),
+      createModelProfile: (...args) => new Promise((resolve, reject) => calls.push({ args, resolve, reject })),
+    },
   }
   const module = new SourceTextModule(await readFile(new URL('../../src/composables/studio/useModelProfileEditor.js', import.meta.url), 'utf8'), { context })
   await module.link(name => new SyntheticModule(Object.keys(mocks[name]), function () {
@@ -39,5 +43,17 @@ test('模型登记保留连接ID、失败输入和幂等键，权限撤销后不
   state.start('2'); user.permissions = []
   await state.submit()
   assert.equal(calls.length, 2)
+  user.permissions = ['model:write']
+  state.start('2', { id: '51', code: 'mm-eva-sd-2-0', displayName: 'mm-eva-sd-2.0', kind: 'video' })
+  state.form.displayName = '国际标准版'
+  await state.submit()
+  assert.equal(calls[2].args[0], '51')
+  assert.deepEqual(Object.keys(calls[2].args[1]), ['displayName'])
+  assert.equal(calls[2].args[1].displayName, '国际标准版')
+  const live = module.namespace.useModelProfileEditor(() => {}, () => true)
+  live.start('2')
+  await flush()
+  assert.equal(live.catalogError.value, '目录读取失败')
+  assert.equal(live.catalog.value.length, 0)
   hooks.unmount()
 })

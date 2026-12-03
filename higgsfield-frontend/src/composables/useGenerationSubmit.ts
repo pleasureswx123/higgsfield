@@ -136,7 +136,7 @@ export function useGenerationSubmit(input: () => GenerationSubmission | undefine
     generating.value = true
     try {
       // 只提交本次检查通过的输入；提交仍校验签名、有效期及会话。
-      if (await check()) await submit()
+      if (await check() && !quote.value?.unresolvedJobId) await submit()
     } finally {
       generating.value = false
     }
@@ -178,5 +178,5 @@ export function useGenerationSubmit(input: () => GenerationSubmission | undefine
     invalidate()
     window.removeEventListener('beforeunload', beforeUnload)
   })
-  return { sameAsAccepted, generate, generating, checking, submitting, uncertain, locked, quote, visibleEstimate, error, acceptedId, check, submit }
+  return { sameAsAccepted, generate, generating, checking, submitting, uncertain, locked, quote, visibleEstimate, error, acceptedId, check, submit, invalidate }
 }

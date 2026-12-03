@@ -1,5 +1,6 @@
 """凭据测试执行器：短事务领取，事务外单次发送并留存加密响应。"""
 import asyncio
+from module_higgsfield.service.gateway_image_test import probe_path, IMAGE_PATH, retain_image
 from exceptions.exception import ServiceWarning
 from module_higgsfield.service.credential_test_intent_service import CredentialTestIntentService
 from module_higgsfield.service.credential_test_completion_service import CredentialTestCompletionService
@@ -26,12 +27,14 @@ class CredentialTestExecutorService:
 
     async def execute(self, test_id):
         transport = None
-        def compile_probe(binding):
+        def compile_probe(binding, options=None):
             nonlocal transport
-            payload = CredentialTestImageProbeService.compile(binding)
+            payload = CredentialTestImageProbeService.compile(binding, options)
             transport = (self.transport_factory(binding) if self.transport_factory else
                 ProviderHttpService.from_versions(binding.config, binding.version, crypto=self.credentials,
                                                    max_response_bytes=self.response_limit))
+            if probe_path(binding.config) == IMAGE_PATH and isinstance(transport, ProviderHttpService):
+                transport.configure_sync_image_timeout()
             return payload
         try:
             async with self.sessions() as db:
@@ -54,7 +57,12 @@ class CredentialTestExecutorService:
         if intent is None:
             return False
         # 取消、进程退出或证据落盘失败均保留已提交意图；禁止重新调用 submit。
-        response = await transport.submit(intent.payload)
+        native_image = probe_path(intent.binding.config) == IMAGE_PATH
+        if native_image:
+            response = await transport.submit_native_image(intent.payload)
+            response = await retain_image(response, self.storage, self.max_decoded_bytes)
+        else:
+            response = await transport.submit(intent.payload)
         if intent.binding.model_kind == 'video':
             from module_higgsfield.service.credential_video_test_service import CredentialVideoTestService
             return await CredentialVideoTestService.submitted(self, test_id, intent, response)
@@ -64,7 +72,7 @@ class CredentialTestExecutorService:
                 await CredentialTestResponseService.register(db, test_id, intent.call_id, facts,
                                                               http_status=response.http_status)
         result = await asyncio.to_thread(CredentialTestImageProbeService.parse, response,
-            max_bytes=self.max_decoded_bytes, verify_media=self.storage.verify_media)
+            max_bytes=self.max_decoded_bytes, verify_media=self.storage.verify_media, native=native_image)
         async with self.sessions() as db:
             return await CredentialTestCompletionService.finish(db, test_id, intent.call_id, result.diagnostic,
                 usage_fact=result.image_fact.usage_fact if result.image_fact else None)

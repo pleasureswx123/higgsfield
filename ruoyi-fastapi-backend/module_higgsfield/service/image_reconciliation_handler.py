@@ -1,9 +1,10 @@
-"""未知图片提交仅依据已保存的认证响应恢复，不重发任何供应商请求。"""
+"""依据已保存的认证响应恢复未知图片提交，允许下载原结果，不重复生成。"""
 
 from exceptions.exception import ServiceWarning
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.dao.provider_response_dao import ProviderResponseDao
 from module_higgsfield.service.generation_worker_service import JobExecutionContext
+from module_higgsfield.service.gateway_image_test import resolve_image_body
 from module_higgsfield.service.image_response_service import ImageResponseService
 from module_higgsfield.service.job_lease_service import JobLeaseService
 
@@ -41,6 +42,7 @@ class ImageReconciliationHandler:
             await context.require_manual_review()
             return
         body = await self.evidence_storage.load(saved['files'], saved['call_id'], saved['job_id'])
+        body = await resolve_image_body(saved['http_status'], body, self.image_storage.storage, self.max_decoded_bytes)
         try:
             fact = await ImageResponseService.parse_async(
                 saved['http_status'],

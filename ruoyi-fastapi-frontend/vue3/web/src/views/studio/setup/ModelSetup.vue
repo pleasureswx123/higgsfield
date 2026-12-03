@@ -15,14 +15,36 @@ const { step, pending, error, progress, uncertain, loaded, connectionSaved, miss
   modelVersions, platformEnabled, selection, form, connection, account, credentialVersion,
   modelVersion, modelName, isVideo, videoPreset, test, enabled, priceReady, priceSaved, changePriceVersion, next, back, retry, startTest, refreshTest, changeConnection, changeAccount } = state
 watch(() => pending.value || uncertain.value, value => emit('busy', value), { immediate: true })
-const titles = ['连接供应商', '确认模型与价格', '测试并启用到全平台']
+const titles = ['确认供应商', '确认能力和价格', '预览并测试', '启用到制作端']
+const reviewingActivation = ref(false)
+const currentStep = computed(() => step.value === 2 && (reviewingActivation.value || platformEnabled.value) ? 3 : step.value)
+watch(step, () => { reviewingActivation.value = false })
 const testText = computed(() => test.value?.state === 'passed' ? '测试通过' :
-  test.value?.state === 'pending' ? (test.value.progress?.stage === 'archiving' || test.value.progress?.stage === 'archive_retry' ? '视频已生成，正在保存结果' : '正在执行生成测试，请等待结果') : test.value ? '测试未通过，需要核查' : '尚未测试')
-const readyToEnable = computed(() => enabled.value || (test.value?.state === 'passed' && test.value?.result?.modelVerified))
+  test.value?.state === 'pending' ? (test.value.progress?.stage === 'archiving' || test.value.progress?.stage === 'archive_retry' ? '视频已生成，正在保存结果' : '正在执行生成测试，请等待结果') : test.value?.result?.issue === 'QUEUE_BLOCKED' ? '测试未发送，请查看占位记录' :
+  test.value?.result?.issue === 'QUEUE_CANCELLED' ? '排队测试已撤回' : test.value ? '测试未通过，需要核查' : '尚未测试')
+const nativeGateway = computed(() => connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw')
+const probeFields = computed(() => {
+  const fields = modelVersion.value?.capabilities?.parametersSchema?.properties ?? {}
+  return [
+  { key: 'ratio', label: '测试比例', options: fields.aspect_ratio?.enum ?? ['1:1', '16:9', '9:16'] },
+  { key: 'resolution', label: '测试分辨率', options: fields.resolution?.enum ?? ['1K', '2K', '4K'] },
+  { key: 'quality', label: '测试画质', options: fields.quality?.enum ?? ['auto', 'low', 'medium', 'high'] },
+  { key: 'format', label: '测试图片格式', options: fields.output_format?.enum ?? ['png', 'jpeg', 'webp'] },
+  ].filter(field => field.key !== 'resolution' || !['Auto', 'Custom'].includes(form.imageTest.ratio))
+})
+const readyToEnable = computed(() => (!nativeGateway.value || modelName.value === 'mm-imagen2') && (enabled.value || (test.value?.state === 'passed' && test.value?.result?.modelVerified)))
 const availableSources = computed(() => modelPriceSources(sources.value, modelVersion.value?.gatewayAlias || modelName.value))
 const source = computed(() => availableSources.value.find(row => row.id === selection.source))
 const videoPrices = computed(() => form.videoPrices)
-const buttons = computed(() => ['保存连接并继续', enabled.value ? '保存价格并生效' : '保存价格并继续', platformEnabled.value ? '已启用到全平台' : '启用到全平台'][step.value])
+const buttons = computed(() => ['保存连接并继续', enabled.value ? '保存价格并生效' : '保存配置，进入测试', '下一步：确认开放范围', platformEnabled.value ? '制作端已启用' : '启用到制作端'][currentStep.value])
+function advance() {
+  if (currentStep.value === 2) reviewingActivation.value = true
+  else next()
+}
+function previous() {
+  if (reviewingActivation.value) reviewingActivation.value = false
+  else back()
+}
 const preparingRetest = ref(false)
 function prepareTest(retest = false) {
   if (pending.value || uncertain.value || test.value?.state === 'pending') return
@@ -50,11 +72,11 @@ const confirmRetest = () => prepareTest(true)
     <el-alert v-if="missing.length" type="warning" :closable="false" show-icon
       :title="`当前账号还缺少：${missing.join('、')}`"
       description="请由系统管理员补齐对应权限后重新登录。已保存配置不会丢失。" />
-    <el-steps :active="platformEnabled ? 3 : step" finish-status="success" align-center class="setup-steps">
+    <el-steps :active="platformEnabled ? 4 : currentStep" finish-status="success" align-center class="setup-steps">
       <el-step v-for="title in titles" :key="title" :title="title" />
     </el-steps>
     <section class="setup-body" v-loading="pending" :element-loading-text="progress || '正在读取配置'">
-      <h3>{{ titles[step] }}</h3>
+      <h3>{{ titles[currentStep] }}</h3>
       <el-form label-position="top" :disabled="pending || uncertain || missing.length > 0 || (step === 0 && connectionSaved)" @submit.prevent>
         <template v-if="step === 0">
           <el-form-item label="供应商连接">
@@ -103,7 +125,16 @@ const confirmRetest = () => prepareTest(true)
               <el-option v-for="row in modelVersions" :key="row.id" :value="row.id" :label="`第 ${row.versionNo} 版 · ${row.region} · ${row.status === 'published' ? '已发布' : row.status === 'verified' ? '已验证' : '待验证'}`" />
             </el-select>
           </el-form-item>
-          <p class="setup-note">{{ modelName === 'mm-h3' ? '支持 2K、4～15 秒，每次生成一个视频，按实际秒数与输入图片数量结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '保留比例＋1K / 2K / 4K、画质和图片数量。规格及版本关联由系统处理。' }}</p>
+          <p class="setup-note">{{ modelName === 'mm-h3' ? '支持 2K、4～15 秒，每次生成一个视频，按实际秒数与输入图片数量结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '员工可按当前版本选择比例、分辨率、画质、生成张数和文件格式。添加参考图后进入图片编辑。' }}</p>
+          <p v-if="!isVideo && modelVersion?.capabilities" class="setup-hint">
+            当前版本每次最多生成 {{ modelVersion.capabilities.parametersSchema.properties.n?.maximum ?? 1 }} 张，
+            最多使用 {{ modelVersion.capabilities.referenceRules.maxTotal }} 张参考图。
+            输出格式：{{ modelVersion.capabilities.parametersSchema.properties.output_format?.enum?.join(' / ') || '默认' }}。
+          </p>
+          <template v-if="nativeGateway && !isVideo && modelVersion?.status === 'draft'">
+            <el-checkbox v-model="form.extendImageCapabilities">为当前草稿配置自定义尺寸、背景和生成张数</el-checkbox>
+            <el-form-item v-if="form.extendImageCapabilities" label="每次最多生成"><el-input-number v-model="form.imageMax" :min="1" :max="10" /> 张</el-form-item>
+          </template>
           <el-form-item v-if="videoPrices.length" label="换算汇率（1 USD = 多少 CNY）">
             <el-input v-model="form.exchangeRate" inputmode="decimal" placeholder="例如 6.69" aria-label="美元兑人民币汇率" />
           </el-form-item>
@@ -132,26 +163,56 @@ const confirmRetest = () => prepareTest(true)
           <el-input v-else-if="!isVideo" v-model="form.priceEvidence" :disabled="priceReady" type="textarea" :rows="4" placeholder="填写供应商确认价格的依据" />
         </template>
 
-        <template v-else-if="step === 2">
+        <template v-else-if="currentStep === 2">
           <div class="test-overview">
             <div><span class="test-eyebrow">{{ isVideo ? '视频模型' : '图片模型' }}</span><h2>{{ modelName }}</h2><p>{{ account?.accountCode }} · USD 按实际用量计费</p></div>
             <el-tag :type="platformEnabled || enabled ? 'success' : 'info'" effect="plain">{{ platformEnabled ? '全平台已启用' : enabled ? '模型已就绪' : '待验证' }}</el-tag>
           </div>
           <TestEvidence ref="testEvidence" hide-entry :submission-error="error" :submitting="pending" :submission-uncertain="uncertain" @start="submitPreparedTest" :test-id="test?.id || ''" :kind="isVideo ? 'video' : 'image'"
             :credential-version-id="credentialVersion?.id || ''" :model-version-id="modelVersion?.id || ''"
-            :cost-center-id="selection.center" @ready="testRuntimeReady = $event" />
+            :image-test="nativeGateway && !isVideo ? form.imageTest : undefined" :cost-center-id="selection.center" @ready="testRuntimeReady = $event" />
           <section class="test-workspace">
             <div class="test-section-heading"><h4>生成测试 <span v-if="enabled" class="optional-label">可选</span></h4><span class="service-status" :class="{ ready: testRuntimeReady }"><i></i>{{ testRuntimeReady ? '测试服务就绪' : '测试服务暂未就绪' }}</span></div>
             <p class="test-description">{{ enabled ? '需要验证生成效果或费用记录时，可发起一次新测试。' : '先完成一次生成测试，再启用模型。' }}点击后先预览请求。</p>
             <div v-if="test && test.state !== 'pending'" class="last-test"><span>最近一次测试</span><el-tag size="small" :type="test.state === 'passed' ? 'success' : 'warning'" effect="plain">{{ test.state === 'passed' ? '通过' : '未通过' }}</el-tag><span v-if="test.state === 'failed'">请从模型列表的“测试记录”查看原因。</span></div>
-            <TestProgress v-if="test?.state === 'pending'" :message="test.progress?.message || '正在执行生成测试…'" />
+            <TestProgress v-if="test?.state === 'pending'" :message="test.progress?.message || (test.providerCallId ? '后台已开始执行测试…' : '测试已登记，等待后台执行…')" />
             <div class="test-controls">
+              <template v-if="nativeGateway && !isVideo">
+                <el-form-item label="测试方式"><el-radio-group v-model="form.imageTest.operation" :disabled="pending || uncertain || test?.state === 'pending'">
+                  <el-radio-button value="generate">文生图</el-radio-button><el-radio-button value="edit">图片编辑</el-radio-button>
+                </el-radio-group></el-form-item>
+                <p v-if="form.imageTest.operation === 'edit'" class="setup-hint">请求会附带一张白底蓝色方块图。完成后请在结果中核对方块是否变红。</p>
+                <el-form-item label="测试提示词"><el-input v-model="form.imageTest.prompt" type="textarea" maxlength="32000" :rows="2" placeholder="留空使用当前测试方式的示例提示词" :disabled="pending || uncertain || test?.state === 'pending'" /></el-form-item>
+                <el-form-item v-for="field in probeFields" :key="field.key" :label="field.label">
+                  <el-select v-model="form.imageTest[field.key]" :disabled="pending || uncertain || test?.state === 'pending'">
+                    <el-option v-for="option in field.options" :key="option" :value="option" :label="option" :disabled="field.key === 'format' && option === 'jpeg' && form.imageTest.background === 'transparent'" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item v-if="form.imageTest.ratio === 'Custom'" label="宽高像素"><el-input v-model="form.imageTest.customSize" maxlength="12" placeholder="1536x864" :disabled="pending || uncertain || test?.state === 'pending'" /></el-form-item>
+                <el-form-item v-if="modelVersion?.capabilities?.parametersSchema?.properties?.moderation?.enum?.length > 1" label="内容审核">
+                  <el-select v-model="form.imageTest.moderation" :disabled="pending || uncertain || test?.state === 'pending'">
+                    <el-option v-for="v in modelVersion.capabilities.parametersSchema.properties.moderation.enum" :key="v" :value="v" :label="v === 'auto' ? '自动' : '较宽松'" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item v-if="modelVersion?.capabilities?.parametersSchema?.properties?.background" label="背景">
+                  <el-select v-model="form.imageTest.background" :disabled="pending || uncertain || test?.state === 'pending'">
+                    <el-option v-for="v in modelVersion.capabilities.parametersSchema.properties.background.enum" :key="v" :value="v" :label="({auto:'自动', opaque:'不透明', transparent:'透明'})[v]" :disabled="v === 'transparent' && form.imageTest.format === 'jpeg'" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item v-if="['webp','jpeg'].includes(form.imageTest.format)" label="压缩质量"><el-input-number v-model="form.imageTest.compression" :disabled="pending || uncertain || test?.state === 'pending'" :min="0" :max="100" /></el-form-item>
+              </template>
               <el-form-item label="测试费用归属"><el-select v-model="selection.center" :disabled="test?.state === 'pending'" placeholder="选择费用归属"><el-option v-for="row in centers" :key="row.id" :value="row.id" :label="row.name" /></el-select></el-form-item>
-              <el-button v-if="test?.state !== 'pending'" :type="enabled ? 'default' : 'primary'" :disabled="!testRuntimeReady || !selection.center || pending || uncertain" @click="test ? confirmRetest() : beginTest()">{{ test ? '再测试一次' : '生成测试' }}</el-button>
-              <el-button v-if="test" text :disabled="pending" @click="refreshTest">刷新状态</el-button>
+              <el-button v-if="test?.state !== 'pending'" :type="enabled ? 'default' : 'primary'" :disabled="!selection.center || pending || uncertain" @click="test ? confirmRetest() : beginTest()">{{ test ? '预览重新测试请求' : '预览测试请求' }}</el-button>
+              <el-button v-if="test" text @click="testEvidence?.show()">查看本次测试</el-button>
+              <el-button v-if="test?.state === 'pending'" text :disabled="pending" @click="refreshTest">刷新状态</el-button>
             </div>
           </section>
-          <p class="activation-note">{{ platformEnabled ? '现有和新建项目均可使用，项目权限保持不变。' : readyToEnable ? '模型已具备启用条件，可直接完成全平台启用。' : '测试通过后，下方启用按钮将可用。' }}</p>
+          <p class="activation-note">{{ nativeGateway ? '测试通过后由管理员启用；请求和结果可在测试记录中查看。' : platformEnabled ? '现有和新建项目均可使用，项目权限保持不变。' : readyToEnable ? '模型已具备启用条件，可直接完成全平台启用。' : '测试通过后可进入下一步，核对员工开放范围。' }}</p>
+        </template>
+        <template v-if="currentStep === 3">
+          <p class="setup-note">{{ platformEnabled ? '员工可以在制作端选择该模型。' : '点击下方「启用到制作端」后，有项目权限的员工即可在现有和新建项目中选择这个模型。' }}</p>
+          <p>{{ modelName }} · {{ isVideo ? '视频创作' : '图片创作' }}</p>
+          <p>后续可在模型列表停用，已受理任务仍可查看结果。</p>
         </template>
       </el-form>
       <p v-if="priceSaved" class="saved-note">✓ 价格已保存并同步生效</p>
@@ -162,8 +223,8 @@ const confirmRetest = () => prepareTest(true)
         <el-button :loading="pending" @click="retry">确认原请求并继续</el-button>
       </div>
       <footer class="setup-footer">
-        <el-button v-if="step > 0 && !platformEnabled" :disabled="pending || uncertain" @click="back">上一步</el-button>
-        <el-button type="primary" :loading="pending" :disabled="platformEnabled || !loaded || uncertain || missing.length > 0 || (step === 2 && !readyToEnable)" @click="next">{{ buttons }}</el-button>
+        <el-button v-if="step > 0 && !platformEnabled" :disabled="pending || uncertain" @click="previous">上一步</el-button>
+        <el-button type="primary" :loading="pending" :disabled="platformEnabled || !loaded || uncertain || missing.length > 0 || (step === 2 && !readyToEnable)" @click="advance">{{ buttons }}</el-button>
       </footer>
     </section>
     <p class="setup-bottom">已登记的供应商、密钥、价格和测试记录会复用。需要调整历史配置时，返回模型列表，打开该模型的“更多操作”。</p>

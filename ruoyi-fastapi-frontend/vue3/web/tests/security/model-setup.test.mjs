@@ -15,6 +15,8 @@ test('按项目追加开放模型保留其他模型、候选和原优先级，�
   assert.equal(before.routes[0].enabled, false)
   assert.equal(after.routes[0].priority, 8)
   assert.deepEqual(after.routes[0].credentials[0], before.routes[0].credentials[0])
+  assert.equal(after.routes[0].credentials[1].maxConcurrency, null)
+  assert.equal(appendSetupRoute(before, '11', '6', '12').routes.at(-1).credentials[0].maxConcurrency, null)
   assert.deepEqual(after.routes[1], before.routes[1])
   assert.deepEqual(appendSetupRoute(after, '4', '5', '10'), after)
 })

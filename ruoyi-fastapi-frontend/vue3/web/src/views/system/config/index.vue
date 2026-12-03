@@ -264,6 +264,7 @@
         >
           <el-input
             v-model="form.configKey"
+            :disabled="workerSetting"
             placeholder="请输入参数键名"
           />
         </el-form-item>
@@ -271,7 +272,10 @@
           label="参数键值"
           prop="configValue"
         >
-          <el-input
+          <el-input-number v-if="workerSetting" :model-value="Number(form.configValue)" :min="1" :max="100" :precision="0"
+            @update:model-value="v => form.configValue = v == null ? '' : String(v)" />
+          <p v-if="workerSetting">每个工作器同时处理的任务数（1 至 100）。保存后自动生效，正在生成的任务会继续完成。</p>
+          <el-input v-else
             v-model="form.configValue"
             type="textarea"
             placeholder="请输入参数键值"
@@ -281,7 +285,7 @@
           label="系统内置"
           prop="configType"
         >
-          <el-radio-group v-model="form.configType">
+          <el-radio-group v-model="form.configType" :disabled="workerSetting">
             <el-radio
               v-for="dict in sys_yes_no"
               :key="dict.value"
@@ -316,6 +320,7 @@
 </template>
 
 <script setup name="Config">
+import { useRoute } from 'vue-router'
 import { getDisplayTimezone } from '@/utils/time'
 import {
   listConfig,
@@ -357,6 +362,9 @@ const data = reactive({
 })
 
 const { queryParams, form, rules } = toRefs(data)
+const route = useRoute()
+const pageName = route.name
+const workerSetting = computed(() => ['hf.worker.concurrency.image', 'hf.worker.concurrency.video'].includes(form.value.configKey))
 
 /** 查询参数列表 */
 function getList() {
@@ -468,7 +476,14 @@ function handleRefreshCache() {
   })
 }
 
-getList()
+watch(() => route.query.group, group => {
+  if (route.name !== pageName) return
+  if (group === 'generation' || queryParams.value.configKey === 'hf.worker.concurrency.') {
+    queryParams.value.configKey = group === 'generation' ? 'hf.worker.concurrency.' : undefined
+    queryParams.value.pageNum = 1
+  }
+  getList()
+}, { immediate: true })
 // 时区变化后重新查询日期范围，保留正在编辑的表单。
 watch(getDisplayTimezone, () => {
   if (dateRange.value?.length) {

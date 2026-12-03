@@ -98,7 +98,7 @@ const labels: Record<string, string> = {
   reference_video: '参考视频',
 }
 const identity = (row: ReferenceCandidate) => `${row.kind}:${row.id}`
-const frameRole = shallowRef<'first_frame' | 'last_frame' | 'reference_video'>()
+const frameRole = shallowRef<'first_frame' | 'last_frame' | 'reference_video' | 'reference_image'>()
 const pickerMediaType = computed(() => frameRole.value === 'reference_video' ? 'video' : frameRole.value ? 'image' : props.requiredMediaType)
 const options = (row: ReferenceCandidate) => compatibleReferenceRoles(row, props.model).filter(role =>
   (!frameRole.value || role === frameRole.value) &&
@@ -158,7 +158,7 @@ watch(anchor, target => {
   anchorObserver.observe(target)
 }, { flush: 'post' })
 onBeforeUnmount(() => anchorObserver?.disconnect())
-function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame' | 'reference_video') {
+function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame' | 'reference_video' | 'reference_image') {
   if (props.elementMedia) tabKind = 'asset'
   if (target) anchor.value = target
   if (open.value && kind.value === tabKind && frameRole.value === frame) { close(); return }

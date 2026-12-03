@@ -4,10 +4,21 @@ import { ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import useSettingsStore from '@/store/modules/settings'
 import { useModelHub } from '@/composables/studio/useModelHub'
+import { useCatalogBilling } from '@/composables/studio/useCatalogBilling'
+import { usesGatewayCatalog } from '@/utils/modelHub'
 import ModelTestHistory from './ModelTestHistory.vue'
 import ModelProfileEditor from '../models/ModelProfileEditor.vue'
 import ModelVersionEditor from '../models/ModelVersionEditor.vue'
 import ModelVersionActions from '../models/ModelVersionActions.vue'
+const usageLabels = { input_tokens: '输入用量', output_tokens: '输出用量', total_tokens: '总用量', total_seconds: '视频时长', input_image_count: '输入图片数' }
+const unitLabels = { token: 'Token', second: '秒', image: '张' }
+function describeConditions(conditions) {
+  const labels = { resolution: '分辨率', model_family: '模型系列', has_video_input: '视频输入' }
+  return Object.entries(conditions).map(([key, value]) => {
+    const text = Array.isArray(value) ? value.join(' / ') : typeof value === 'boolean' ? (value ? '有' : '无') : value
+    return `${labels[key] || key}：${text}`
+  }).join('，')
+}
 const testHistory = ref()
 const props = defineProps({ startAdd: { type: Boolean, default: false } })
 const emit = defineEmits(['configure', 'supplier'])
@@ -15,6 +26,11 @@ const router = useRouter(), settings = useSettingsStore(), editor = ref(), versi
 const { changing, changeError, toggle, connections, selected, connection, models, visible, loading, error, search, kind, can, load } = useModelHub()
 const nextModel = computed(() => models.value.find(row => row.state.supported && !row.canToggle && row.state.tone !== 'success'))
 const configured = computed(() => models.value.some(row => row.state.tone === 'success'))
+const waiting = computed(() => models.value.filter(row => !row.state.supported && !row.versions.length).length)
+const billingTarget = computed(() => detail.value && usesGatewayCatalog(connection.value) && can('model:write') && can('billing:price:read') ? detail.value : null)
+const billing = useCatalogBilling(billingTarget)
+const imageProbeReady = computed(() => usesGatewayCatalog(connection.value) && detail.value?.code === 'mm-imagen2' && detail.value.kind === 'image')
+watch(selected, () => { detail.value = undefined })
 let openedAdd = false
 watch(() => [loading.value, selected.value, editor.value], () => {
   if (props.startAdd && !openedAdd && !loading.value && selected.value && editor.value && can('model:write')) { openedAdd = true; editor.value.start(selected.value) }
@@ -39,14 +55,23 @@ async function saved() { detail.value = undefined; await load() }
 <template>
   <main class="app-container model-hub">
     <header><div><h2>供应商与模型</h2><p>供应商配置一次，旗下模型分别管理。启用后，现有和新建项目自动可用。</p></div>
-      <div class="actions"><el-button :loading="loading" @click="load">刷新状态</el-button><el-button text @click="settings.toggleTheme()">切换主题</el-button></div>
+      <div class="actions"><el-button v-hasPermi="['system:config:list']" @click="$router.push({ path: '/system/config', query: { group: 'generation' } })">生成并发设置</el-button><el-button :loading="loading" @click="load">刷新状态</el-button><el-button text @click="settings.toggleTheme()">切换主题</el-button></div>
     </header>
     <el-alert v-if="error" :title="error" type="warning" :closable="false" show-icon />
     <el-alert v-if="changeError" :title="changeError" type="error" :closable="false" show-icon />
     <section class="supplier" v-loading="loading">
-      <div><span class="muted">供应商配置</span><h3>{{ connection?.name || '先连接你的供应商' }}</h3>
-        <p v-if="connection">{{ connection.status === 'active' ? '连接已启用' : connection.status === 'disabled' ? '连接已停用' : '连接待启用' }} · 地址、账号和密钥供旗下模型复用。</p>
-        <p v-else>保存供应商地址和密钥后，再添加旗下的图片或视频模型。</p>
+      <div><span class="muted">供应商配置</span><h3>{{ connection?.name || (connections.length ? '选择已有供应商' : '先连接你的供应商') }}</h3>
+        <dl v-if="connection" class="connection-details">
+          <dt>API 地址</dt><dd>{{ connection.currentVersion?.baseUrl || '尚未配置' }}</dd>
+          <dt>连接状态</dt><dd>{{ connection.status === 'active' ? '已启用' : connection.status === 'disabled' ? '已停用' : '待启用' }}</dd>
+          <template v-if="can('credential:read')">
+            <dt>API Key</dt><dd>
+              <span v-for="(key, index) in connection.configuredKeys" :key="index" class="key-summary">{{ key.maskedSuffix }}（{{ { active: '已启用', draft: '已保存，待启用', invalid: '不在有效期内' }[key.status] }}）</span>
+              <span v-if="!connection.configuredKeys?.length">{{ connection.configuredKeys ? '当前配置无可用密钥' : '状态尚未读取' }}</span>
+            </dd>
+          </template>
+        </dl>
+        <p v-else>{{ connections.length ? '选择供应商后，可查看旗下模型和接入进度。' : '保存供应商地址和密钥后，再添加旗下模型。' }}</p>
       </div>
       <div class="actions">
         <el-select v-if="connections.length > 1" v-model="selected" placeholder="选择供应商" @change="load"><el-option v-for="row in connections" :key="row.id" :label="row.name" :value="row.id" /></el-select>
@@ -54,8 +79,8 @@ async function saved() { detail.value = undefined; await load() }
 
       </div>
     </section>
-    <section class="next-step"><strong>{{ !connection ? '下一步：配置供应商' : !models.length ? '下一步：添加第一个模型' : nextModel ? `下一步：完成 ${nextModel.displayName} 的配置` : configured ? '配置已完成，可以在制作端使用' : models.some(row => row.canToggle) ? '模型已停用，可在下方重新启用' : '下一步：确认新模型的接口文档' }}</strong>
-      <p>已有配置自动复用，查看和刷新不会收费。模型启用后，项目成员可在制作端直接使用。</p>
+    <section class="next-step"><strong>{{ loading ? '正在读取模型状态…' : error ? '请先核对上方读取提示' : !connection ? (connections.length ? '请选择要管理的供应商' : '下一步：配置供应商') : !models.length ? '下一步：添加第一个模型' : nextModel ? `下一步：确认 ${nextModel.displayName} 的配置` : waiting === models.length ? `已登记 ${waiting} 个模型，等待开发接入` : configured ? '已有模型在制作端开放' : '查看各模型的接入进度和开放状态' }}</strong>
+      <p>{{ waiting && waiting === models.length ? '点击模型右侧「配置接入」可核对登记信息、查看接入进度。开发接通接口后可继续测试。' : '按顺序确认配置、预览测试请求，再决定是否启用到制作端。' }}</p>
       <el-button v-if="nextModel && can('model:write')" type="primary" @click="configure(nextModel)">继续配置 {{ nextModel.displayName }}</el-button>
     </section>
     <section>
@@ -63,21 +88,40 @@ async function saved() { detail.value = undefined; await load() }
         <el-button v-if="can('model:write')" type="primary" :disabled="!selected || loading" @click="editor.start(selected)">新增模型</el-button></header>
       <div class="filters"><el-input v-model="search" clearable placeholder="搜索模型名称或标识" /><el-select v-model="kind" clearable placeholder="全部类型"><el-option label="图片" value="image" /><el-option label="视频" value="video" /></el-select></div>
       <el-table :data="visible" v-loading="loading" empty-text="暂无模型，点击新增模型开始接入">
-        <el-table-column label="模型" min-width="180"><template #default="{ row }"><strong>{{ row.displayName }}</strong><div class="muted">{{ row.code }}</div></template></el-table-column>
+        <el-table-column label="模型" min-width="180"><template #default="{ row }"><strong>{{ row.displayName }}</strong> <el-button v-if="can('model:write')" link type="primary" @click="editor.start(selected, row)">修改名称</el-button><div class="muted">{{ row.code }}</div></template></el-table-column>
         <el-table-column label="类型" width="85"><template #default="{ row }">{{ row.kind === 'image' ? '图片' : '视频' }}</template></el-table-column>
-        <el-table-column label="状态" min-width="170"><template #default="{ row }"><el-tag :type="row.state.tone">{{ row.state.label }}</el-tag></template></el-table-column>
+        <el-table-column label="接入进度" min-width="110"><template #default="{ row }"><el-tag :type="row.state.tone">{{ row.versions.some(v => v.status === 'published') ? '能力已发布' : row.versions.some(v => v.status === 'verified') ? '能力已验证' : row.state.supported ? '可配置接入' : '待开发接入' }}</el-tag></template></el-table-column>
+        <el-table-column prop="availability" label="制作端" width="100" />
         <el-table-column label="下一步" min-width="260"><template #default="{ row }">{{ row.state.next }}</template></el-table-column>
-        <el-table-column label="操作" width="300"><template #default="{ row }"><el-button link type="primary" @click="configure(row)">{{ row.state.supported ? '配置模型' : '查看接入详情' }}</el-button><el-button v-if="can('credential:read')" link type="primary" @click="testHistory.show(row, selected)">测试记录</el-button><el-button v-if="can('provider:route') && row.canToggle" link :type="row.enabled ? 'danger' : 'primary'" :loading="changing === row.id" :disabled="!!changing" @click="changeAvailability(row)">{{ row.enabled ? '停用' : '启用' }}</el-button><el-button v-if="row.state.supported" link @click="detail = row">更多操作</el-button></template></el-table-column>
+        <el-table-column label="操作" width="300"><template #default="{ row }"><el-button link type="primary" @click="configure(row)">配置接入</el-button><el-button v-if="can('credential:read')" link type="primary" @click="testHistory.show(row, selected)">测试记录</el-button><el-button v-if="can('provider:route') && row.canToggle" link :type="row.enabled ? 'danger' : 'primary'" :loading="changing === row.id" :disabled="!!changing" @click="changeAvailability(row)">{{ row.enabled ? '停用' : '启用' }}</el-button><el-button v-if="row.state.supported" link @click="detail = row">更多操作</el-button></template></el-table-column>
       </el-table>
     </section>
     <ModelTestHistory ref="testHistory" />
-    <ModelProfileEditor ref="editor" :supplier-name="connection?.name || ''" @saved="saved" />
+    <ModelProfileEditor ref="editor" :key="selected" :supplier-name="connection?.name || ''" :live-catalog="usesGatewayCatalog(connection)" :existing="models" @saved="saved" />
     <ModelVersionEditor ref="versionEditor" @saved="saved" />
-    <el-dialog :model-value="!!detail" :title="detail?.displayName" width="min(760px, 95vw)" @close="detail = undefined">
+    <el-dialog :model-value="!!detail" :title="detail && !detail.state.supported ? `配置接入 · ${detail.displayName}` : detail?.displayName" width="min(760px, 95vw)" @close="detail = undefined">
       <template v-if="detail">
-        <el-alert v-if="!detail.state.supported" title="该模型尚未接入简化配置流程" type="info" :closable="false" show-icon
-          description="模型已归属于当前供应商。请先确认供应商接口、参数、结果格式和计费文档；不会沿用 mm-imagen2 的价格或发起测试。已有高级配置保留。" />
-        <p v-if="!detail.state.supported">下一步：根据供应商文档完成接口适配。已有适配的模型可在高级能力与价格配置中继续维护。</p>
+        <el-alert v-if="!detail.state.supported" :title="detail.state.next" type="info" :closable="false" show-icon />
+        <ol v-if="!detail.state.supported" class="workflow">
+          <li><strong>登记模型 · 已完成</strong><p>{{ connection?.name }} · {{ detail.displayName }} <el-button v-if="can('model:write')" link type="primary" @click="editor.start(selected, detail)">修改显示名称</el-button></p></li>
+          <li><strong>确认接入配置</strong><p>开发接通接口后，管理员核对开放能力与计费规则。</p>
+            <template v-if="billingTarget">
+              <p v-if="billing.loading.value">正在读取供应商计费规则…</p>
+              <p v-else-if="billing.error.value">{{ billing.error.value }} <el-button link @click="billing.retry">重新读取</el-button></p>
+              <el-collapse v-else-if="billing.rules.value.length"><el-collapse-item :title="`查看供应商报价（${billing.rules.value.length} 条规则）`">
+                <ul><li v-for="(rule, index) in billing.rules.value" :key="index">{{ usageLabels[rule.usage_field] || rule.usage_field }} · 每 {{ Number(rule.per).toLocaleString('zh-CN') }} {{ unitLabels[rule.unit] || rule.unit }} 计 {{ rule.price }} 美元<span v-if="rule.free_quantity">，免费额度 {{ rule.free_quantity }}</span><span v-if="rule.conditions">，适用条件 {{ describeConditions(rule.conditions) }}</span></li></ul>
+                <p>以上单价由 VideoPlus 提供，平台自动读取。结算时按匹配规则和任务实际用量计算。</p>
+              </el-collapse-item></el-collapse>
+            </template>
+          </li>
+          <li><strong>{{ imageProbeReady ? '生成测试 · 单张文生图' : '生成测试 · 等待接入' }}</strong>
+            <p>{{ imageProbeReady ? '先核对并保存测试价格，再预览请求。只有在预览抽屉中点击「开始测试」才会提交。' : '此模型的测试流程尚未接通。' }}</p>
+            <el-button v-if="imageProbeReady && can('credential:test') && can('model:write')" type="primary" @click="emit('configure', { connection: selected, model: detail.id })">配置并预览测试请求</el-button>
+            <p v-else-if="imageProbeReady">当前账号需要模型配置和凭据测试权限。</p>
+            <el-button v-else disabled>预览测试请求</el-button>
+          </li>
+          <li><strong>启用到制作端 · {{ detail.availability }}</strong><p>验证通过后由管理员启用，员工才能选择这个模型。</p></li>
+        </ol>
         <p v-else>已有能力版本和测试记录保留。停用仅针对选定版本；不会自动重新测试或修改其他模型。</p>
         <el-collapse><el-collapse-item title="维护详情（通常无需修改）">
         <el-button v-if="can('model:write')" @click="versionEditor.start(detail)">新增能力版本</el-button>
@@ -90,6 +134,12 @@ async function saved() { detail.value = undefined; await load() }
 </template>
 <style scoped>
 .model-hub { max-width: 1200px; margin: auto; color: var(--el-text-color-primary); }
+.workflow { padding-inline-start: 24px; }
+.workflow > li { padding: 6px 0; }
+.connection-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 12px 0 0; }
+.connection-details dt { color: var(--el-text-color-secondary); }
+.connection-details dd { margin: 0; overflow-wrap: anywhere; }
+.key-summary { display: block; }
 header, .supplier, .actions, .filters { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 header { margin-bottom: 20px; } h2, h3 { margin: 0 0 8px; } p, .muted { color: var(--el-text-color-secondary); line-height: 1.7; } p { margin: 6px 0; }
 .supplier, .next-step { padding: 24px; margin-bottom: 24px; border: 1px solid var(--el-border-color-light); border-radius: 12px; background: var(--el-bg-color); }

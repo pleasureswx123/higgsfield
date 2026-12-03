@@ -6,6 +6,20 @@ from module_higgsfield.entity.do.provider_call_do import HfProviderCall
 
 class CredentialTestDao:
     @staticmethod
+    async def blocking_test(db, version_id):
+        """查找同一凭据已结束、但仍处于保护期的测试。"""
+        from module_higgsfield.entity.do.credential_do import HfCredentialVersion
+        identity = select(HfCredentialVersion.credential_id).where(
+            HfCredentialVersion.credential_version_id == version_id).scalar_subquery()
+        versions = select(HfCredentialVersion.credential_version_id).where(HfCredentialVersion.credential_id == identity)
+        return await db.scalar(select(HfCredentialTest.test_id).join(HfProviderCall,
+            HfProviderCall.call_id == HfCredentialTest.provider_call_id).where(
+            HfCredentialTest.credential_version_id.in_(versions), HfCredentialTest.state == '2',
+            HfProviderCall.acceptance == 'unknown', HfProviderCall.finished_time.is_not(None),
+            HfProviderCall.request_metadata['capacityReleasedAt'].astext.is_(None)
+        ).order_by(HfCredentialTest.test_id).limit(1))
+
+    @staticmethod
     async def page(db, version_id, query):
         criteria = HfCredentialTest.credential_version_id == version_id
         total = await db.scalar(select(func.count()).select_from(HfCredentialTest).where(criteria))

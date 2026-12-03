@@ -18,6 +18,54 @@ from tests.test_higgsfield_job_leases import JobLeaseTests
 
 
 class SchedulingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_capacity_drains_without_cancelling(self):
+        stop = asyncio.Event()
+        capacity = 1
+        applied = asyncio.Queue()
+        pending = list(range(4))
+        started = [asyncio.Event() for _ in pending]
+        release = [asyncio.Event() for _ in pending]
+        completed = []
+
+        async def read():
+            applied.put_nowait(capacity)
+            return capacity
+
+        async def claim(count):
+            batch = pending[:count]
+            del pending[:count]
+            return batch
+
+        async def execute(item):
+            started[item].set()
+            await release[item].wait()
+            completed.append(item)
+
+        worker = asyncio.create_task(serve_bounded(stop, 100, claim, execute,
+                                     poll_seconds=0.02, refresh_capacity=read))
+        try:
+            self.assertEqual(await asyncio.wait_for(applied.get(), 2), 1)
+            await asyncio.wait_for(started[0].wait(), 2)
+            self.assertFalse(started[1].is_set())
+            capacity = 3
+            self.assertEqual(await asyncio.wait_for(applied.get(), 7), 3)
+            await asyncio.wait_for(started[2].wait(), 2)
+            capacity = 1
+            self.assertEqual(await asyncio.wait_for(applied.get(), 7), 1)
+            release[1].set()
+            release[2].set()
+            await asyncio.sleep(0.1)
+            self.assertCountEqual(completed, [1, 2])
+            self.assertFalse(started[3].is_set())
+            release[0].set()
+            await asyncio.wait_for(started[3].wait(), 2)
+        finally:
+            stop.set()
+            for event in release:
+                event.set()
+            await worker
+        self.assertCountEqual(completed, range(4))
+
     async def test_heartbeat_file_failure_preserves_execution_and_recovers(self):
         class Connection:
             async def __aenter__(self): return self

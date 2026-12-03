@@ -15,6 +15,30 @@ function time(value: string | null) {
 </script>
 <template>
   <section class="execution-trace" aria-label="生成执行过程">
+    <template v-if="execution.references?.length">
+      <h3>参考素材传输</h3>
+      <div v-for="ref in execution.references" :key="ref.ordinal">
+        <strong>参考{{ ref.mediaType === 'video' ? '视频' : '图' }} {{ ref.ordinal + 1 }}</strong>
+        <p v-if="!ref.transfers.length" class="muted">暂无传输记录</p>
+        <p v-for="(item, index) in ref.transfers" :key="index" class="muted">
+          {{ item.mode === 'reuse' ? '复用供应商素材' : item.mode === 'inline' ? '随生成请求发送（Base64）' : '单独上传' }}
+          · {{ item.bytes == null ? '已传大小未确认' : item.bytes.toLocaleString() + ' 字节' }}
+          · {{ item.mode === 'inline' ? '整份请求发送耗时' : '上传耗时' }}
+          {{ item.durationMs == null ? '未记录' : duration(item.durationMs) }}
+        </p>
+      </div>
+    </template>
+    <template v-if="execution.supplierWaits?.length">
+      <h3>生成请求发出后的等待</h3>
+      <div v-for="(wait, index) in execution.supplierWaits" :key="index">
+        <strong>{{ wait.operation === 'video_submit' ? '视频提交回执' : '图片生成响应' }}</strong>
+        <p v-if="wait.videoResultMs != null">提交后首次查到视频最终状态 {{ duration(wait.videoResultMs) }}（含轮询间隔）</p>
+        <p v-if="wait.headersMs != null">收到响应头 {{ duration(wait.headersMs) }}</p>
+        <p v-if="wait.bodyMs != null">收完整份响应 {{ duration(wait.bodyMs) }}</p>
+        <p v-else-if="wait.sent && wait.finished">等待结束，未确认收到完整响应<span v-if="wait.elapsedMs != null"> · {{ duration(wait.elapsedMs) }}</span></p>
+        <p v-else>{{ wait.sent ? '等待完整响应' : '发送完成时间未记录' }}</p>
+      </div>
+    </template>
     <h3>执行过程</h3>
     <p v-if="execution.attemptCount === 0" class="trace-warning">任务已保存，后台尚未领取；供应商请求尚未发出。</p>
     <ol>
@@ -28,6 +52,11 @@ function time(value: string | null) {
       <p v-if="!call.exchanges.length" class="muted">未记录请求正文及响应正文，不能据此确认供应商已收到请求。</p>
       <div v-for="(exchange, index) in call.exchanges" :key="index">
         <p>{{ exchange.finishedAt ? transport[exchange.transport || ''] || '调用结束' : exchange.requestSentAt ? '请求已发送，等待响应' : '正在准备或发送请求' }}<span v-if="exchange.httpStatus"> · HTTP {{ exchange.httpStatus }}</span></p>
+        <p v-if="exchange.uploadIssue === 'UPLOAD_REJECTED'" class="trace-warning">供应商拒绝上传。{{ exchange.uploadReason || '请检查文件格式、大小及供应商权限。' }}</p>
+        <p v-else-if="exchange.uploadIssue === 'UPLOAD_ADDRESS_UNUSABLE'" class="trace-warning">供应商返回的文件信息或临时地址不可用。</p>
+        <p v-else-if="exchange.uploadIssue === 'UPLOAD_RESULT_UNKNOWN'" class="trace-warning">未能确认素材上传结果。</p>
+        <p v-if="exchange.uploadEndpoint" class="muted">上传接口：{{ exchange.uploadEndpoint }}</p>
+        <p v-if="exchange.gatewaySessionId" class="muted">网关追踪编号（Gw-Session-Id）：{{ exchange.gatewaySessionId }}</p>
         <p v-if="exchange.diagnostic?.exceptionType === 'RemoteProtocolError'" class="trace-warning">连接在完整响应返回前中断，无法确认生成结果。</p>
         <p v-if="exchange.diagnostic?.exceptionType" class="muted">异常类型：{{ exchange.diagnostic.exceptionType }}<span v-if="exchange.diagnostic.receivedBytes != null"> · 已接收 {{ exchange.diagnostic.receivedBytes }} 字节</span></p>
         <p class="muted">请求发送完成：{{ time(exchange.requestSentAt || null) }}<br />响应正文接收完成：{{ time(exchange.responseBodyAt || null) }}</p>
@@ -39,7 +68,7 @@ function time(value: string | null) {
         <details><summary>Response · 实际响应（已脱敏）</summary><pre v-if="exchange.response != null">{{ JSON.stringify(exchange.response, null, 2) }}</pre><p v-else class="muted">尚未记录响应正文</p></details>
       </div>
     </details>
-    <p v-if="execution.events.length >= 200 || execution.calls.length >= 20" class="muted">展示最近 200 个执行节点、20 次调用。</p>
+    <p v-if="execution.events.length >= 200 || execution.calls.length >= 20" class="muted">保留生成、素材上传和视频最终状态证据，同时展示最近 200 个执行节点与最近 20 次调用。</p>
   </section>
 </template>
 <style scoped>

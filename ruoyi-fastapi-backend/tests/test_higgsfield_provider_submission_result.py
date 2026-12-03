@@ -79,8 +79,19 @@ class SubmissionResultTests(unittest.IsolatedAsyncioTestCase):
                 )
             ).one()
             self.assertEqual(tuple(row), ('5', '4', '0', None))
+            self.assertEqual(await db.scalar(text('SELECT cardinality(failures) FROM hf_generation_circuit')), 0)
             self.assertEqual(await db.scalar(text('SELECT acceptance FROM hf_provider_call')), 'rejected')
             self.assertEqual(await db.scalar(text('SELECT reserved_amount FROM hf_budget_period')), 0)
+
+    async def test_gateway_timeout_opens_circuit_and_releases_worker(self):
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_generation_circuit SET failures=ARRAY[clock_timestamp(),clock_timestamp()]"))
+            await ProviderSubmissionResultService.record(db, self.lease, self.call_id,
+                ProviderSubmissionResult(acceptance='unknown', transport='response', httpStatus=504))
+            self.assertTrue(await db.scalar(text("SELECT resume_time > clock_timestamp() FROM hf_generation_circuit")))
+            self.assertEqual((await db.execute(text("SELECT orchestration_state,lease_owner FROM hf_creation_job"))).one(),
+                             ('3', None))
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_provider_call")), 1)
 
     async def test_event_failure_rollback_then_timeout_retains_budget(self) -> None:
         async with self.sessions() as db:

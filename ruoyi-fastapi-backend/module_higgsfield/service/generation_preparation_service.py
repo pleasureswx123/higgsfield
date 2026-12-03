@@ -3,6 +3,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_higgsfield.dao.provider_dao import ProviderDao
+from module_higgsfield.service.gateway_image_test import IMAGE_PATH, probe_path
 from module_higgsfield.dao.job_lease_dao import JobLeaseDao
 from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
 from module_higgsfield.service.estimate_token_service import EstimateTokenService
@@ -22,7 +24,11 @@ class GenerationPreparationService:
         tokens: EstimateTokenService | None = None,
     ) -> dict:
         route = await GenerationRouteService.select(db, user, int(payload.project_id), int(payload.model_version_id), allow_queue=True)
-        prepared = await GenerationInputService.prepare(db, user, payload)
+        native_image = False
+        if payload.kind == 'image':
+            config = await ProviderDao.version(db, int(route['connectionVersionId']))
+            native_image = probe_path(config) == IMAGE_PATH
+        prepared = await GenerationInputService.prepare(db, user, payload, native_image=native_image)
         now = await JobLeaseDao.now(db)
         prices = await GenerationPriceService.freeze(
             db,

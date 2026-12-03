@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from module_higgsfield.dao.generation_circuit_dao import GenerationCircuitDao
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
@@ -109,6 +110,8 @@ class ImageResultService:
                     await GeneratedAssetBindingService.bind(db, job, output, file, now, lease.worker)
                 job.event_sequence += 1
                 await JobEventDao.output(db, job, output, now, lease.worker)
+            if recovery_evidence_id is None:
+                await GenerationCircuitDao.observe(db, job, call, now, lease.worker, failure=False, accepted=True)
             call.state, call.acceptance = '2', 'accepted'
             call.http_status, call.response_id = http_status, fact.response_id
             call.response_metadata = {

@@ -18,10 +18,13 @@ class ImageRequestParameters(BaseModel):
     quality: Literal['low', 'medium', 'high', 'auto'] = 'auto'
     output_format: Literal['png', 'jpeg', 'webp'] = 'png'
     output_compression: int | None = Field(default=None, strict=True, ge=0, le=100)
-    moderation: Literal['auto'] = 'auto'
+    background: Literal['auto', 'opaque', 'transparent'] | None = None
+    moderation: Literal['auto', 'low'] = 'auto'
 
     @model_validator(mode='after')
     def dimensions(self) -> Self:
+        if self.background == 'transparent' and self.output_format == 'jpeg':
+            raise ValueError('透明背景需要 PNG 或 WebP 格式')
         if self.size != 'auto':
             if not re.fullmatch(r'[1-9][0-9]{0,3}x[1-9][0-9]{0,3}', self.size):
                 raise ValueError('图片尺寸必须为auto或WxH')
@@ -36,3 +39,8 @@ class ImageRequestParameters(BaseModel):
                     f'{MIN_PIXELS:,}～{MAX_PIXELS:,} 内，请将分辨率改为2K或选择自动比例'
                 )
         return self
+
+
+class LegacyImageRequestParameters(ImageRequestParameters):
+    moderation: Literal['auto'] = 'auto'
+    background: None = None

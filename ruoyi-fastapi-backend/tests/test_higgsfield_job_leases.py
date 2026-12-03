@@ -30,6 +30,8 @@ class JobLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.migration)
         await self.migrate('upgrade')
+        from tests.migration_fixture import apply_migrations
+        await apply_migrations(self.engine, '20261203_99_generation_circuit.py')
 
     async def seed(self, **changes):
         async with self.sessions() as db:

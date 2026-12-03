@@ -5,7 +5,7 @@ from common.annotation.log_annotation import Log
 from common.enums import BusinessType
 from common.router import APIRouterPro
 from module_higgsfield.controller.project_workspace_controller import Db, User, Key, ProjectId, mutation_response
-from module_higgsfield.entity.vo.credential_test_vo import CredentialTestCreate, CredentialTestPage
+from module_higgsfield.entity.vo.credential_test_vo import CredentialTestCreate, CredentialTestPage, ImageTestOptions
 from module_higgsfield.service.credential_test_service import CredentialTestService
 from module_higgsfield.service.credential_test_model_service import CredentialTestModelService
 from utils.response_util import ResponseUtil
@@ -27,6 +27,12 @@ async def release_capacity(request: Request, test_id: ProjectId, payload: Capaci
     return mutation_response(await TestCapacityReleaseService.release(db, user, test_id, payload, key))
 
 
+@credential_test_controller.post('/credential-tests/{test_id}/cancel-queued', summary='撤回尚未执行的测试')
+@Log(title='撤回排队测试', business_type=BusinessType.UPDATE)
+async def cancel_queued(request: Request, test_id: ProjectId, db: Db, user: User):
+    return ResponseUtil.success(data=await CredentialTestService.cancel_queued(db, user, test_id))
+
+
 @credential_test_controller.get('/credential-test-runtime', summary='读取测试后台服务就绪状态')
 async def runtime(request: Request, db: Db, user: User):
     await AdminScopeService.global_access(db, user, 'credential:read')
@@ -36,6 +42,13 @@ async def runtime(request: Request, db: Db, user: User):
 @credential_test_controller.get('/credential-tests/{test_id}/details', summary='只读查看脱敏请求和保存的响应')
 async def details(request: Request, test_id: ProjectId, db: Db, user: User):
     return ResponseUtil.success(data=await CredentialTestDetailService.get(db, user, test_id))
+
+
+@credential_test_controller.post('/credential-versions/{version_id}/image-test-preview', summary='只读预览文生图或编辑请求')
+async def image_preview(version_id: ProjectId, options: ImageTestOptions, db: Db, user: User,
+                        modelVersionId: Annotated[int, Query(gt=0)], costCenterId: Annotated[int, Query(gt=0)]):
+    return ResponseUtil.success(data=await CredentialTestDetailService.preview(
+        db, user, version_id, modelVersionId, costCenterId, options.model_dump()))
 
 
 @credential_test_controller.get('/credential-versions/{version_id}/test-preview', summary='只读预览测试请求，不调用供应商')

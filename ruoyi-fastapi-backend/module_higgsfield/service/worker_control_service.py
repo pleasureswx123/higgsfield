@@ -23,7 +23,7 @@ async def serve_controlled(worker, engine, stop, *, control_dir=None, mode='', c
             temporary = directory / 'status.tmp'
             try:
                 temporary.write_text(json.dumps({
-                    'pid': os.getpid(), 'mode': mode, 'concurrency': concurrency,
+                    'pid': os.getpid(), 'mode': mode, 'concurrency': getattr(worker, 'concurrency', concurrency),
                     'state': state, 'databaseReady': database_ready,
                     'updatedAt': datetime.now(timezone.utc).isoformat(),
                 }), encoding='utf-8')

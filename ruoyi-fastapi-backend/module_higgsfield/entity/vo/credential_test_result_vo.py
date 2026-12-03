@@ -12,7 +12,7 @@ class CredentialTestResult(WorkspaceInput):
     model_verified: StrictBool = False
     output_count: StrictInt = Field(default=0, ge=0, le=1000)
     issue: Literal['NONE', 'CONFIG_CHANGED', 'CREDENTIAL_UNAVAILABLE', 'COST_CENTER_UNAVAILABLE',
-                   'MODEL_UNAVAILABLE', 'PROBE_UNSUPPORTED', 'AUTH_REJECTED', 'PROVIDER_REJECTED',
+                   'QUEUE_BLOCKED', 'QUEUE_CANCELLED', 'MODEL_UNAVAILABLE', 'PROBE_UNSUPPORTED', 'AUTH_REJECTED', 'PROVIDER_REJECTED',
                    'TRANSPORT_UNKNOWN', 'RESPONSE_INVALID', 'EXECUTION_INTERRUPTED']
 
     @model_validator(mode='after')

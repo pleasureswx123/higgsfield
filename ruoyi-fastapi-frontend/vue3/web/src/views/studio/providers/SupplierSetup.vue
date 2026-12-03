@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useModelSetup } from '@/composables/studio/useModelSetup'
 import useSettingsStore from '@/store/modules/settings'
@@ -9,6 +9,13 @@ const settings = useSettingsStore(), formRef = ref()
 const state = useModelSetup({ supplierOnly: true })
 const { form, selection, connections, accounts, credentials, connectionSaved, pending, uncertain, error, loaded, missing, next, retry, changeConnection, changeAccount } = state
 form.upstreamProject = 'op'
+const gatewayUrl = 'https://mode-gw.videoplus.cc/gw'
+form.name = 'VideoPlus 新网关'
+form.baseUrl = gatewayUrl + '/'
+const isNewGateway = computed(() => {
+  const address = selection.connection ? state.connection.value?.currentVersion?.baseUrl : form.baseUrl
+  return address?.trim().replace(/\/+$/, '') === gatewayUrl
+})
 watch(() => pending.value || uncertain.value, value => emit('busy', value), { immediate: true })
 async function save() { if (await formRef.value?.validate().catch(() => false)) await next() }
 const rules = { name: [{ required: true, whitespace: true, message: '请填写供应商名称' }],
@@ -23,14 +30,14 @@ const rules = { name: [{ required: true, whitespace: true, message: '请填写�
       <el-form-item v-if="connections.length" label="供应商"><el-select v-model="selection.connection" @change="changeConnection"><el-option v-for="row in connections" :key="row.id" :value="row.id" :label="row.name" /><el-option value="" label="新增供应商连接" /></el-select></el-form-item>
       <template v-if="!selection.connection">
         <el-form-item label="供应商名称" prop="name"><el-input v-model="form.name" placeholder="例如 VideoPlus MM" maxlength="200" /></el-form-item>
-        <el-form-item label="API 地址" prop="baseUrl"><el-input v-model="form.baseUrl" placeholder="http://llm-gw.videoplus.cc/" /></el-form-item>
+        <el-form-item label="API 地址" prop="baseUrl"><el-input v-model="form.baseUrl" :placeholder="gatewayUrl" /></el-form-item>
       </template>
       <p v-else>供应商已保存，直接复用即可。只有地址或密钥发生变化时才需要修改。</p>
       <el-form-item v-if="accounts.length > 1" label="采购账号"><el-select v-model="selection.account" @change="changeAccount"><el-option v-for="row in accounts" :key="row.id" :value="row.id" :label="row.accountCode" /></el-select></el-form-item>
       <el-form-item v-if="credentials.length" label="共享 API 密钥"><el-select v-model="selection.credential"><el-option v-for="row in credentials" :key="row.id" :value="row.id" :label="`${row.name}（已保存）`" /><el-option value="" label="登记新的密钥" /></el-select></el-form-item>
       <el-form-item v-if="!selection.credential" label="API Key" prop="apiKey"><el-input v-model="form.apiKey" type="password" show-password autocomplete="new-password" placeholder="只粘贴密钥，不带 Bearer 前缀" /></el-form-item>
-      <p>已预填当前供应商的业务标识、区域和超时，通常不需要修改。密钥保存后不回显。</p>
-      <el-collapse v-if="!selection.account"><el-collapse-item title="可选：采购账号与业务标识">
+      <p v-if="!isNewGateway">已预填当前供应商的业务标识、区域和超时，通常不需要修改。密钥保存后不回显。</p>
+      <el-collapse v-if="!isNewGateway && !selection.account"><el-collapse-item title="可选：采购账号与业务标识">
         <el-form-item label="采购账号名称"><el-input v-model="form.accountCode" /></el-form-item>
         <el-form-item label="业务标识"><el-input v-model="form.upstreamProject" /></el-form-item>
         <el-form-item label="区域"><el-input v-model="form.region" /></el-form-item>

@@ -62,6 +62,9 @@ class VideoPlusSubmitHandler:
         payload = VideoPlusRequestService.video(alias, capabilities, snapshot, urls)
         await context.trace('references_ready')
         call_id = await context.begin_submission(WriteService.digest(payload))
+        if call_id is None:
+            await context.defer(2)
+            return
         ProviderExchangeService.bind(transport, context, call_id)
         result = await transport.submit(payload)
         if result.transport == 'response':

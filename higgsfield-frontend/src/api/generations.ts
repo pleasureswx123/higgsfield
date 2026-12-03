@@ -40,6 +40,7 @@ export const checkVideoReferences = (data: VideoReferenceInput, signal: AbortSig
   })
 
 export interface GenerationValidation {
+  unresolvedJobId?: string
   valid: boolean
   issues: { field: string; code: string; message: string }[]
   normalizedParameters: Record<string, unknown>
@@ -134,6 +135,10 @@ export const updateOutputStatus = (
 })
 export interface GenerationSnapshot extends GenerationSummary {
   execution?: {
+    references?: { ordinal: number; mediaType: string; transfers: {
+      mode: 'upload' | 'inline' | 'reuse'; bytes: number | null; durationMs: number | null
+    }[] }[]
+    supplierWaits?: { operation: string; sent: boolean; finished: boolean; videoResultMs?: number | null; headersMs: number | null; bodyMs: number | null; elapsedMs: number | null }[]
     attemptCount: number
     events: { id: string; time: string; label: string; sincePreviousMs?: number | null }[]
     calls: {
@@ -141,6 +146,7 @@ export interface GenerationSnapshot extends GenerationSummary {
       startedAt: string | null; finishedAt: string | null
       exchanges: {
         startedAt: string | null; finishedAt: string | null; httpStatus: number | null
+        uploadIssue?: string | null; uploadReason?: string | null; uploadEndpoint?: string | null; gatewaySessionId?: string | null
         requestSentAt?: string | null; responseHeadersAt?: string | null; responseBodyAt?: string | null
         timingsMs?: Record<string, number>
         requestBodyBytes?: number | null
@@ -221,10 +227,10 @@ export type GenerationState =
   | 'blocked'
 export type GenerationKind = 'image' | 'video' | 'chat'
 export interface GenerationSummary {
-  queueReason?: 'capacity_unknown' | 'capacity_full' | null
+  queueReason?: 'capacity_unknown' | 'capacity_full' | 'channel_paused' | null
   folderId?: string | null
   executionStage?: string | null
-  requestState?: 'not_started' | 'preparing_request' | 'awaiting_response' | 'response_received' | 'transport_error'
+  requestState?: 'not_started' | 'preparing_request' | 'awaiting_response' | 'response_received' | 'transport_error' | 'gateway_timeout'
   promptExcerpt?: string
   id: string
   projectId: string

@@ -28,10 +28,10 @@ class CredentialImageProbeTests(unittest.TestCase):
         return ProviderHttpResult(transport='response', http_status=200,
             body={'id': 'probe-1', 'choices': [{'message': {'content': json.dumps(inner)}}]})
 
-    def parse(self, response, max_pixels=1000):
+    def parse(self, response, max_pixels=1000, native=False):
         # 调用生产媒体校验实现，仅绕过无关的磁盘目录初始化。
         verifier = SimpleNamespace(policy=SimpleNamespace(max_pixels=max_pixels))
-        return CredentialTestImageProbeService.parse(response, max_bytes=10000,
+        return CredentialTestImageProbeService.parse(response, max_bytes=10000, native=native,
             verify_media=lambda handle: StorageService.verify_media(verifier, handle))
 
     def test_single_output_overrides_batch_default_and_rejects_other_probe(self):
@@ -46,6 +46,42 @@ class CredentialImageProbeTests(unittest.TestCase):
         binding.model_version.capabilities['parametersSchema']['properties']['n']['minimum'] = 2
         with self.assertRaises(UnsupportedCredentialProbe):
             CredentialTestImageProbeService.compile(binding)
+
+    def test_native_single_image_and_usage(self):
+        binding = self.binding()
+        binding.config.base_url = 'https://mode-gw.videoplus.cc/gw/'
+        binding.model_version.gateway_alias = 'mm-imagen2'
+        payload = CredentialTestImageProbeService.compile(binding)
+        self.assertEqual(set(payload), {'model', 'prompt', 'n'})
+        self.assertEqual(payload['n'], 1)
+        legacy = self.response().body['choices'][0]['message']['content']
+        body = {'data': json.loads(legacy)['images'], 'usage': {'input_tokens': 5, 'output_tokens': 30}}
+        response = ProviderHttpResult(transport='response', http_status=200, body=body)
+        result = self.parse(response, native=True)
+        self.assertTrue(result.diagnostic.model_verified)
+        self.assertEqual(result.image_fact.usage['output_tokens'], '30')
+        body['data'] = [{'url': 'https://example.org/unverified.png'}]
+        self.assertFalse(self.parse(response, native=True).diagnostic.model_verified)
+
+    def test_configured_gateway_edit_is_reproducible_and_uses_selected_parameters(self):
+        binding = self.binding()
+        binding.config.base_url = 'https://mode-gw.videoplus.cc/gw/'
+        binding.model_version.gateway_alias = 'mm-imagen2'
+        binding.model_version.capabilities = {
+            'parametersSchema': {'properties': {k: {'type': t} for k, t in (
+                ('aspect_ratio', 'string'), ('resolution', 'string'), ('quality', 'string'), ('output_format', 'string'),
+                ('n', 'integer'), ('output_compression', 'integer'))}},
+            'referenceRules': {'maxTotal': 16, 'roles': {'reference_image': {'mediaTypes': ['image'], 'maxCount': 16}}}}
+        options = dict(operation='edit', ratio='16:9', resolution='2K', quality='high', format='webp',
+                       compression=88, prompt='保留构图，换成红色')
+        body = CredentialTestImageProbeService.compile(binding, options)
+        self.assertEqual(body, CredentialTestImageProbeService.compile(binding, options))
+        self.assertEqual(body['size'], '2048x1152')
+        self.assertEqual(body['output_compression'], 88)
+        self.assertEqual(body['prompt'], options['prompt'])
+        self.assertTrue(body['images'][0].startswith('data:image/png;base64,'))
+        with self.assertRaises(ValueError):
+            CredentialTestImageProbeService.compile(binding, dict(options, ratio='1:1', resolution='4K'))
 
     def test_verified_pixels_pass_without_fabricating_usage(self):
         result = self.parse(self.response())

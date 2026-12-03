@@ -1,4 +1,14 @@
 import request from '@/utils/request'
+export const renameModelProfile = (id, data, key) => request({
+  url: `/api/admin/v1/model-profiles/${encodeURIComponent(id)}/display-name`,
+  method: 'patch', data, headers: { 'Idempotency-Key': key, repeatSubmit: false },
+})
+export const readModelCatalog = (id, includeBilling = false) => request({
+  url: `/api/admin/v1/provider-connections/${encodeURIComponent(id)}/model-catalog`,
+  method: 'get',
+  params: includeBilling ? { includeBilling: true } : undefined,
+  timeout: 80000,
+})
 export const createModelVersion = (id, data, key) =>
   request({
     url: `/api/admin/v1/model-profiles/${encodeURIComponent(id)}/versions`,

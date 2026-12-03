@@ -47,7 +47,10 @@ class GenerationDiagnosticService:
                     code, message = 'SUBMISSION_RATE_REJECTED', '供应商在提交阶段明确拒绝请求，并返回请求频率或额度限制状态。'
             elif job.orchestration_state == '3' and call.acceptance == 'unknown':
                 transport = data.get('transport')
-                if transport == 'timeout':
+                if transport == 'response' and call.http_status == 504:
+                    code = 'SUBMISSION_GATEWAY_TIMEOUT'
+                    message = '供应商网关返回超时（HTTP 504），生成结果尚未确认。请联系管理员向供应商核对本次记录，避免重复提交产生费用。'
+                elif transport == 'timeout':
                     code, message = 'SUBMISSION_TIMEOUT', '提交等待响应超时，不能据此判断供应商未受理。'
                 elif transport == 'network_error':
                     code, message = 'SUBMISSION_NETWORK_UNKNOWN', '提交通信发生错误，不能据此判断供应商未受理。'
