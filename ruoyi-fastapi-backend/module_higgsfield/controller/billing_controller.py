@@ -25,6 +25,11 @@ async def summary(request: Request, query: Annotated[UsageQuery, Query()], db: D
     return ResponseUtil.success(data=await UsageSummaryService.summary(db, user, query))
 
 
+@billing_controller.get('/billing/team-balance', summary='读取新网关团队美元余额')
+async def team_balance(request: Request, db: Db, user: User):
+    return ResponseUtil.success(data=await BillingAdminService.team_balance(db, user))
+
+
 @billing_controller.get('/billing-events', summary='按管理范围分页筛选项目费用')
 async def listing(request: Request, query: Annotated[BillingQuery, Query()], db: Db, user: User):
     return ResponseUtil.success(model_content=await BillingAdminService.listing(db, user, query))

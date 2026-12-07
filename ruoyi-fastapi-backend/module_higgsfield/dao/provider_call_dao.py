@@ -17,6 +17,23 @@ class ProviderCallDao:
         ))
 
     @staticmethod
+    async def sample_reference(db, job_id):
+        return await db.scalar(select(HfProviderCall.response_metadata['sampleReference']).where(
+            HfProviderCall.job_id == job_id, HfProviderCall.operation == 'video_poll',
+            HfProviderCall.response_metadata.has_key('sampleReference'),
+        ).order_by(HfProviderCall.call_id.desc()).limit(1))
+
+    @staticmethod
+    async def successful_sample_poll(db, job):
+        call = HfProviderCall
+        return await db.scalar(select(call.request_metadata['exchanges']).where(
+            call.job_id == job.job_id, call.operation == 'video_poll', call.http_status.between(200, 299),
+            call.request_metadata['nativeVideo'].as_boolean().is_(True),
+            call.request_metadata['upstreamTaskId'].astext == job.upstream_task_id,
+            call.response_metadata['upstreamState'].astext == 'succeeded',
+        ).order_by(call.call_id.desc()).limit(1))
+
+    @staticmethod
     async def get(db: AsyncSession, call_id: int):
         return await db.scalar(select(HfProviderCall).where(HfProviderCall.call_id == call_id))
 

@@ -45,7 +45,7 @@ test('同一供应商完整加载多个模型，刷新只读，权限失效清�
   let failWrite = true
   const writes = []
   const api = {
-    listProviderConnections: async () => page([{ id: '1', name: '共享供应商' }]),
+    listProviderConnections: async () => page([{ id: '1', name: '共享供应商', canCopyKey: true }]),
     getPlatformRouting: async () => ({ data: { revision: '1', routes: [{ modelId: '10', enabled: true, credentials: [{}] }] } }),
     savePlatformRouting: async (payload, key) => { writes.push({ payload, key }); if (failWrite) throw new Error('网络中断') },
     listModels: async query => { assert.equal(query.connectionId, '1'); return page([
@@ -54,10 +54,14 @@ test('同一供应商完整加载多个模型，刷新只读，权限失效清�
     ]) },
     listModelVersions: async id => { calls.push(id); return page([]) },
   }
-  const context = createContext({ crypto: { randomUUID: () => 'fixed-key' } })
+  const copied = []
+  const context = createContext({ crypto: { randomUUID: () => 'fixed-key' },
+    navigator: { clipboard: { writeText: async value => copied.push(value) } } })
   const vue = { ref, computed, watch, onMounted: fn => { hooks.mount = fn }, onActivated: fn => { hooks.activate = fn },
     onDeactivated: fn => { hooks.deactivate = fn }, onBeforeUnmount: fn => { hooks.unmount = fn } }
-  const mocks = { vue, '@/store/modules/user': { default: () => user }, '@/api/studio/modelSetup': api }
+  const mocks = { vue, '@/store/modules/user': { default: () => user }, '@/api/studio/modelSetup': api,
+    '@/api/studio/providers': { readKeyForCopy: async (id, version) => ({ data: `test-${id}-${version}` }) },
+    'element-plus': { ElMessage: { success() {} } } }
   const modules = {}
   for (const name of ['videoModels', 'modelSetup', 'modelHub']) {
     const m = new SourceTextModule(await readFile(new URL(`../../src/utils/${name}.js`, import.meta.url), 'utf8'), { context })
@@ -70,6 +74,8 @@ test('同一供应商完整加载多个模型，刷新只读，权限失效清�
   await module.evaluate()
   const scope = effectScope(), state = scope.run(() => module.namespace.useModelHub())
   await hooks.mount()
+  await state.copyKey('9')
+  assert.deepEqual(copied, ['test-1-9'])
   assert.equal(state.models.value.length, 2)
   assert.deepEqual(calls, ['10', '11'])
   state.kind.value = 'video'; assert.equal(state.visible.value.length, 1)

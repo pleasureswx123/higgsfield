@@ -111,7 +111,7 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
                 </div>
                 <div class="generation-description">
                   <button type="button" class="generation-prompt" :title="row.promptExcerpt || '未提供提示词'" @click="selected = row.id">{{ row.promptExcerpt || '未提供提示词' }}</button>
-                  <div class="generation-subtitle"><span>{{ kinds[row.kind] }}</span><RouterLink v-if="!projectId" :to="{ name: 'project-detail', params: { id: row.projectId }, query: { tab: 'generations' } }">{{ row.projectName || '查看所属项目' }}</RouterLink></div>
+                  <div class="generation-subtitle"><span>{{ row.videoStage === 'sample' ? '样片 · 480p' : row.videoStage === 'final' ? '正式视频' : kinds[row.kind] }}</span><RouterLink v-if="!projectId" :to="{ name: 'project-detail', params: { id: row.projectId }, query: { tab: 'generations' } }">{{ row.projectName || '查看所属项目' }}</RouterLink></div>
                 </div>
               </div>
             </TableCell>

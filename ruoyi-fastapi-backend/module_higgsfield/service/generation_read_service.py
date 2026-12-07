@@ -7,6 +7,7 @@ from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
 from common.vo import PageModel
 from exceptions.exception import PermissionException
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
+from module_higgsfield.service.sample_video_service import SampleVideoService
 from module_higgsfield.dao.generation_read_dao import GenerationReadDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.dao.usage_dao import UsageDao
@@ -59,7 +60,7 @@ class GenerationReadService:
         return 'partial'
 
     @classmethod
-    async def snapshot(cls, db, user, identity):
+    async def snapshot(cls, db, user, identity, *, include_media_urls=False):
         job = await GenerationReadDao.job(db, identity, lock=True)
         if job is None:
             WorkspaceService.conflict('RESOURCE_NOT_FOUND', '任务不存在或无权访问')
@@ -77,13 +78,19 @@ class GenerationReadService:
             if visible
             else []
         )
+        stage = (job.input_snapshot or {}).get('videoStage')
+        reference = await SampleVideoService.saved_reference(db, job) if stage == 'sample' and visible else None
         return {
+            'videoStage': stage,
+            'sampleFinals': await GenerationReadDao.sample_finals(db, job, user.user.user_id)
+                            if stage == 'sample' and visible else [],
+            'sampleExpiresAt': reference['expiresAt'] if reference else None,
             'id': str(job.job_id),
             'projectId': str(job.project_id),
             'promptExcerpt': cls.prompt_excerpt(job),
             'sourceJobId': await cls.source_job(db, user, job),
             'diagnostic': await GenerationDiagnosticService.read(db, job),
-            'execution': await GenerationTraceService.read(db, job, include_body=visible),
+            'execution': await GenerationTraceService.read(db, job, include_body=visible, include_media_urls=include_media_urls),
             'executionStage': await GenerationTraceDao.latest_stage(db, job.job_id),
             'queueReason': (await ProductionCapacityDao.waiting_reasons(db, [job])).get(job.job_id),
             'requestState': GenerationTraceService.request_state(await GenerationReadDao.latest_execution_call(db, job.job_id)),
@@ -121,7 +128,7 @@ class GenerationReadService:
             db, user, job.project_id, 'generation:read', owner_id=job.actor_id
         )
         billing = await TaskBillingReadService.read(db, job, allowed)
-        result = {'projectName': project.project_name, 'billingVisibility': billing['billingVisibility']}
+        result = {'videoStage': (job.input_snapshot or {}).get('videoStage'), 'projectName': project.project_name, 'billingVisibility': billing['billingVisibility']}
         result['executionStage'] = await GenerationTraceDao.latest_stage(db, job.job_id)
         result['queueReason'] = (await ProductionCapacityDao.waiting_reasons(db, [job])).get(job.job_id)
         result['requestState'] = GenerationTraceService.request_state(await GenerationReadDao.latest_execution_call(db, job.job_id))

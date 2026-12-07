@@ -329,3 +329,46 @@ test('自动检查期间输入变化不会提交旧请求', async () => {
   assert.equal(h.state.generating.value, false)
   h.cleanup()
 })
+
+test('样片预览选择 1080p、4K 分别提交同一样片，再次查看打开已有任务', async () => {
+  const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useSampleFinal.ts'), 'utf8')
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+  const exported = {}, requests = [], opened = []
+  const api = {
+    async submitGeneration(payload, key) {
+      requests.push({ payload, key })
+      return { data: { id: String(requests.length) } }
+    },
+  }
+  runInNewContext(compiled, { exports: exported, require: name => name === 'vue' ? vue : api })
+  const sample = vue.reactive({ id: '123', projectId: '34', model: { versionId: '9' }, sampleFinals: [] })
+  const controls = exported.useSampleFinal(() => sample, id => opened.push(id))
+  for (const quality of ['1080p', '4k']) {
+    controls.resolution.value = quality
+    const before = requests.length
+    await controls.submit()
+    assert.equal(requests.length, before + 1)
+    const { payload, key } = requests.at(-1)
+    assert.equal(payload.videoStage, 'final')
+    assert.equal(payload.sourceJobId, sample.id)
+    assert.equal(payload.modelVersionId, sample.model.versionId)
+    assert.deepEqual({ ...payload.parameters }, { resolution: quality })
+    assert.equal(payload.references.length, 0)
+    assert.equal(payload.prompt.content.length, 0)
+    assert.ok(key.includes(quality))
+    sample.sampleFinals.push({ id: opened.at(-1), resolution: quality, failed: false })
+    await controls.submit()
+    assert.equal(requests.length, before + 1)
+    assert.equal(opened.at(-1), sample.sampleFinals.at(-1).id)
+  }
+  const final = sample.sampleFinals.at(-1)
+  final.inProgress = false
+  const before = requests.length
+  await controls.submit()
+  assert.equal(requests.length, before)
+  assert.equal(opened.at(-1), final.id)
+  final.failed = true
+  await controls.submit()
+  assert.equal(requests.length, before + 1)
+  assert.equal(requests.at(-1).key, `sample-final-123-4k-${final.id}`)
+})

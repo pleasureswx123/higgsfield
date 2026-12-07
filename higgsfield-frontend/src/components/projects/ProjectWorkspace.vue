@@ -138,7 +138,7 @@ watch(
     </div>
   </Teleport>
 
-  <Tabs :model-value="tab" @update:model-value="value => { if (value === 'brief' || value === 'members' || value === 'permissions') tab = value }">
+  <Tabs :class="{ 'folder-workspace-tab': tab === 'folders' }" :model-value="tab" @update:model-value="value => { if (value === 'brief' || value === 'members' || value === 'permissions') tab = value }">
     <div v-show="['brief', 'members', 'permissions'].includes(tab)" class="project-settings-toolbar">
     <TabsList class="workspace-tabs studio-tabs studio-pill-tabs" aria-label="项目设置子导航">
       <TabsTrigger value="brief">项目说明 <span v-if="dirty">·</span></TabsTrigger>
@@ -218,7 +218,7 @@ watch(
     "
     :can-download="brief.allowedActions.includes('asset:download')"
     :can-generate="brief.allowedActions.includes('generation:create')"
-    @create="tab = 'creation'" :can-edit-video="creation?.canEditVideo" @reference="(asset, kind, action) => creation?.useAsset(asset, kind, action)"
+    @create="tab = 'creation'" :use-asset="creation?.useAsset"
   />
   <ProjectElements
     :visible="tab === 'elements'"

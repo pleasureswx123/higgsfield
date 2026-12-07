@@ -22,7 +22,8 @@ class CredentialImageProbeResult:
 class CredentialTestImageProbeService:
     @staticmethod
     def compile(binding, options=None):
-        if probe_path(binding.config) == IMAGE_PATH:
+        native = probe_path(binding.config) == IMAGE_PATH
+        if native and binding.model_kind != 'video':
             if binding.model_kind != 'image' or getattr(binding.model_version, 'gateway_alias', None) != 'mm-imagen2':
                 raise UnsupportedCredentialProbe('该模型尚未接通新网关测试接口')
             if options:
@@ -58,7 +59,7 @@ class CredentialTestImageProbeService:
             return VideoPlusRequestService.video(binding.model_version.gateway_alias, capabilities, {
                 'parameters': {'duration': 5, 'resolution': '2K' if binding.model_version.gateway_alias == 'mm-h3' else '720p', 'ratio': '16:9'},
                 'compiled': {'compilerVersion': 1, 'media': [], 'promptParagraphs': [[{
-                    'type': 'text', 'text': '海浪缓缓拍打沙滩，固定镜头，自然日光。'}]]}})
+                    'type': 'text', 'text': '海浪缓缓拍打沙滩，固定镜头，自然日光。'}]]}}, native=native)
         if (binding.model_kind != 'image' or binding.model_version is None
                 or binding.config.adapter_version != 'videoplus-v1'):
             raise UnsupportedCredentialProbe('尚无该类型的已核实测试探针')

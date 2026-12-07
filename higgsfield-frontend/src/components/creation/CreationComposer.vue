@@ -6,7 +6,9 @@ import StudioPopover from '@/components/ui/StudioPopover.vue'
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount, onActivated } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { ElInputNumber } from 'element-plus'
-import { IconChevronLeft, IconChevronRight, IconPhoto, IconVideo, IconPlus, IconAt, IconSparkles, IconDiamond, IconMaximize, IconClock, IconVolume, IconVolumeOff, IconArrowLeft, IconArrowRight, IconScissors, IconLayoutColumns } from '@tabler/icons-vue'
+import { IconCircle, IconCircleDot, IconChevronLeft, IconChevronRight, IconPhoto, IconVideo, IconPlus, IconAt, IconSparkles, IconDiamond, IconMaximize, IconClock, IconVolume, IconVolumeOff, IconArrowLeft, IconArrowRight, IconScissors, IconLayoutColumns } from '@tabler/icons-vue'
+import { seedanceVideoSize } from '@/utils/seedanceVideoSize'
+import { requestedVideoSeconds } from '@/utils/requestedVideoSeconds'
 import { imageSize, imageSizeIssue } from '@/utils/imageSize'
 import type { ModelCapability, ParameterRule, Scalar } from '@/api/creation'
 
@@ -19,6 +21,8 @@ const props = withDefaults(defineProps<{
   selected?: ModelCapability | null
   parameters?: Record<string, Scalar>
   projectRequired?: boolean
+  needsSourceVideo?: boolean
+  needsEditInstructions?: boolean
   generationBlock?: string
   disabled?: boolean
   promptReadonly?: boolean
@@ -34,6 +38,7 @@ const props = withDefaults(defineProps<{
   imageEdit?: boolean
   estimate?: string
 }>(), { models: () => [], parameters: () => ({}) })
+const sample = defineModel<boolean>('sample', { default: false })
 const prompt = defineModel<string>('prompt', { required: true })
 const emit = defineEmits<{
   kind: [kind: 'image' | 'video']
@@ -45,25 +50,28 @@ const emit = defineEmits<{
   reference: [source: 'asset' | 'element', anchor: HTMLElement]
   more: []
   save: []
+  sourceVideo: [anchor: HTMLElement]
   generate: []
 }>()
 const labels: Record<string, string> = {
   aspect_ratio: '比例', aspectRatio: '比例', ratio: '比例', resolution: '分辨率', quality: '质量',
   duration: '时长', duration_seconds: '时长', size: '尺寸', count: '数量', n: '数量',
   output_format: '图片格式', output_compression: '压缩质量', background: '背景', moderation: '内容审核',
-  mode: '模式', generation_mode: '模式', bitrate_mode: '码率', num_images: '数量', seed: '种子', audio: '音频', generate_audio: '音频',
+  mode: '模式', generation_mode: '模式', bitrate_mode: '码率', num_images: '数量', watermark: 'AI 水印', seed: '随机种子', audio: '音频', generate_audio: '音频',
 }
 // 主工具栏按创作操作排序，其他字段在更多设置中编辑。
 const parameterGroups = [ ['aspect_ratio', 'aspectRatio', 'ratio'], ['quality'], ['resolution', 'size'], ['duration', 'duration_seconds'], ['count', 'n', 'num_images', 'batch_size'] ]
 const quickParameters = computed(() => {
   if (!props.selected) return []
   const properties = props.selected.parametersSchema.properties
-  const groups = props.kind === 'video' ? [['mode', 'generation_mode', 'aspect_ratio', 'aspectRatio', 'ratio'], ['resolution', 'size'], ['duration', 'duration_seconds'], ['count', 'n', 'batch_size'], ['quality', 'bitrate_mode'], ['generate_audio', 'audio']] : parameterGroups
+  const groups = props.kind === 'video' ? [['mode', 'generation_mode'], ['aspect_ratio', 'aspectRatio', 'ratio'], ['resolution', 'size'], ['duration', 'duration_seconds'], ['count', 'n', 'batch_size'], ['quality'], ['generate_audio', 'audio']] : parameterGroups
   return groups.flatMap(group => {
     const name = group.find(key => properties[key])
     return name ? [[name, properties[name]!] as [string, ParameterRule]] : []
   })
 })
+const videoOutputFields = computed(() => Object.entries(props.kind === 'video' ? props.selected?.parametersSchema.properties ?? {} : {})
+  .filter(([name]) => ['bitrate_mode', 'seed', 'watermark'].includes(name)))
 const advancedImageFields = computed(() => Object.entries(props.kind === 'image' ? props.selected?.parametersSchema.properties ?? {} : {})
   .filter(([name]) => (['output_format', 'background', 'moderation'].includes(name) && (props.selected?.parametersSchema.properties[name]?.enum?.length ?? 0) > 1) ||
     (name === 'output_compression' && ['jpeg', 'webp'].includes(String(valueOf('output_format'))))))
@@ -120,12 +128,52 @@ watch(() => props.kind, async () => {
 })
 const catalogModels = computed(() => props.selected && !props.models.some(item => item.versionId === props.selected?.versionId)
   ? [props.selected, ...props.models] : props.models)
-const modelOptions = computed(() => catalogModels.value.filter(model => model.kind === props.kind))
+const seedanceNames: Record<string, string> = {
+  'mm-eva-sd-2.5': 'Seedance 2.5 · 国际版 Eva',
+  'mm-nova-sd-2.5': 'Seedance 2.5 · 国内版 Nova',
+}
+function seedanceName(model: ModelCapability) {
+  if (!model.supportsVideoSample) return undefined
+  const alias = [model.displayName, ...model.menuMeta.aliases].find(value => Object.prototype.hasOwnProperty.call(seedanceNames, value))
+  return alias ? seedanceNames[alias] : undefined
+}
+function modelTitle(model: ModelCapability) {
+  if (model.kind === 'image' && model.menuMeta.family === 'gpt-image-2') return 'GPT Image 2'
+  return seedanceName(model) || model.displayName
+}
+function modelSubtitle(model: ModelCapability) {
+  if (model.kind === 'image' && model.menuMeta.family === 'gpt-image-2') {
+    const reference = model.referenceRules.roles.reference_image
+    if (!reference?.maxCount) return '支持文生图'
+    return reference.minCount > 0 ? '支持图片编辑' : '支持文生图和图片编辑'
+  }
+  if (model.supportsVideoSample) return '支持 480p 样片'
+  return [model.menuMeta.family, model.menuMeta.releaseLabel, model.menuMeta.tier].filter(Boolean).join(' · ')
+}
+const modelOptions = computed(() => {
+  const rows = catalogModels.value.filter(model => model.kind === props.kind)
+  if (props.kind !== 'video') return rows
+  return Object.values(seedanceNames).flatMap(name => {
+    const model = props.selected && seedanceName(props.selected) === name
+      ? props.selected : rows.find(item => seedanceName(item) === name)
+    return model ? [model] : []
+  })
+})
 const menu = ref('')
 const modelQuery = ref('')
 const filteredModels = computed(() => modelOptions.value.filter(model =>
-  [model.displayName, ...model.menuMeta.aliases, model.menuMeta.family].join(' ').toLowerCase().includes(modelQuery.value.toLowerCase())))
+  [modelTitle(model), model.displayName, ...model.menuMeta.aliases, model.menuMeta.family].join(' ').toLowerCase().includes(modelQuery.value.toLowerCase())))
 const valueOf = (name: string) => props.parameters[name] ?? props.selected?.defaultParameters[name]
+const fixedSeed = computed(() => {
+  const seed = valueOf('seed')
+  return typeof seed === 'number' && Number.isInteger(seed) && seed >= 0 ? seed : undefined
+})
+function commitSeed(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.validity.valid && Number.isSafeInteger(input.valueAsNumber))
+    emit('parameter', 'seed', input.valueAsNumber)
+  else input.value = String(fixedSeed.value ?? 0)
+}
 const isRatio = (name: string) => ['aspect_ratio', 'aspectRatio', 'ratio'].includes(name)
 const isBatch = (name: string, rule: ParameterRule) => ['count', 'n', 'num_images', 'batch_size'].includes(name)
   && rule.type === 'integer' && !rule.enum && (rule.minimum ?? 1) <= 4
@@ -146,7 +194,60 @@ function listedOptions(name: string, rule: ParameterRule) {
   if (mappedImageSize.value && ['aspect_ratio', 'resolution'].includes(name)) return values
   return values.filter(value => !incompatible(name, value))
 }
+const screenFields = computed(() => {
+  const fields = props.selected?.parametersSchema.properties
+  if (props.kind === 'video' && fields?.ratio?.enum?.length && fields.resolution?.enum?.length)
+    return { ratioKey: 'ratio', ratios: fields.ratio.enum, resolutions: sample.value ? ['480p'] : fields.resolution.enum }
+  if (mappedImageSize.value && fields?.aspect_ratio?.enum?.length && fields.resolution?.enum?.length)
+    return { ratioKey: 'aspect_ratio', ratios: fields.aspect_ratio.enum, resolutions: fields.resolution.enum }
+})
+const screenRatio = computed(() => screenFields.value && valueOf(screenFields.value.ratioKey))
+function resolutionForRatio(ratio: Scalar) {
+  if (!mappedImageSize.value || ratio === 'Auto' || ratio === 'Custom') return valueOf('resolution')
+  const valid = screenFields.value?.resolutions.filter(level => {
+    const size = imageSize(String(ratio), String(level))
+    return size && !imageSizeIssue(size)
+  }) ?? []
+  return valid.find(level => level === valueOf('resolution')) ?? valid.find(level => level === '2K') ?? valid[0]
+}
+function chooseScreenRatio(ratio: Scalar) {
+  const fields = screenFields.value
+  if (!fields || props.disabled) return
+  const level = resolutionForRatio(ratio)
+  if (mappedImageSize.value && ratio !== 'Auto' && ratio !== 'Custom') {
+    if (level === undefined) return
+    if (level !== valueOf('resolution')) emit('parameter', 'resolution', level)
+  }
+  emit('parameter', fields.ratioKey, ratio)
+}
+const screenTitle = computed(() => props.kind === 'image' ? '画面尺寸' : '画面设置')
+const screenSummary = computed(() => {
+  if (props.kind === 'video') return `${follows.value || ratioLabel(screenRatio.value)} · ${resolutionLabel(valueOf('resolution'))}`
+  if (screenRatio.value === 'Auto') return '自动尺寸'
+  if (screenRatio.value === 'Custom') return String(valueOf('custom_size') || '自定义尺寸').replace('x', ' × ')
+  return `${screenRatio.value} · ${resolutionHint('resolution', valueOf('resolution') ?? '2K')}`
+})
+const follows = computed(() => props.frameRatioLocked ? '跟随首帧'
+  : props.creationMethod === 'edit' || props.creationMethod === 'extend' ? '跟随原片' : '')
+const seedance25 = computed(() => props.selected?.menuMeta.aliases.some(alias => ['mm-eva-sd-2.5', 'mm-nova-sd-2.5'].includes(alias)))
+function ratioLabel(value: Scalar | undefined) {
+  const labels: Record<string, string> = { adaptive: '自动画幅', '9:16': '9:16 竖屏', '3:4': '3:4 竖屏', '16:9': '16:9 横屏', '4:3': '4:3 横屏', '1:1': '1:1 方形', '21:9': '21:9 超宽屏' }
+  return labels[String(value)] ?? String(value ?? '选择画幅')
+}
+const resolutionLabel = (value: Scalar | undefined) => String(value ?? '选择清晰度').replace(/^4k$/i, '4K')
+const generationLabel = computed(() => {
+  if (props.kind === 'image') {
+    const batch = quickParameters.value.find(([name]) => ['count', 'n', 'num_images', 'batch_size'].includes(name))
+    return `生成 ${batch ? valueOf(batch[0]) ?? 1 : 1} 张图片`
+  }
+  if (props.selected?.supportsVideoSample && sample.value) return '生成 480p 样片'
+  const resolution = valueOf('resolution')
+  return resolution ? `生成 ${resolutionLabel(resolution)} 视频` : '生成视频'
+})
+
+const showResolutionExamples = computed(() => seedance25.value && !follows.value && valueOf('ratio') === 'adaptive')
 const visibleParameters = computed(() => quickParameters.value.filter(([name]) =>
+  !(screenFields.value && [screenFields.value.ratioKey, 'resolution'].includes(name)) &&
   !(mappedImageSize.value && name === 'resolution' && valueOf('aspect_ratio') === 'Auto')))
 const sizeIssue = computed(() => mappedImageSize.value
   ? valueOf('aspect_ratio') === 'Custom' ? imageSizeIssue(String(valueOf('custom_size') || ' ')) : imageSizeIssue(imageSize(String(valueOf('aspect_ratio') ?? 'Auto'), String(valueOf('resolution') ?? '2K')))
@@ -159,8 +260,9 @@ function resolutionIssue(name: string, value: Scalar) {
   return mappedImageSize.value && name === 'resolution'
     ? imageSizeIssue(imageSize(String(valueOf('aspect_ratio') ?? 'Auto'), String(value))) : ''
 }
-const parameterDisabled = (name: string) => props.disabled || (props.kind === 'image' && name === 'resolution' && valueOf('aspect_ratio') === 'Auto')
+const parameterDisabled = (name: string) => props.disabled || (sample.value && name === 'resolution') || (props.kind === 'image' && name === 'resolution' && valueOf('aspect_ratio') === 'Auto')
 const isDuration = (name: string) => ['duration', 'duration_seconds'].includes(name)
+const parameterLabel = (name: string) => props.creationMethod === 'extend' && isDuration(name) ? '输出时长' : labels[name] || name
 const isMode = (name: string) => ['mode', 'generation_mode'].includes(name)
 const modeIcons: Record<string, typeof IconArrowLeft> = { references: IconLayoutColumns, sequel: IconArrowRight, prequel: IconArrowLeft, edit: IconScissors }
 const audioConfirm = ref<string | null>(null)
@@ -174,10 +276,26 @@ function confirmAudioOff() {
   audioConfirm.value = null
 }
 function durationChoices(rule: ParameterRule) {
-  if (rule.enum) return rule.enum.filter((value): value is number => typeof value === 'number' && value > 0 && value <= 30).sort((a, b) => a - b)
-  const min = Math.max(1, Math.ceil(rule.minimum ?? 4)), max = Math.min(30, Math.floor(rule.maximum ?? 30))
+  if (rule.enum) return rule.enum.filter((value): value is number => typeof value === 'number' && (value === -1 || value > 0)).sort((a, b) => a - b)
+  const min = Math.max(1, Math.ceil(rule.minimum ?? 4)), max = Math.floor(rule.maximum ?? 30)
   return Array.from({ length: Math.max(0, max - min + 1) }, (_, index) => min + index)
 }
+const promptDuration = computed(() => {
+  if (props.kind !== 'video' || props.creationMethod === 'edit' || props.disabled || props.promptReadonly) return
+  const parameter = quickParameters.value.find(([name]) => isDuration(name))
+  const requested = requestedVideoSeconds(prompt.value)
+  if (!parameter || requested === undefined) return
+  const [name, rule] = parameter
+  const choices = durationChoices(rule).filter(seconds => seconds > 0)
+  if (!choices.length) return
+  const seconds = choices.reduce((best, value) =>
+    Math.abs(value - requested) < Math.abs(best - requested) ? value : best)
+  return { name, seconds }
+})
+watch([() => promptDuration.value?.seconds, () => props.selected?.versionId, () => promptDuration.value?.name], () => {
+  const target = promptDuration.value
+  if (target && valueOf(target.name) !== target.seconds) emit('parameter', target.name, target.seconds)
+}, { immediate: true })
 function durationIndex(name: string, rule: ParameterRule) { return Math.max(0, durationChoices(rule).indexOf(Number(valueOf(name)))) }
 function setDuration(name: string, rule: ParameterRule, event: Event) {
   const value = durationChoices(rule)[Number((event.target as HTMLInputElement).value)]
@@ -188,12 +306,15 @@ const displayValue = (name: string, value: Scalar | undefined) => {
   if (props.kind === 'image' && name === 'resolution' && valueOf('aspect_ratio') === 'Auto') return '自动'
   if (props.kind === 'image' && name === 'quality') return ({ low: '低画质', medium: '中画质', high: '高画质', auto: '自动画质' }[String(value)] ?? value)
   if (isMode(name) && typeof value === 'string') return ({ references: 'References', sequel: 'Sequel', prequel: 'Prequel', edit: 'Edit video' }[value] ?? value)
+  if (props.creationMethod === 'extend' && isDuration(name) && typeof value === 'number')
+    return value === -1 ? '输出时长自动' : `输出 ${value} 秒`
   if (['duration', 'duration_seconds'].includes(name) && typeof value === 'number') return value === -1 ? '自动时长' : `${value}s`
   if (value === 'Custom') return '自定义尺寸'
-  if (value === 'Auto') return '自动比例'
+  if (value === 'Auto') return mappedImageSize.value && name === 'aspect_ratio' ? '自动尺寸' : '自动比例'
   if (value === 'adaptive') return '自动比例'
-  if (['audio', 'generate_audio'].includes(name) && typeof value === 'boolean') return value ? 'On' : 'Off'
-  if (['quality', 'bitrate_mode'].includes(name) && typeof value === 'string') return ({ low: 'Low', medium: 'Medium', high: 'High', standard: 'Standard' }[value.toLowerCase()] ?? value)
+  if (['audio', 'generate_audio'].includes(name) && typeof value === 'boolean') return value ? '有声' : '静音'
+  if (name === 'bitrate_mode') return value === 'high' ? '高码率' : '标准码率'
+  if (name === 'quality' && typeof value === 'string') return ({ low: 'Low', medium: 'Medium', high: 'High', standard: 'Standard' }[value.toLowerCase()] ?? value)
   return value
 }
 function ratioStyle(value: Scalar) {
@@ -237,13 +358,13 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
           </div>
           <button v-if="projectRequired" type="button" class="composer-tool" @click="emit('project')"><IconSparkles :size="16" />选择项目与模型 ›</button>
           <StudioPopover v-else placement="top-start" trigger="click" :width="340" :visible="menu === 'models'" :disabled="disabled" @update:visible="menu = $event ? 'models' : ''" popper-class="creation-control-popover">
-            <template #reference><button type="button" class="composer-tool composer-model" :disabled="disabled" aria-label="创作模型" @click="modelQuery = ''"><IconSparkles :size="16" />{{ selected?.displayName || '选择模型' }} <span>›</span></button></template>
+            <template #reference><button type="button" class="composer-tool composer-model" :disabled="disabled" aria-label="创作模型" @click="modelQuery = ''"><IconSparkles :size="16" />{{ selected ? modelTitle(selected) : '选择模型' }} <span>›</span></button></template>
             <Input v-model="modelQuery" placeholder="搜索模型名称" aria-label="搜索模型名称" />
             <div class="model-menu-list">
               <p v-if="loading" role="status">正在读取模型…</p>
               <p v-else-if="!filteredModels.length" class="parameter-label">暂无匹配的可用模型</p>
               <button v-for="model in filteredModels" :key="model.versionId" type="button" class="model-menu-option" :class="{ active: selected?.versionId === model.versionId }" @click="emit('model', model.versionId); menu = ''">
-                <IconSparkles :size="17" /><span><strong>{{ model.displayName }}</strong><small>{{ [model.menuMeta.family, model.menuMeta.releaseLabel, model.menuMeta.tier].filter(Boolean).join(' · ') }}</small></span><span v-if="selected?.versionId === model.versionId">✓</span>
+                <IconSparkles :size="17" /><span><strong>{{ modelTitle(model) }}</strong><small>{{ modelSubtitle(model) }}</small></span><span v-if="selected?.versionId === model.versionId">✓</span>
               </button>
             </div>
           </StudioPopover>
@@ -252,6 +373,11 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
             <span class="parameter-label">创作方式</span>
             <div class="parameter-options"><button v-for="option in (selected?.parametersSchema.properties.omni_reference_task_type ? ['free', 'frames', 'edit', 'extend'] as const : ['free', 'frames'] as const)" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ methodLabels[option] }}</button></div>
           </StudioPopover>
+          <button v-if="kind === 'video' && selected?.supportsVideoSample && !projectRequired" type="button"
+            class="composer-tool" :aria-pressed="sample" :disabled="disabled || checking || saving" @click="sample = !sample">
+            <IconCircleDot v-if="sample" class="sample-selected" :size="16" aria-hidden="true" />
+            <IconCircle v-else :size="16" aria-hidden="true" />样片
+          </button>
           <button v-if="creationMethod === 'extend'" type="button" class="composer-tool" :disabled="disabled" title="切换延长方向"
             @click="emit('parameter', 'extend_direction', parameters.extend_direction === 'before' ? 'after' : 'before')">{{ parameters.extend_direction === 'before' ? '向前补拍' : '向后续写' }} ⇄</button>
           <StudioPopover v-if="kind === 'image' && selected?.referenceRules.roles.reference_image?.maxCount && !selected.referenceRules.roles.reference_image.minCount" placement="top" :width="180" :show-arrow="false" popper-class="creation-control-popover" :visible="menu === 'image-method'" :disabled="disabled" @update:visible="menu = $event ? 'image-method' : ''">
@@ -260,6 +386,31 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
             <div class="parameter-options"><button v-for="edit in [false, true]" :key="String(edit)" type="button" :aria-pressed="Boolean(imageEdit) === edit" :class="{ active: Boolean(imageEdit) === edit }" @click="emit('imageMethod', edit); menu = ''">{{ edit ? '图片编辑' : '文生图' }}</button></div>
           </StudioPopover>
           <span v-else-if="kind === 'image' && selected" class="composer-image-operation">{{ imageEdit ? '图片编辑' : '文生图' }}</span>
+          <StudioPopover v-if="screenFields" placement="top" :width="280" :disabled="disabled" :visible="menu === 'screen'" @update:visible="menu = $event ? 'screen' : ''" popper-class="creation-control-popover">
+            <template #reference><button type="button" class="composer-tool composer-screen-settings" :class="{ 'image-screen-size': kind === 'image' }" :disabled="disabled" :aria-label="screenTitle" :title="screenTitle"><IconMaximize :size="16" />{{ screenSummary }}</button></template>
+            <div class="image-settings">
+              <div v-if="kind === 'image' || !follows" role="group" aria-label="画幅">
+                <span class="parameter-label">画幅</span>
+                <div class="parameter-options ratio-options">
+                  <button v-for="ratio in screenFields.ratios" :key="String(ratio)" type="button" :disabled="disabled || (mappedImageSize && ratio !== 'Auto' && ratio !== 'Custom' && resolutionForRatio(ratio) === undefined)" :aria-pressed="screenRatio === ratio" :class="{ active: screenRatio === ratio }" @click="chooseScreenRatio(ratio)">
+                    <span class="ratio-icon-slot"><IconMaximize v-if="['adaptive', 'Auto', 'Custom'].includes(String(ratio))" :size="16" /><span v-else class="ratio-icon" :style="ratioStyle(ratio)"></span></span>{{ kind === 'image' ? displayValue('aspect_ratio', ratio) : ratioLabel(ratio) }}
+                    <small v-if="mappedImageSize && resolutionForRatio(ratio) !== valueOf('resolution')">{{ resolutionForRatio(ratio) }}</small>
+                  </button>
+                </div>
+              </div>
+              <label v-if="kind === 'image' && screenRatio === 'Custom'" class="parameter-label">自定义宽高像素
+                <Input aria-label="自定义宽高像素" placeholder="1536x864" :model-value="String(valueOf('custom_size') ?? '')" :maxlength="12" :disabled="disabled" @update:model-value="emit('parameter', 'custom_size', $event)" />
+              </label>
+              <div v-else-if="kind === 'video' || screenRatio !== 'Auto'" role="group" :aria-label="kind === 'image' ? '分辨率' : '清晰度'">
+                <span class="parameter-label">{{ kind === 'image' ? '分辨率' : '清晰度' }}<span v-if="showResolutionExamples"> · 以 16:9 横屏为例</span></span>
+                <div class="parameter-options">
+                  <button v-for="level in screenFields.resolutions" :key="String(level)" type="button" :disabled="sample || disabled || Boolean(resolutionIssue('resolution', level))" :title="resolutionIssue('resolution', level) || undefined" :aria-pressed="valueOf('resolution') === level" :class="{ active: valueOf('resolution') === level }" @click="changeParameter('resolution', level)">
+                    {{ resolutionLabel(level) }}<small v-if="kind === 'image'">{{ resolutionHint('resolution', level) }}</small><small v-else-if="seedance25 && !follows">{{ seedanceVideoSize(showResolutionExamples ? '16:9' : String(valueOf('ratio')), String(level)) }}</small>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </StudioPopover>
           <template v-for="[name, rule] in visibleParameters" :key="name">
             <div v-if="isBatch(name, rule)" class="composer-batch" aria-label="生成数量">
               <button type="button" aria-label="减少生成数量" :disabled="disabled || batchValue(name, rule) <= batchMin(rule)" @click="stepBatch(name, rule, -1)">−</button>
@@ -274,11 +425,11 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
               <input aria-label="自定义宽高像素" placeholder="1536x864" :value="valueOf('custom_size') ?? ''" size="10" maxlength="12" :disabled="disabled" @input="emit('parameter', 'custom_size', ($event.target as HTMLInputElement).value)" />
             </label>
             <StudioPopover v-else placement="top" trigger="click" :width="isRatio(name) ? 224 : isDuration(name) ? 264 : name === 'resolution' && kind === 'image' ? 228 : name === 'bitrate_mode' ? 214 : 180" :show-arrow="false" :visible="menu === name" :disabled="parameterDisabled(name)" @update:visible="menu = $event ? name : ''" :popper-class="kind === 'video' ? 'creation-control-popover creation-video-popover' : isRatio(name) ? 'creation-control-popover creation-ratio-popover' : name === 'quality' ? 'creation-control-popover creation-quality-popover' : name === 'resolution' ? 'creation-control-popover creation-resolution-popover' : 'creation-control-popover'">
-              <template #reference><button type="button" class="composer-tool" :disabled="parameterDisabled(name)" :title="name === 'resolution' && parameterDisabled(name) ? '尺寸由模型自动决定，切换固定比例可选择分辨率' : undefined" :aria-label="labels[name] || name"><component :is="modeIcons[String(valueOf(name))] || IconLayoutColumns" v-if="isMode(name)" :size="16" /><IconMaximize v-else-if="isRatio(name)" :size="16" /><IconDiamond v-else-if="['quality', 'bitrate_mode', 'resolution'].includes(name)" :size="16" /><IconClock v-else-if="['duration', 'duration_seconds'].includes(name)" :size="16" />{{ displayValue(name, valueOf(name)) ?? labels[name] ?? name }}</button></template>
-              <label v-if="!isMode(name)" class="parameter-label">{{ labels[name] || name }}</label>
-              <div v-if="isDuration(name) && durationChoices(rule).length" class="duration-control">
+              <template #reference><button type="button" class="composer-tool" :class="{ 'composer-duration': isDuration(name), 'extended-duration': isDuration(name) && creationMethod === 'extend' }" :disabled="parameterDisabled(name)" :title="name === 'resolution' && sample ? '样片固定为 480p' : name === 'resolution' && parameterDisabled(name) ? '尺寸由模型自动决定，切换固定比例可选择分辨率' : undefined" :aria-label="parameterLabel(name)"><component :is="modeIcons[String(valueOf(name))] || IconLayoutColumns" v-if="isMode(name)" :size="16" /><IconMaximize v-else-if="isRatio(name)" :size="16" /><IconDiamond v-else-if="['quality', 'bitrate_mode', 'resolution'].includes(name)" :size="16" /><IconClock v-else-if="['duration', 'duration_seconds'].includes(name)" :size="16" />{{ displayValue(name, valueOf(name)) ?? labels[name] ?? name }}</button></template>
+              <label v-if="!isMode(name)" class="parameter-label">{{ parameterLabel(name) }}</label>
+              <div v-if="isDuration(name) && durationChoices(rule).length" class="duration-control video-duration-slider">
                 <output>{{ displayValue(name, valueOf(name)) }}</output>
-                <input type="range" :min="0" :max="durationChoices(rule).length - 1" :step="1" :value="durationIndex(name, rule)" :disabled="disabled" aria-label="视频时长" :aria-valuetext="`${valueOf(name)} 秒`" @input="setDuration(name, rule, $event)" />
+                <input type="range" :min="0" :max="durationChoices(rule).length - 1" :step="1" :value="durationIndex(name, rule)" :disabled="disabled" :aria-label="parameterLabel(name)" :aria-valuetext="String(displayValue(name, valueOf(name)))" @input="setDuration(name, rule, $event)" />
               </div>
               <div v-else-if="rule.enum" class="parameter-options" :class="{ 'ratio-options': isRatio(name), 'quality-options': name === 'quality', 'resolution-options': name === 'resolution' }">
                 <button v-for="(value, index) in listedOptions(name, rule)" :key="index" type="button" :aria-pressed="valueOf(name) === value" :disabled="Boolean(resolutionIssue(name, value))" :title="resolutionIssue(name, value) || undefined" :class="{ active: valueOf(name) === value }" @click="changeParameter(name, value)">
@@ -291,9 +442,28 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
               <Input v-else :model-value="String(valueOf(name) ?? '')" :maxlength="rule.maxLength ?? undefined" @update:model-value="emit('parameter', name, $event)" />
             </StudioPopover>
           </template>
-          <StudioPopover v-if="advancedImageFields.length" placement="top" :width="advancedImageFields.some(([name]) => name === 'output_compression') ? 264 : 180" :show-arrow="false" popper-class="creation-control-popover" :visible="menu === 'image-settings'" @update:visible="menu = $event ? 'image-settings' : ''">
-            <template #reference><button type="button" class="composer-tool" :disabled="disabled">输出设置</button></template>
+          <StudioPopover v-if="videoOutputFields.length" placement="top" :width="232" :show-arrow="false" popper-class="creation-control-popover" :visible="menu === 'video-settings'" @update:visible="menu = $event ? 'video-settings' : ''">
+            <template #reference><button type="button" class="composer-tool" :disabled="disabled">高级设置</button></template>
             <div class="image-settings">
+              <div v-for="[name, rule] in videoOutputFields" :key="name">
+                <span class="parameter-label">{{ name === 'seed' ? '种子' : labels[name] }}</span>
+                <div v-if="name === 'bitrate_mode'" class="parameter-options">
+                  <button v-for="option in rule.enum" :key="String(option)" type="button" :disabled="disabled" :aria-pressed="valueOf(name) === option" :class="{ active: valueOf(name) === option }" @click="emit('parameter', name, option)">{{ displayValue(name, option) }}<small>{{ option === 'high' ? '保留更多细节' : '文件较小' }}</small></button>
+                </div>
+                <template v-else-if="name === 'seed'">
+                  <div class="parameter-options ratio-options" role="group" aria-label="种子模式">
+                    <button type="button" :disabled="disabled" :class="{ active: fixedSeed === undefined }" :aria-pressed="fixedSeed === undefined" @click="emit('parameter', name, undefined)">随机</button>
+                    <button type="button" :disabled="disabled" :class="{ active: fixedSeed !== undefined }" :aria-pressed="fixedSeed !== undefined" @click="emit('parameter', name, fixedSeed ?? Math.max(0, rule.minimum ?? 0))">固定种子</button>
+                  </div>
+                  <input v-if="fixedSeed !== undefined" class="seed-input" type="number" aria-label="种子数值" :disabled="disabled" step="1" :min="Math.max(0, rule.minimum ?? 0)" :max="rule.maximum ?? undefined" :value="fixedSeed" @change="commitSeed" />
+                </template>
+                <Switch v-else-if="rule.type === 'boolean'" :aria-label="labels[name]" :disabled="disabled" :model-value="valueOf(name) === true" @update:model-value="changeParameter(name, $event)" />
+              </div>
+            </div>
+          </StudioPopover>
+          <StudioPopover v-if="advancedImageFields.length" placement="top" :width="264" :show-arrow="false" popper-class="creation-control-popover" :visible="menu === 'image-settings'" @update:visible="menu = $event ? 'image-settings' : ''">
+            <template #reference><button type="button" class="composer-tool" :disabled="disabled">输出设置</button></template>
+            <div class="image-settings image-output-settings">
               <div v-for="[name, rule] in advancedImageFields" :key="name" role="group" :aria-label="labels[name]">
                 <span class="parameter-label">{{ labels[name] }}</span>
                 <div v-if="rule.enum" class="parameter-options">
@@ -319,9 +489,14 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         </div>
       </div>
       <slot v-if="projectRequired && !selected" name="video" :label="referenceVideoLabel"><button v-if="kind === 'video'" type="button" class="composer-video-reference" :disabled="disabled" aria-label="添加参考视频" @click="reference('asset', $event)"><IconPlus :size="18" /><span>{{ referenceVideoLabel }}</span></button></slot>
-      <button type="button" class="composer-generate" :title="generationBlock || (activeTask ? '本次内容已提交，请修改创作内容后再生成' : undefined)" :aria-busy="checking || jobBusy" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
-        <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : '生成' }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
-      </button>
+      <div class="composer-submit">
+        <button v-if="needsSourceVideo && !jobBusy && !checking && !activeTask" type="button" class="composer-generate" :disabled="disabled || saving" @click="emit('sourceVideo', $event.currentTarget as HTMLElement)">
+          <strong>{{ creationMethod === 'extend' ? '选择待延长视频' : '选择待编辑视频' }}</strong>
+        </button>
+        <button v-else type="button" class="composer-generate" :title="generationBlock || (activeTask ? '本次内容已提交，请修改创作内容后再生成' : undefined)" :aria-busy="checking || jobBusy" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
+          <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : needsEditInstructions ? '填写修改说明' : generationLabel }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
+        </button>
+      </div>
       </div>
       <div v-if="sizeIssue" class="composer-size-error" role="alert">
         <template v-if="canKeepRatioAt2K">
@@ -344,16 +519,16 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
 .composer-size-error button { color:var(--foreground); background:var(--surface-hover); border:1px solid var(--border); border-radius:6px; padding:4px 8px; cursor:pointer; }
 .composer-size-error { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:6px 4px 0; color:var(--el-color-danger); font-size:12px; line-height:1.5; }
 .creation-composer-bar { display:flex; align-items:stretch; gap:7px; width:100%; text-align:left; }
-.composer-mode-rail { display:flex; flex-direction:column; flex:0 0 70px; align-self:flex-start; height:120px; padding:4px; border-radius:25px; background:var(--surface); box-shadow:0 3px 6px #0002; }
+.composer-mode-rail { display:flex; flex-direction:column; flex:0 0 70px; align-self:stretch; padding:4px; border-radius:25px; background:var(--surface); box-shadow:0 3px 6px #0002; }
 .composer-mode-rail button { display:grid; justify-items:center; align-content:center; flex:1; gap:5px; min-height:49px; border:0; border-radius:21px; background:transparent; color:var(--muted-foreground); font-size:11px; cursor:pointer; }
 .composer-mode-rail button.selected { background:var(--surface-raised); color:var(--foreground); font-weight:650; }
 .composer-main-panel { display:flex; flex-direction:column; flex:1; min-width:0; padding:4px; gap:0; background:var(--surface); border:0; border-radius:25px; box-shadow:0 4px 10px #0002; }
-.composer-entry-surface { position:relative; display:flex; align-items:flex-end; width:100%; gap:8px; padding:12px; border-radius:21px; background:var(--surface-raised); }
-.composer-selected-images { display:flex; align-items:center; flex:none; gap:8px; width:100%; min-height:68px; overflow-x:auto; overflow-y:hidden; padding:8px; scrollbar-width:none; }
+.composer-entry-surface { position:relative; display:flex; align-items:flex-end; width:100%; gap:8px; padding:8px; border-radius:21px; background:var(--surface-raised); }
+.composer-selected-images { display:flex; align-items:center; flex:none; gap:8px; width:100%; overflow-x:auto; overflow-y:hidden; padding:4px 8px; scrollbar-width:none; }
 .composer-selected-images::-webkit-scrollbar { display:none; }
 .composer-input-tools { flex:1; min-width:0; display:flex; flex-direction:column; }
 .composer-input-tools textarea { width:100%; flex:none; min-height:49px; max-height:min(320px, 45dvh); overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--muted-foreground) transparent; resize:none; border:0; outline:none; background:transparent; color:var(--foreground); font:inherit; font-size:14px; line-height:1.5; }
-.composer-toolbar { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; min-width:0; padding-top:8px; }
+.composer-toolbar { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; min-width:0; padding-top:6px; }
 .composer-tool-strip { display:flex; align-items:center; gap:4px; min-width:0; }
 .composer-tool-row { flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; }
 .composer-tool-content { display:flex; align-items:center; flex-wrap:nowrap; gap:5px; width:max-content; }
@@ -372,15 +547,21 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
 .composer-model :deep(.el-select__wrapper) { min-height:28px; background:var(--surface-hover); border-radius:8px; box-shadow:none; }
 .composer-page { padding:4px 6px; }
 .is-video .composer-tool-content { gap:4px; }
-.is-video .composer-tool-row::-webkit-scrollbar { display:none; }
 .is-video .composer-model { min-width:130px; max-width:160px; }
 .is-video .composer-tool { font-size:12px; padding:4px 7px; }
+.composer-screen-settings { box-sizing:border-box; inline-size:148px; font-variant-numeric:tabular-nums; }
+.composer-screen-settings.image-screen-size { inline-size:148px; padding-inline:7px; gap:4px; }
+.seed-input {
+  display:block; box-sizing:border-box; width:100%; height:32px; margin-top:8px; padding:0 9px;
+  border:1px solid var(--border); border-radius:6px; background:var(--surface); color:var(--foreground);
+  font-family:inherit; font-size:13px; line-height:19px; font-variant-numeric:tabular-nums;
+}
 .is-video .composer-batch button { padding:6px; }
 .is-video .composer-overflow { padding:4px; }
 .is-video .composer-reference-tools button { padding:5px; }
 .composer-video-reference { display:flex; flex-direction:column; justify-content:space-between; align-items:flex-start; flex:0 0 78px; height:90px; padding:10px; border:1px solid var(--border); border-radius:12px; color:var(--foreground); background:linear-gradient(var(--surface),var(--surface-hover)); cursor:pointer; font-size:12px; font-weight:650; }
 @media(max-width:650px) { .composer-video-reference { flex-basis:52px; padding:7px; font-size:10px; } }
-.composer-generate { display:grid; align-content:center; justify-items:center; gap:4px; flex:0 0 80px; height:90px; min-height:90px; border:0; border-radius:13px; background:var(--primary); color:var(--primary-foreground); box-shadow:0 3px 0 color-mix(in srgb,var(--primary) 65%,black); font-size:12px; cursor:pointer; }
+.composer-generate { display:grid; align-content:center; justify-items:center; gap:4px; width:100%; flex:1 0 auto; min-height:44px; border:0; border-radius:13px; background:var(--primary); color:var(--primary-foreground); box-shadow:0 3px 0 color-mix(in srgb,var(--primary) 65%,black); font-size:12px; cursor:pointer; }
 .composer-generate strong { display:flex; align-items:center; gap:6px; font-weight:700; }
 .composer-generate .generate-spinner { width:12px; height:12px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:generate-spin .7s linear infinite; }
 .composer-generate[aria-busy="true"] { cursor:wait; }
@@ -392,7 +573,7 @@ button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .composer-input-tools textarea:focus-visible { outline:none; }
 .parameter-label { display:block; margin-bottom:10px; color:var(--foreground); }
 .parameter-chevron { color:var(--muted-foreground); }
-@media(max-width:650px) { .composer-mode-rail { flex-basis:54px; } .composer-main-panel { padding:9px; gap:7px; } .composer-generate { flex-basis:76px; } .composer-model { width:135px; } .composer-tool { padding:4px 6px; } .composer-save span { display:none; } }
+@media(max-width:650px) { .composer-mode-rail { flex-basis:54px; } .composer-main-panel { padding:9px; gap:7px; } .composer-model { width:135px; } .composer-tool { padding:4px 6px; } .composer-save span { display:none; } }
 .parameter-options, .model-menu-list { display:grid; gap:2px; }
 .parameter-options button, .model-menu-option {
   display:flex; align-items:center; gap:8px; width:100%; min-height:34px;
@@ -419,27 +600,31 @@ button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .composer-image-operation { white-space:nowrap; font-size:12px; color:var(--muted-foreground); }
 .composer-batch { flex-shrink:0; height:34px; display:flex; align-items:center; column-gap:4px; background:var(--surface-hover); border-radius:8px; font-size:12px; }
 .composer-batch button { border:0; padding:6px 9px; color:var(--foreground); background:transparent; cursor:pointer; }
+.composer-submit { flex:0 0 144px; display:flex; flex-direction:column; gap:6px; align-self:stretch; margin-inline-start:auto; }
+.sample-selected { color:var(--primary); }
+.is-video .composer-model { max-width:220px; }
+@media(max-width:650px) {
+  .composer-entry-surface { flex-wrap:wrap; }
+  .composer-input-tools { flex-basis:100%; }
+}
 </style>
 
 <style scoped>
 /* 引用区与输入区分别成层，尺寸与参考图保持一致。 */
-.composer-mode-rail { align-self:flex-end; height:128px; }
-.composer-entry-surface { min-height:120px; }
+.composer-entry-surface { min-height:112px; }
 .composer-tool,.composer-reference-tools,.composer-image-operation { white-space:nowrap; font-size:12px; color:var(--muted-foreground); }
 .image-settings { display:grid; gap:10px; max-height:min(60dvh, 440px); overflow-y:auto; }
 .composer-batch { min-height:28px; height:28px; border-radius:6px; }
 .composer-reference-tools > button, .composer-batch > button { border-radius:inherit; }
-.composer-toolbar { padding-top:10px; }
+
 .composer-input-tools textarea { min-height:58px; padding:0 4px; }
-.composer-generate { flex-basis:120px; height:80px; min-height:80px; border-radius:12px; }
+
 .composer-video-reference { flex-basis:80px; height:80px; }
 /* 空输入时操作区居中；输入增高后沿用底部对齐，不随文字向上漂移。 */
-.composer-entry-surface:has(.tiptap p:only-child > br:only-child) > .composer-generate,
 .composer-entry-surface:has(.tiptap p:only-child > br:only-child) > .composer-video-reference,
 .composer-entry-surface:has(.tiptap p:only-child > br:only-child) > :deep(.reference-video-item),
-.composer-entry-surface:has(textarea:placeholder-shown) > .composer-generate,
 .composer-entry-surface:has(textarea:placeholder-shown) > .composer-video-reference { align-self:center; }
-@media(max-width:650px) { .composer-entry-surface { gap:6px; padding:10px 8px; } .composer-generate { flex-basis:80px; } }
+@media(max-width:650px) { .composer-entry-surface { gap:6px; padding:6px; } }
 :global(.dark .composer-main-panel),:global(.dark .composer-mode-rail) { background:#1d1f20; }
 :global(.dark .composer-entry-surface) { background:#262829; }
 :global(.dark .composer-tool),:global(.dark .composer-reference-tools),:global(.dark .composer-batch) { background:#303233; }
@@ -460,6 +645,23 @@ button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .creation-control-popover .duration-control {
   display:flex; align-items:center; gap:10px; padding:2px 10px 5px;
 }
+.creation-quality-popover .quality-options button,
+.image-output-settings .parameter-options button {
+  min-height:32px; padding:5px 10px; font-size:13px; line-height:18px;
+}
+.creation-quality-popover .quality-options small {
+  margin-top:1px; font-size:12px; line-height:16px;
+}
+.creation-control-popover .image-output-settings { gap:12px; }
+.creation-control-popover .image-output-settings .duration-control {
+  padding:0 10px 4px; gap:8px;
+}
+.image-output-settings .duration-control output {
+  flex:0 0 4ch; font-size:13px; line-height:18px;
+}
+.composer-duration { inline-size:86px; }
+.composer-duration.extended-duration { inline-size:116px; }
+.video-duration-slider output { flex:0 0 6em; white-space:nowrap; }
 .duration-control output { min-width:28px; font-size:13px; font-variant-numeric:tabular-nums; }
 .creation-control-popover .duration-control input {
   flex:1; min-width:0; height:26px; padding:0; border:0; box-shadow:none;
@@ -479,7 +681,7 @@ button:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
   :is(.creation-composer-bar, .creation-control-popover, .creation-reference-popover,
       .reference-scope-menu, .reference-sort-menu, .prompt-element-suggestions,
       .prompt-reference-preview, .composer-audio-dialog, .creation-expanded)
-    button:enabled:not([aria-disabled="true"]):hover {
+    button:enabled:not([aria-disabled="true"]):where(:not(.reference-enlarge)):hover {
     background-color: color-mix(in srgb, var(--foreground) 6%, var(--surface-hover));
     cursor: pointer;
   }

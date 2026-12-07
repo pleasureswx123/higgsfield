@@ -78,10 +78,11 @@ class GenerationDiagnosticTests(unittest.IsolatedAsyncioTestCase):
     async def test_changed_poll_diagnostic_refreshes_stream_without_new_job_event(self):
         snapshot = dict(eventCursor='1:7', allowedActions=[], elementDestination=None,
                         outputs=[], outputsVisibility='visible', billingVisibility='hidden', diagnostic=None)
-        with patch('module_higgsfield.service.task_event_service.GenerationReadService.snapshot', AsyncMock(return_value=snapshot)), patch(
+        with patch('module_higgsfield.service.task_event_service.GenerationReadService.snapshot', AsyncMock(return_value=snapshot)) as read, patch(
             'module_higgsfield.service.task_event_service.TaskEventDao.after', AsyncMock(return_value=[])
         ):
             _, seq, visibility = await TaskEventService.batch(None, None, 1, None)
+            read.assert_awaited_once_with(None, None, 1, include_media_urls=True)
             snapshot['diagnostic'] = dict(code='QUERY_RESPONSE_INVALID', phase='poll', message='查询响应异常')
             frames, new_seq, new_visibility = await TaskEventService.batch(None, None, 1, seq, visibility)
             self.assertEqual(seq, new_seq)

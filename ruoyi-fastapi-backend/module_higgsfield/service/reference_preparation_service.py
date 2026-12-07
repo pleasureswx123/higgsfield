@@ -1,0 +1,367 @@
+"""用户选定参考后，在正式提交使用的上传缓存里提前准备当前通道的媒体。"""
+
+import asyncio
+from datetime import timedelta
+from contextlib import ExitStack
+
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from module_higgsfield.service.reference_rendition_cache import cached_image, cached_video
+from module_higgsfield.dao.asset_dao import AssetDao
+from module_higgsfield.dao.credential_dao import CredentialDao
+from module_higgsfield.dao.job_lease_dao import JobLeaseDao
+from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
+from module_higgsfield.dao.provider_call_dao import ProviderCallDao
+from module_higgsfield.dao.provider_dao import ProviderDao
+from module_higgsfield.dao.provider_upload_dao import ProviderUploadDao
+from module_higgsfield.service.credential_crypto_service import CredentialCryptoService
+from module_higgsfield.service.gateway_image_test import IMAGE_PATH, native_gateway, probe_path
+from module_higgsfield.service.generation_route_service import GenerationRouteService
+from module_higgsfield.service.image_reference_policy import image_edit_upload_policy, validate_image_references
+from module_higgsfield.service.model_capability_service import ModelCapabilityService
+from module_higgsfield.service.model_catalog_service import ModelCatalogService
+from module_higgsfield.service.provider_http_service import ProviderHttpService
+from module_higgsfield.service.provider_upload_crypto_service import ProviderUploadCryptoService
+from module_higgsfield.service.provider_upload_service import ProviderUploadService
+from module_higgsfield.service.provider_upload_stream import ProviderUploadStream
+from module_higgsfield.service.reference_compile_service import ReferenceCompileService
+from module_higgsfield.service.reference_png_cache import upload_copy
+from module_higgsfield.service.storage_io_service import open_source
+from module_higgsfield.service.storage_service import StorageService
+from module_higgsfield.service.video_reference_adaptation import video_lengths
+from module_higgsfield.service.video_reference_padding import (
+    check_image_roles,
+    requires_copy,
+    upload_policy,
+)
+from module_higgsfield.service.videoplus_asset_response_service import VideoPlusAssetResponseService
+from module_higgsfield.service.write_service import WriteService
+
+
+class ReferencePreparationService:
+    slots = asyncio.Semaphore(2)
+    running = set()
+
+    @classmethod
+    async def run(cls, bind, user, payload, disconnected):
+        """断开后停止后续素材；已发出的请求用独立会话保存结果，供下一次选择复用。"""
+        stopped = asyncio.Event()
+
+        async def obsolete():
+            return stopped.is_set() or await disconnected()
+
+        async def work():
+            sessions = async_sessionmaker(bind, expire_on_commit=False)
+            async with sessions() as db:
+                await cls.prepare(db, user, payload, obsolete)
+
+        def finished(task):
+            cls.running.discard(task)
+            if not task.cancelled():
+                task.exception()
+
+        task = asyncio.create_task(work())
+        cls.running.add(task)
+        task.add_done_callback(finished)
+        try:
+            await asyncio.shield(task)
+        finally:
+            stopped.set()
+
+    @classmethod
+    async def prepare(cls, db, user, payload, disconnected):
+        project, model_id = int(payload.project_id), int(payload.model_version_id)
+        async with cls.slots:
+            if await disconnected():
+                return
+            route = await GenerationRouteService.select(db, user, project, model_id, allow_queue=True)
+            config = await ProviderDao.version(db, int(route['connectionVersionId']))
+            row = await ModelCatalogDao.version(db, project, model_id)
+            if not row or config.adapter_version != 'videoplus-v1' or not native_gateway(config):
+                return
+            model, version = row
+            alias = version.gateway_alias
+            image = model.kind == 'image'
+            if image and (probe_path(config) != IMAGE_PATH or alias != 'mm-imagen2'):
+                return
+            cap = ModelCatalogService.capability(version)
+            compiled = await ReferenceCompileService.resolve(
+                db,
+                user,
+                project,
+                payload,
+                {name: rule.media_types for name, rule in cap.reference_rules.roles.items()},
+            )
+            ModelCapabilityService.references(cap, compiled, require_complete=False)
+            media = compiled['media']
+            policy = image_edit_upload_policy() if image else upload_policy(alias, model_id)
+            lengths = {}
+            if image:
+                validate_image_references(media, temporary_upload=True)
+            else:
+                check_image_roles(alias, media, cap.reference_rules)
+                if alias == 'mm-eva-sd-2.5' or (
+                    alias == 'mm-nova-sd-2.5' and 'last_frame' in cap.reference_rules.roles
+                ):
+                    lengths = video_lengths(media, payload.task_type)
+            keys = {item['fileId']: (await AssetDao.file(db, int(item['fileId']))).storage_key for item in media}
+            credential = await CredentialDao.version(db, int(route['credentialVersionId']))
+            crypto = CredentialCryptoService()
+            transport = ProviderHttpService.from_versions(config, credential, crypto=crypto)
+            site = 'eva' if alias.startswith('mm-eva-') else 'nova'
+            owner = dict(
+                preparation_project_id=project,
+                actor_id=user.user.user_id,
+                account_id=int(route['accountId']),
+                credential_version_id=int(route['credentialVersionId']),
+            )
+            await db.commit()
+            storage = StorageService()
+            for item in media:
+                if await disconnected():
+                    return
+                key = keys[item['fileId']]
+                padded = None
+                if item['ordinal'] in lengths:
+                    tail = (
+                        payload.task_type == 'extend'
+                        and payload.extend_direction != 'before'
+                        and item['ordinal'] == next(iter(lengths))
+                    )
+                    padded = await asyncio.to_thread(
+                        cached_video, storage, key, item, lengths[item['ordinal']], tail, policy
+                    )
+                elif (
+                    requires_copy(item, policy)
+                    or policy.image_dimensions
+                    and not (item.get('width') and item.get('height'))
+                ):
+                    padded = await asyncio.to_thread(cached_image, storage, key, item, policy, preserve_alpha=image)
+                if await disconnected():
+                    return
+                portrait = not image and (item['mediaRole'] == 'reference_person' or item.get('virtualPortrait'))
+                await cls.prepare_item(
+                    db,
+                    owner,
+                    transport,
+                    ProviderUploadCryptoService(crypto.keyring),
+                    storage,
+                    key,
+                    item,
+                    padded,
+                    policy.required_seconds,
+                    policy.mime_limits[padded.mime if padded else item['mimeType']],
+                    site if portrait else None,
+                )
+
+    @staticmethod
+    async def intent(db, owner, operation, metadata, now):
+        return await ProviderCallDao.add(
+            db,
+            dict(
+                **owner,
+                operation=operation,
+                request_metadata=metadata,
+                request_hash=WriteService.digest(metadata),
+                started_time=now,
+                state='1',
+                acceptance='unknown',
+                create_time=now,
+                update_time=now,
+                create_by='reference-preparation',
+                update_by='reference-preparation',
+            ),
+        )
+
+    @staticmethod
+    def bind_evidence(db, transport, call_id):
+        sessions = async_sessionmaker(db.bind, expire_on_commit=False)
+
+        async def save(identity, evidence):
+            async with sessions() as session:
+                call = await ProviderCallDao.locked(session, call_id)
+                exchanges = dict(call.request_metadata.get('exchanges', {}))
+                exchanges[identity] = {**exchanges.get(identity, {}), **evidence}
+                call.request_metadata = {**call.request_metadata, 'exchanges': exchanges}
+                await session.commit()
+
+        transport.evidence_writer = save
+
+    @classmethod
+    async def prepare_item(cls, db, owner, transport, crypto, storage, key, item, padded, seconds, maximum, site):
+        scope = (int(item['assetVersionId']), owner['account_id'], owner['credential_version_id'])
+        rendition = padded.digest if padded else None
+        for attempt in range(16):
+            await ProviderUploadDao.lock_scope(db, *scope)
+            now = await JobLeaseDao.now(db)
+            if site:
+                old = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
+                if old:
+                    call = await ProviderCallDao.get(db, old.provider_call_id)
+                    if call.response_metadata['assetRegistrations'][site]['state'] != 'invalid':
+                        await db.commit()
+                        return
+            upload = await ProviderUploadDao.reusable(
+                db, *scope, now + timedelta(seconds=seconds), rendition=rendition
+            )
+            if upload or not await ProviderUploadDao.unresolved(db, *scope, rendition=rendition, unknown_job_id=0):
+                break
+            await db.commit()
+            if not site or attempt == 15:
+                return
+            await asyncio.sleep(1)
+        if not upload:
+            upload = await cls.upload_file(
+                db, owner, transport, crypto, storage, key, item, padded, seconds, maximum, now
+            )
+            if upload is None:
+                return
+        if site:
+            await cls.register_portrait(db, owner, transport, crypto, upload, item, site)
+        await db.commit()
+
+    @classmethod
+    async def upload_file(cls, db, owner, transport, crypto, storage, key, item, padded, seconds, maximum, now):
+        rendition = padded.digest if padded else None
+        size, mime, digest = (
+            (padded.size, padded.mime, rendition)
+            if padded
+            else (int(item['byteSize']), item['mimeType'], item['sha256'])
+        )
+        metadata = dict(
+            assetVersionId=item['assetVersionId'],
+            fileId=item['fileId'],
+            sha256=digest,
+            byteSize=str(size),
+            mimeType=mime,
+            nativeUpload=True,
+            requiredSeconds=seconds,
+            preparationDeadline=(
+                now + timedelta(seconds=transport.connection.config.operation_timeout_seconds + 120)
+            ).isoformat(),
+        )
+        if rendition:
+            metadata.update(rendition=rendition, sourceSha256=item['sha256'])
+        call = await cls.intent(db, owner, 'upload', metadata, now)
+        upload = await ProviderUploadDao.add(
+            db,
+            dict(
+                asset_version_id=int(item['assetVersionId']),
+                account_id=owner['account_id'],
+                credential_version_id=owner['credential_version_id'],
+                provider_call_id=call.call_id,
+                create_by='reference-preparation',
+                update_by='reference-preparation',
+                create_time=now,
+                update_time=now,
+            ),
+        )
+        upload_id, call_id = upload.provider_upload_id, call.call_id
+        await db.commit()
+        async with open_source(storage, key) as source:
+            with ExitStack() as stack:
+                stream = stack.enter_context(padded.path.open('rb')) if padded else source
+                if not padded and mime == 'image/png':
+                    copy = await upload_copy(source, item['assetVersionId'], digest, size)
+                    if copy:
+                        stream = stack.enter_context(copy.open('rb'))
+                        size, digest = copy.stat().st_size, copy.stem
+                        call = await ProviderCallDao.locked(db, call_id)
+                        call.request_metadata = {
+                            **metadata,
+                            'sourceSha256': item['sha256'],
+                            'sourceByteSize': str(item['byteSize']),
+                            'sha256': digest,
+                            'byteSize': str(size),
+                            'losslessPng': True,
+                        }
+                        call.request_hash = WriteService.digest(call.request_metadata)
+                        await db.commit()
+                cls.bind_evidence(db, transport, call_id)
+                result = await transport.upload(
+                    ProviderUploadStream(
+                        stream,
+                        file_name='reference-' + item['fileId'],
+                        mime_type=mime,
+                        byte_size=size,
+                        sha256=digest,
+                        max_bytes=maximum,
+                    )
+                )
+        upload = await ProviderUploadDao.locked(db, upload_id)
+        call = await ProviderCallDao.locked(db, call_id)
+        if upload.state != '0':
+            await db.commit()
+            return
+        await ProviderUploadService.finish(
+            db, upload, call, await JobLeaseDao.now(db), result, crypto, 'reference-preparation'
+        )
+        if upload.state != '1':
+            return
+        return upload
+
+    @classmethod
+    async def register_portrait(cls, db, owner, transport, crypto, upload, item, site):
+        upload_id = upload.provider_upload_id
+        url = crypto.decrypt(upload.url_ciphertext, upload_id, owner['credential_version_id'])
+        await db.commit()
+        transport.evidence_writer = None
+        group = await transport.virtual_asset_group(site)
+        call = await ProviderCallDao.locked(db, upload.provider_call_id)
+        registry = dict(call.response_metadata.get('assetRegistrations', {}))
+        if registry.get(site, {}).get('state') in {'registered', 'registering'}:
+            await db.commit()
+            return
+        registration = await cls.intent(
+            db,
+            owner,
+            'register',
+            dict(project=site, providerUploadId=str(upload_id), assetVersionId=item['assetVersionId']),
+            await JobLeaseDao.now(db),
+        )
+        registry[site] = dict(state='registering', callId=str(registration.call_id))
+        call.response_metadata = {**call.response_metadata, 'assetRegistrations': registry}
+        await db.commit()
+        cls.bind_evidence(db, transport, registration.call_id)
+        response = await transport.register_asset(
+            url, project=site, asset_type='Image', name='人物参考图', group_id=group
+        )
+        call = await ProviderCallDao.locked(db, upload.provider_call_id)
+        registration = await ProviderCallDao.locked(db, registration.call_id)
+        registration.state = '2' if response.transport == 'response' else '3'
+        registration.finished_time = registration.update_time = await JobLeaseDao.now(db)
+        registration.http_status = response.http_status
+        registration.response_metadata = {'transport': response.transport}
+        try:
+            identity = VideoPlusAssetResponseService.registration(response.http_status or 0, response.body)
+        except ValueError:
+            await db.commit()
+            return
+        registry = dict(call.response_metadata['assetRegistrations'])
+        registry[site] = dict(state='registered', id=identity, callId=str(registration.call_id))
+        call.response_metadata = {**call.response_metadata, 'assetRegistrations': registry}
+        registration.acceptance = 'not_applicable'
+        await db.commit()
+        query = await cls.intent(
+            db,
+            owner,
+            'asset_get',
+            dict(project=site, providerUploadId=str(upload_id), assetVersionId=item['assetVersionId']),
+            await JobLeaseDao.now(db),
+        )
+        await db.commit()
+        cls.bind_evidence(db, transport, query.call_id)
+        result = await transport.get_asset(identity)
+        query = await ProviderCallDao.locked(db, query.call_id)
+        query.http_status = result.http_status
+        query.state = '2' if result.transport == 'response' else '3'
+        query.finished_time = query.update_time = await JobLeaseDao.now(db)
+        query.response_metadata = {'transport': result.transport}
+        if result.transport == 'response':
+            try:
+                state = VideoPlusAssetResponseService.status(result.http_status, result.body, expected_id=identity)
+            except ValueError:
+                pass
+            else:
+                query.acceptance = 'not_applicable'
+                query.response_metadata = {'assetStatus': state}

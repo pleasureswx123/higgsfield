@@ -1,0 +1,46 @@
+import { ref, watch } from 'vue'
+import { getModelCatalog, type ModelCapability } from '@/api/creation'
+import type { Asset } from '@/api/assets'
+import { useAuthStore } from '@/stores/auth'
+
+export type VideoAssetAction = 'edit' | 'extend'
+export type UsePreviewAsset = (asset: Asset, kind: 'image' | 'video', action?: VideoAssetAction, fallback?: ModelCapability) => void
+
+export function supportsVideoAsset(model: ModelCapability, action?: VideoAssetAction) {
+  const selectable = model.availability.available || model.availability.reasonCode === 'GENERATION_PREFLIGHT_REQUIRED'
+  if (model.kind !== 'video' || !selectable || !model.referenceRules.roles.reference_video?.maxCount) return false
+  if (!action) return true
+  const rule = model.parametersSchema.properties.omni_reference_task_type
+  return !!(model.videoReferenceMode?.adaptiveFrameRatio && model.referenceRules.roles.last_frame?.maxCount &&
+    rule && (!rule.enum || rule.enum.includes(action)))
+}
+
+export function useVideoAssetMenu(project: () => string, enabled: () => boolean) {
+  const auth = useAuthStore()
+  const models = ref<ModelCapability[]>([])
+  const loading = ref(false)
+  const error = ref('')
+  watch([project, enabled, () => auth.token, () => JSON.stringify(auth.user?.permissions)], async ([id, open, token], _, cleanup) => {
+    models.value = []
+    error.value = ''
+    loading.value = Boolean(open && token)
+    if (!open || !token) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    try {
+      const rows: ModelCapability[] = []
+      for (let pageNum = 1; ; pageNum++) {
+        const page = await getModelCatalog({ projectId: id, kind: 'video', pageNum, pageSize: 20 }, controller.signal)
+        if (controller.signal.aborted) return
+        rows.push(...page.rows)
+        if (!page.rows.length || rows.length >= page.total) break
+      }
+      models.value = rows
+    } catch {
+      if (!controller.signal.aborted) error.value = '视频模型读取失败，请重新打开菜单。'
+    } finally {
+      if (!controller.signal.aborted) loading.value = false
+    }
+  }, { immediate: true })
+  return { loading, error, modelFor: (action?: VideoAssetAction) => models.value.find(model => supportsVideoAsset(model, action)) }
+}

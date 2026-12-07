@@ -2,15 +2,25 @@
 
 from sqlalchemy import select, exists, func, or_
 from module_higgsfield.entity.do.model_do import (
+    HfProviderConnection as Connection,
     HfModelProfile as Model,
     HfModelProfileVersion as Version,
     HfModelVariant as Variant,
 )
 from module_higgsfield.entity.do.routing_do import HfProjectProviderConfig as Route
-from module_higgsfield.entity.do.provider_do import HfProviderAccount as Account
+from module_higgsfield.entity.do.provider_do import HfProviderAccount as Account, HfProviderConnectionVersion as Config
 
 
 class ModelCatalogDao:
+    @staticmethod
+    async def sample_connections(db, identities, base_url):
+        if not identities:
+            return set()
+        return set(await db.scalars(select(Connection.connection_id).join(
+            Config, Config.connection_version_id == Connection.current_version_id
+        ).where(Connection.connection_id.in_(identities), func.rtrim(Config.base_url, '/') == base_url,
+                Config.adapter_version == 'videoplus-v1')))
+
     @staticmethod
     def authorized(project_id):
         platform = exists(select(Route.config_id).where(Route.project_id.is_(None), Route.model_id == Model.model_id))

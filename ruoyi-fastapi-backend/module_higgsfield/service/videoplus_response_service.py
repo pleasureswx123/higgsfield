@@ -11,6 +11,7 @@ from module_higgsfield.entity.vo.video_provider_fact_vo import VideoProviderFact
 from module_higgsfield.service.usage_normalization_service import UsageNormalizationService
 
 HTTP_SUCCESS_START, HTTP_SUCCESS_END = 200, 300
+VIDEO_SUCCESS_STATES = ('succeeded', 'completed')
 MAX_DURATION_SECONDS = 86400
 MAX_CONTENT_LENGTH = 1_000_000
 MAX_TOKEN_COUNT = 9223372036854775807
@@ -29,7 +30,7 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 class VideoPlusResponseService:
     @staticmethod
-    def submission(http_status: int, body: object) -> ProviderSubmissionResult:
+    def submission(http_status: int, body: object, *, native=False, sample_flow=False) -> ProviderSubmissionResult:
         facts = {'acceptance': 'unknown', 'transport': 'response', 'httpStatus': http_status}
         # 只识别已验证的输入拒绝，带有受理标识的响应仍需核查。
         error = body.get('error') if isinstance(body, dict) else None
@@ -58,13 +59,20 @@ class VideoPlusResponseService:
         if not HTTP_SUCCESS_START <= http_status < HTTP_SUCCESS_END or not isinstance(body, dict):
             return ProviderSubmissionResult(**facts)
         try:
-            choices = body['choices']
-            if not isinstance(choices, list) or len(choices) != 1:
-                raise ValueError('无法唯一确定受理响应')
-            content = choices[0]['message']['content']
-            if not isinstance(content, str) or len(content) > MAX_CONTENT_LENGTH:
-                raise ValueError('受理正文格式无效')
-            inner = json.loads(content, object_pairs_hook=unique_object)
+            if native:
+                # 新网关创建成功时可只返回任务编号和业务成功码，状态在查询接口返回。
+                id_receipt = sample_flow and body.keys() - {'_platformGatewayHeaders'} == {'id'}
+                if body.get('error') or ('status' not in body and 'base_resp' not in body and not id_receipt):
+                    raise ValueError('网关未确认任务受理')
+                inner = body
+            else:
+                choices = body['choices']
+                if not isinstance(choices, list) or len(choices) != 1:
+                    raise ValueError('无法唯一确定受理响应')
+                content = choices[0]['message']['content']
+                if not isinstance(content, str) or len(content) > MAX_CONTENT_LENGTH:
+                    raise ValueError('受理正文格式无效')
+                inner = json.loads(content, object_pairs_hook=unique_object)
             if not isinstance(inner, dict):
                 raise ValueError('受理正文不是对象')
             if 'base_resp' in inner:
@@ -77,8 +85,7 @@ class VideoPlusResponseService:
                 'queued',
                 'running',
                 'in_progress',
-                'succeeded',
-                'completed',
+                *VIDEO_SUCCESS_STATES,
             }:
                 raise ValueError('内层受理状态不明确')
             facts.update(acceptance='accepted', upstreamTaskId=task_id)
@@ -87,7 +94,7 @@ class VideoPlusResponseService:
         return ProviderSubmissionResult(**facts)
 
     @staticmethod
-    def polling(http_status: int, body: object, *, expected_task_id: str, input_image_count: int | None = None) -> VideoProviderFact:
+    def polling(http_status: int, body: object, *, expected_task_id: str, input_image_count: int | None = None, native=False) -> VideoProviderFact:
         IDENTIFIER.validate_python(expected_task_id)
         if not HTTP_SUCCESS_START <= http_status < HTTP_SUCCESS_END or not isinstance(body, dict):
             return VideoProviderFact(upstreamState='unknown', issues=['QUERY_RESPONSE_INVALID'])
@@ -107,8 +114,7 @@ class VideoPlusResponseService:
             'queued': 'queued',
             'running': 'running',
             'in_progress': 'running',
-            'succeeded': 'succeeded',
-            'completed': 'succeeded',
+            **dict.fromkeys(VIDEO_SUCCESS_STATES, 'succeeded'),
             'failed': 'failed',
             'expired': 'failed',
         }
@@ -120,14 +126,14 @@ class VideoPlusResponseService:
             fact.issues.append('UPSTREAM_STATUS_UNKNOWN')
         if state == 'failed':
             fact.failure_reason = status
-        VideoPlusResponseService._usage(body, fact)
+        VideoPlusResponseService._usage(body, fact, native)
         if is_h3:
             usage = dict(body['usage']) if isinstance(body.get('usage'), dict) else {}
             if 'image_count' not in usage and input_image_count is not None:
                 usage['image_count'] = input_image_count
             fact.usage_fact = UsageNormalizationService.h3(usage)
         if state == 'succeeded':
-            if not is_h3 and 'completionTokens' not in fact.usage:
+            if not is_h3 and ('totalTokens' if native else 'completionTokens') not in fact.usage:
                 fact.issues.append('USAGE_MISSING')
             content = body.get('content')
             try:
@@ -142,7 +148,7 @@ class VideoPlusResponseService:
 
     @staticmethod
     def _metadata(body: dict, fact: VideoProviderFact) -> None:
-        for name, pattern in (('resolution', r'(?:[1-9][0-9]{1,4}p|2K)'), ('ratio', r'[1-9][0-9]{0,3}:[1-9][0-9]{0,3}')):
+        for name, pattern in (('resolution', r'(?:[1-9][0-9]{1,4}p|2K|4[kK])'), ('ratio', r'[1-9][0-9]{0,3}:[1-9][0-9]{0,3}')):
             value = body.get(name)
             if isinstance(value, str) and re.fullmatch(pattern, value):
                 fact.actual_parameters[name] = value
@@ -152,9 +158,9 @@ class VideoPlusResponseService:
             fact.actual_parameters['generate_audio'] = body['generate_audio']
 
     @staticmethod
-    def _usage(body: dict, fact: VideoProviderFact) -> None:
+    def _usage(body: dict, fact: VideoProviderFact, native: bool) -> None:
         usage = body.get('usage')
-        fact.usage_fact = UsageNormalizationService.video(usage)
+        fact.usage_fact = UsageNormalizationService.video(usage, native=native)
         if isinstance(usage, dict):
             for source, target in (('completion_tokens', 'completionTokens'), ('total_tokens', 'totalTokens')):
                 value = usage.get(source)

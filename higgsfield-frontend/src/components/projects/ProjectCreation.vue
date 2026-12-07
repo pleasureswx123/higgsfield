@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { IconX, IconHistory } from '@tabler/icons-vue'
 import { ElForm, ElFormItem, ElMessage, } from 'element-plus'
 
-import type { Asset } from '@/api/assets'
+import { supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
+import { useReferencePreparation } from '@/composables/useReferencePreparation'
 import { selectCandidate } from '@/utils/draftReferences'
 import CreationComposer from '@/components/creation/CreationComposer.vue'
 import CreationDestination from '@/components/creation/CreationDestination.vue'
@@ -73,10 +74,12 @@ const {
   loadDrafts,
   openDraft,
   choose,
+  chooseModel,
   setParameter,
   changeKind,
   save,
   clearCompletedInput,
+  startFreshCreation,
 } = useCreationDraft(props.projectId, () => {
   const folder = route.query.folder
   return route.params.id === props.projectId && typeof folder === 'string' && /^[1-9]\d*$/.test(folder)
@@ -93,8 +96,7 @@ watch([() => props.currentFolder, opening], resetImageMethod)
 const imageReferences = computed(() => {
   const images = references.value.filter(item => item.mediaRole !== 'reference_video')
   if (selected.value?.videoReferenceMode?.adaptiveFrameRatio && images.some(item => item.mediaRole === 'first_frame'))
-    if (kind.value === 'image') return images
-  return images.sort((a, b) => Number(b.mediaRole === 'first_frame') - Number(a.mediaRole === 'first_frame'))
+    return images.sort((a, b) => Number(b.mediaRole === 'first_frame') - Number(a.mediaRole === 'first_frame'))
   if (kind.value === 'image') return images
   return images.sort((a, b) => Number(Boolean(a.elementRevisionId)) - Number(Boolean(b.elementRevisionId)))
 })
@@ -119,9 +121,20 @@ watch(draft, () => { if (opening.value) resetMethod() })
 const frameSlots = computed(() => frameRoles.map(role => ({ role, item: references.value.find(item => item.mediaRole === role) })))
 const referenceCheck = useVideoReferenceCheck(() => {
   if (kind.value !== 'video' || !selected.value || !references.value.length) return
-  return { projectId: props.projectId, modelVersionId: selected.value.versionId, references: references.value, taskType: operation.value ? method.value as 'edit' | 'extend' : undefined }
+  return { projectId: props.projectId, modelVersionId: selected.value.versionId, references: references.value,
+    taskType: operation.value ? method.value as 'edit' | 'extend' : undefined,
+    extendDirection: method.value === 'extend' ? (body.value.parameters.extend_direction === 'before' ? 'before' : 'after') : undefined }
+})
+const preparingReferences = useReferencePreparation(() => {
+  if (!selected.value || !references.value.length || opening.value) return
+  return { projectId: props.projectId, modelVersionId: selected.value.versionId, references: references.value,
+    taskType: operation.value ? method.value as 'edit' | 'extend' : undefined,
+    extendDirection: method.value === 'extend' ? (body.value.parameters.extend_direction === 'before' ? 'before' : 'after') : undefined }
 })
 const promptIssue = computed(() => kind.value === 'image' ? imagePromptIssue(promptDocument.value, references.value) : '')
+const needsEditInstructions = computed(() => kind.value === 'video' && operation.value && method.value === 'edit'
+  && videos.value.length > 0 && !promptDocument.value.content.some(paragraph =>
+    paragraph.content.some(node => node.type === 'text' && node.text.trim())))
 const generationBlock = computed(() => promptIssue.value || (imageEdit.value && !references.value.length ? '请选择要编辑的图片' : '') || (frames.value && !frameSlots.value[0]?.item ? '请先选择首帧' : '') || (operation.value && !videos.value.length ? '请添加待处理的视频' : '') || referenceCheck.block.value || generationLocationBlock.value)
 function removeSelected(item: DraftReference) {
   if (draftLocked.value || opening.value || generation.locked.value) return
@@ -154,6 +167,26 @@ async function restoreDraft(id: string) {
   draftsOpen.value = false
   await router.replace({ query: { ...route.query, draft: id } })
 }
+const promptSession = ref(0)
+watch(opening, value => { if (value) promptSession.value++ })
+const startingFresh = ref(false)
+async function startCreation() {
+  if (startingFresh.value || generation.locked.value || generation.generating.value) return
+  startingFresh.value = true
+  try {
+    if (!await startFreshCreation()) return
+    resetMethod()
+    resetImageMethod()
+    promptSession.value++
+    draftsOpen.value = false
+    if (route.query.draft) await router.replace({ query: { ...route.query, draft: undefined } })
+    promptEditor.value?.focus()
+  } finally {
+    startingFresh.value = false
+  }
+}
+const sample = ref(false)
+watch(() => selected.value?.versionId, () => { sample.value = false }, { flush: 'sync' })
 const generation = useGenerationSubmit(() =>
   selected.value &&
   body.value.modelVersionId &&
@@ -163,12 +196,13 @@ const generation = useGenerationSubmit(() =>
         kind: kind.value,
         modelVersionId: body.value.modelVersionId,
         prompt: body.value.prompt,
-        parameters: body.value.parameters,
+        ...(sample.value ? { videoStage: 'sample' as const } : {}),
+        parameters: sample.value ? { ...body.value.parameters, resolution: '480p' } : body.value.parameters,
         references: references.value,
         folderId: body.value.folderId,
         sourceJobId: body.value.sourceJobId,
         ...(elementTarget.target.value ? { targetElementId: elementTarget.target.value.id } : {}),
-        ...(!dirty.value && draft.value
+        ...(!sample.value && !dirty.value && draft.value
           ? { draftId: draft.value.id, draftRevision: draft.value.revision }
           : {}),
       }
@@ -189,27 +223,32 @@ const elementUse = useElementUse(
     references.value = value.references
   },
 )
-function useAsset(asset: Asset, targetKind: 'image' | 'video', action?: 'edit' | 'extend') {
-  if (draftLocked.value || opening.value || generation.locked.value || asset.mediaType === 'document') return
+const useAsset: UsePreviewAsset = (asset, targetKind, action, fallback) => {
+  if (draftLocked.value || opening.value || generation.locked.value) throw new Error('创作栏正忙，请稍后再试。')
+  const previousVersion = selected.value?.versionId
   changeKind(targetKind)
-  if (kind.value !== targetKind) return
-  if (action && !selected.value?.parametersSchema.properties.omni_reference_task_type) return
-  if (action) switchMethod(action)
-  else if (frames.value) switchMethod('free')
-  const role = asset.mediaType === 'video' ? 'reference_video' : 'reference_image'
-  try {
-    const existing = references.value.find(item => item.mediaRole === role && item.assetVersionId === asset.currentVersionId)
-    if (!action || !existing) references.value = selectCandidate(references.value, { kind: 'asset', id: asset.id, projectId: props.projectId, displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }, role, selected.value, protectedReferenceKeys.value)
-    if (action) {
-      const target = references.value.find(item => item.mediaRole === role && item.assetVersionId === asset.currentVersionId)!
-      references.value = [target, ...references.value.filter(item => item !== target)].map((item, ordinal) => ({ ...item, ordinal }))
+  if (kind.value !== targetKind) throw new Error('暂时无法切换创作方式，请稍后再试。')
+  if (asset.mediaType === 'video') {
+    if (!selected.value || !supportsVideoAsset(selected.value, action)) {
+      if (!fallback || !supportsVideoAsset(fallback, action)) throw new Error('暂无支持此操作的视频模型。')
+      chooseModel(fallback)
+      if (selected.value?.versionId !== fallback.versionId) throw new Error('请先选择支持此操作的视频模型。')
     }
-    ElMessage.success(asset.mediaType === 'video' ? '已添加参考视频，点击生成后才会提交' : '已添加参考图片，点击生成后才会提交')
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : '添加引用失败' }
+    if (selected.value?.versionId !== previousVersion) resetMethod()
+    switchMethod(action ?? 'free')
+  } else if (frames.value) switchMethod('free')
+  const role = asset.mediaType === 'video' ? 'reference_video' : 'reference_image'
+  const existing = references.value.find(item => item.mediaRole === role && item.assetVersionId === asset.currentVersionId)
+  if (!existing) references.value = selectCandidate(references.value, { kind: 'asset', id: asset.id, projectId: props.projectId, displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }, role, selected.value, protectedReferenceKeys.value)
+  if (action) {
+    const target = references.value.find(item => item.mediaRole === role && item.assetVersionId === asset.currentVersionId)!
+    references.value = [target, ...references.value.filter(item => item !== target)].map((item, ordinal) => ({ ...item, ordinal }))
+  }
+  const added = action ? '已选为原片' : asset.mediaType === 'video' ? '已添加参考视频' : '已添加参考图片'
+  ElMessage.success(added + '，点击生成后才会提交')
 }
 defineExpose({
   useAsset,
-  canEditVideo: computed(() => hasMethods.value && !!selected.value?.parametersSchema.properties.omni_reference_task_type),
   canSwitchProject: computed(() => !dirty.value && !draftLocked.value && !opening.value && !generation.locked.value && !elementUse.pending.value),
   useElements: elementUse.useElements,
   using: elementUse.pending,
@@ -233,15 +272,19 @@ watch(() => [latestSubmitted.value, generation.sameAsAccepted.value, draftLocked
   if (!row || row.id !== generation.acceptedId.value || completedInputCleared.has(row.id)
     || generationFeedback(row).tone !== 'success' || !generation.sameAsAccepted.value) return
   // 只清理本次已成功且未再修改的输入，不能覆盖用户正在准备的下一次创作。
-  if (clearCompletedInput()) { resetMethod(); resetImageMethod(); completedInputCleared.add(row.id) }
+  if (!sample.value && clearCompletedInput()) { resetMethod(); resetImageMethod(); completedInputCleared.add(row.id) }
 })
 const generationBusy = computed(() => Boolean(submissionFeedback.value?.busy))
 const buttonLabel = computed(() => generation.submitting.value ? '保存任务…' : generation.checking.value || generation.generating.value ? '检查参数…' : submissionFeedback.value?.label)
 async function checkGeneration() {
   if (generationBlock.value || draftLocked.value || generationBusy.value || generation.sameAsAccepted.value) return
+  if (needsEditInstructions.value) {
+    promptEditor.value?.focus()
+    return
+  }
   if (elementTarget.requested.value && (!elementTarget.target.value || kind.value !== 'image'))
     return
-  if (!(await formRef.value?.validate().catch(() => false)) || draftLocked.value || generationBlock.value) return
+  if (!(await formRef.value?.validate().catch(() => false)) || draftLocked.value || generationBlock.value || needsEditInstructions.value) return
   if (props.currentFolder) folderId.value = props.currentFolder
   await generation.generate()
 }
@@ -287,21 +330,22 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" @submit.prevent>
     <ElFormItem prop="prompt">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
-      :generation-block="generationBlock" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" :parameters="body.parameters" :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+      :needs-source-video="Boolean(operation && !videos.length)" @source-video="anchor => referencePicker?.show('asset', anchor, 'reference_video')"
+      :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
       @kind="changeKind" @model="choose" @parameter="setParameter" @reference="(source, anchor) => referencePicker?.show(source, anchor)"
       @generate="checkGeneration">
       <template #prompt>
-        <ComposerPrompt :image-edit="imageEdit" :key="hasMethods ? method : kind" ref="promptEditor" v-model="promptDocument" :references="references" :project-id="projectId" :model="inputModel"
-          :context="kind" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+        <ComposerPrompt :video-action="operation ? (method === 'edit' ? 'edit' : body.parameters.extend_direction === 'before' ? 'before' : 'after') : undefined" :image-edit="imageEdit" :key="hasMethods ? method : kind" ref="promptEditor" v-model="promptDocument" :references="references" :project-id="projectId" :model="inputModel"
+          :context="[kind, promptSession].join('-')" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
           @apply="value => { promptDocument = value.prompt; references = value.references }" />
         <p v-if="promptIssue" role="alert">{{ promptIssue }}</p>
       </template>
       <template #history>
         <button type="button" class="creation-history-toggle" title="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen"><IconHistory :size="16" /></button>
       </template>
-      <template v-if="imageEdit || frames || imageReferences.length || videos.length || operation" #images>
+      <template v-if="imageEdit || frames || operation || imageReferences.length || videos.length" #images>
         <template v-if="frames">
           <template v-for="({ role, item }, index) in frameSlots" :key="role">
             <span v-if="index" aria-hidden="true" class="frame-direction">→</span>
@@ -314,10 +358,12 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-else v-for="(item, index) in imageReferences" :label="imageEdit ? '图 ' + (index + 1) : undefined" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
         <button v-if="imageEdit && references.length < Math.min(imageRole?.maxCount ?? 0, selected?.referenceRules.maxTotal ?? 0)" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_image')">{{ references.length ? '＋ 添加参考图' : '＋ 选择要编辑的图片' }}</button>
         <template v-if="!frames">
-          <button v-if="operation && !videos.length" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_video')">{{ method === 'edit' ? '选择待编辑原片' : '选择待延长原片' }}</button>
+          <button v-if="operation && !videos.length" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value || generationBusy" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_video')">
+            <span aria-hidden="true">＋</span>{{ method === 'edit' ? '待编辑原片' : '待延长原片' }}
+          </button>
           <SelectedReference v-for="(video, index) in videos" :key="video.referenceKey" :item="video" :project-id="projectId" video
             :label="(operation && index === 0 ? '原片 · ' : '') + '视频 ' + (index + 1) + (referenceCheck.durations.value[video.assetVersionId] ? ' · ' + Number(referenceCheck.durations.value[video.assetVersionId]) + ' 秒' : '')"
-            :video-summary="'已选视频 ' + videos.length + '/' + (selected?.referenceRules.roles.reference_video?.maxCount ?? videos.length) + referenceCheck.videoDuration.value"
+            :video-summary="'已选视频 ' + videos.length + '/' + (selected?.videoReferenceMode?.maxReferenceVideos ?? selected?.referenceRules.roles.reference_video?.maxCount ?? videos.length) + referenceCheck.videoDuration.value"
             :can-move-earlier="index > 0" :disabled="editingLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(video.referenceKey)"
             @move-earlier="moveVideo(index, -1)" @remove="removeSelected(video)" />
         </template>
@@ -327,6 +373,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     </ElFormItem>
     </ElForm>
     <div class="composer-notices">
+    <p v-if="preparingReferences && !generationBusy" class="compact-notice" role="status">正在准备参考素材，尺寸或格式会按需适配。你可以继续编辑。</p>
     <p v-if="referenceCheck.error.value" class="compact-notice project-error" role="alert">
       {{ referenceCheck.error.value }} <button type="button" @click="referenceCheck.retry">重新检查</button>
     </p>
@@ -345,6 +392,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     </div>
     <div v-show="draftsOpen" id="creation-parameter-history" class="creation-expanded">
 
+    <Button variant="outline" :disabled="startingFresh || draftLocked || opening || generation.locked.value || generation.generating.value" @click="startCreation">开始新创作</Button>
     <section
       v-if="elementTarget.requested.value"
       class="creation-element-target"
@@ -411,7 +459,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <p v-if="opening" role="status">正在载入创作参数…</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     </div>
-    <DraftReferences :required-media-type="frames ? 'image' : undefined" :key="hasMethods ? method : kind" ref="referencePicker" picker-only link-prompt @element-select="(candidate, role) => promptEditor?.insert(candidate, role)" @uploaded="emit('assetsChanged', [body.folderId ?? null])" @picker-open="pickerOpen = $event"
+    <DraftReferences :required-media-type="frames || kind === 'image' ? 'image' : undefined" :key="hasMethods ? method : kind" ref="referencePicker" picker-only link-prompt @element-select="(candidate, role) => promptEditor?.insert(candidate, role)" @uploaded="emit('assetsChanged', [body.folderId ?? null])" @picker-open="pickerOpen = $event"
       :folder-id="body.folderId ?? null" v-model="references" :project-id="projectId"
       :disabled="draftLocked || opening || generation.locked.value" :protected-keys="protectedReferenceKeys" :model="inputModel" />
 
@@ -459,13 +507,23 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 .compact-notice button { border:0; background:transparent; color:var(--muted-foreground); cursor:pointer; margin-left:10px; text-decoration:underline; }
 .compact-notice { margin:6px 12px; font-size:12px; color:var(--muted-foreground); }
 /* 不使用 transform 居中，避免后代固定弹层被限制在创作栏内。 */
-.creation-dock { position:fixed; z-index:20; bottom:50px; left:260px; right:0; width:min(920px, calc(100vw - 330px)); margin:0 auto !important; overflow:visible; }
+.creation-dock { position:sticky; z-index:20; bottom:50px; width:min(100%, 1000px); margin:16px auto 0 !important; overflow:visible; }
 /* 提示不参与底部定位计算，避免模型加载或类型切换时整栏上下跳动。 */
 .creation-dock .composer-notices { position:absolute; top:100%; left:0; right:0; overflow:visible; }
 .creation-expanded { max-height:55vh; overflow:auto; padding:12px; margin-bottom:8px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); }
 .creation-dock .creation-expanded { position:absolute; bottom:100%; left:0; right:0; box-shadow:0 -12px 40px #0002; }
 .creation-dock .generation-submit { position:absolute; bottom:100%; left:0; right:0; max-height:50vh; overflow:auto; }
-@media(max-width:800px) { .creation-dock { left:0; width:calc(100vw - 28px); bottom:50px; } }
+.creation-dock :deep(.creation-composer-bar) {
+  padding:4px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:24px;
+  box-shadow:0 2px 5px rgb(0 0 0 / 9%), 0 6px 18px rgb(0 0 0 / 13%);
+}
+:root.dark .creation-dock :deep(.creation-composer-bar) {
+  border-top-color:color-mix(in srgb, var(--border), white 14%);
+  box-shadow:0 2px 5px rgb(0 0 0 / 24%), 0 6px 18px rgb(0 0 0 / 34%);
+}
 
 .creation-element-target {
   padding: 16px;

@@ -99,7 +99,7 @@ class OutputReadTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(handles[-1].closed)
 
     async def test_archive_action_requires_permission_failure_and_live_source(self):
-        await apply_migrations(self.engine, '20261027_35_provider_calls.py', '20261027_37_provider_responses.py')
+        await apply_migrations(self.engine, '20261027_35_provider_calls.py', '20261204_104_reference_preparation.py', '20261027_37_provider_responses.py')
         async with self.sessions() as db:
             await db.execute(text("UPDATE hf_project_member SET role_id=(SELECT role_id FROM hf_project_role WHERE code='producer') WHERE user_id=1"))
             await db.execute(text("UPDATE hf_generated_output SET archive_state='3'"))

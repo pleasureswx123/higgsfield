@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
-import { generationElapsed, generationFeedback } from '@/utils/generationFeedback'
+import { generationElapsed, generationFeedback, generationStage } from '@/utils/generationFeedback'
 const feedbackNow = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet'
-import { IconRefresh, IconPhoto, IconVideo } from '@tabler/icons-vue'
+import { IconLoader2, IconRefresh, IconPhoto, IconVideo } from '@tabler/icons-vue'
 import GenerationCardMedia from './GenerationCardMedia.vue'
 import { computed, ref, watch } from 'vue'
 import Button from '@/components/ui/Button.vue'
 import { useGenerationDetail } from '@/composables/useGenerationDetail'
 import { formatProjectDate } from '@/utils/projects'
+import SampleFinalControls from './SampleFinalControls.vue'
 import GenerationBilling from './GenerationBilling.vue'
 import GenerationOutputMetadata from './GenerationOutputMetadata.vue'
+import GenerationTimingSummary from './GenerationTimingSummary.vue'
 import GenerationExecution from './GenerationExecution.vue'
 import { archiveProgressText } from '@/utils/archiveProgress'
 
+const heading = ref<HTMLElement>()
+function focusHeading(event: Event) {
+  if (!heading.value) return
+  event.preventDefault()
+  heading.value.focus({ preventScroll: true })
+}
 const executionPanel = ref<HTMLDetailsElement>()
 function showExecution() {
   if (!executionPanel.value) return
@@ -21,6 +29,7 @@ function showExecution() {
   executionPanel.value.querySelector('summary')?.focus()
   executionPanel.value.scrollIntoView({ block: 'start' })
 }
+const playFinal = ref<string>()
 const identity = defineModel<string | undefined>()
 function closeDetail() {
   identity.value = undefined
@@ -74,6 +83,13 @@ async function copyPrompt() {
 const taskFeedback = computed(() => detail.value ? generationFeedback(detail.value, feedbackNow.value) : undefined)
 const summaryStatus = computed(() => taskFeedback.value?.label || '生成详情')
 const previewPending = computed(() => mediaLoading.value || Boolean(chosenOutput.value?.previewUrl && !mediaUrl.value && !mediaError.value))
+const activePollCount = computed(() => {
+  const task = detail.value
+  const poll = task?.execution?.pollSummary
+  if (task?.kind !== 'video' || task.orchestrationState !== 'running' || generationStage(task) !== 2 ||
+      task.upstreamState === 'succeeded' || poll?.resultAt || chosenOutput.value || task.outputsVisibility === 'hidden') return 0
+  return poll?.count ?? 0
+})
 const archive = {
   not_started: '待归档',
   archiving: '归档中',
@@ -104,9 +120,9 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
 </script>
 <template>
   <Sheet :open="!!identity" @update:open="value => { if (!value) closeDetail() }">
-    <SheetContent side="right" class="generation-detail-sheet" close-label="关闭生成详情">
-      <header class="detail-heading">
-        <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ summaryStatus }}<span v-if="detail"> · 任务 {{ detail.id }} · {{ generationElapsed(detail, feedbackNow) || formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
+    <SheetContent side="right" class="generation-detail-sheet" close-label="关闭生成详情" @open-auto-focus="focusHeading">
+      <header ref="heading" tabindex="-1" class="detail-heading outline-none">
+        <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ detail?.videoStage === 'sample' ? '480p 样片 · ' : detail?.videoStage === 'final' ? '正式视频 · ' : '' }}{{ summaryStatus }}<span v-if="detail"> · 任务 {{ detail.id }} · {{ generationElapsed(detail, feedbackNow) || formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
         <Button variant="ghost" class="detail-refresh" aria-label="刷新详情" title="刷新详情" :disabled="loading" @click="refresh"><IconRefresh :size="17" /></Button>
       </header>
       <div class="detail-scroll">
@@ -117,10 +133,13 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           <Button v-if="detail.execution" variant="ghost" @click="showExecution">查看执行过程与调用详情</Button>
           <div class="result-preview">
             <img v-if="mediaUrl && mediaKind === 'image'" :src="mediaUrl" alt="生成结果预览" />
-            <video v-else-if="mediaUrl && mediaKind === 'video'" :src="mediaUrl" controls preload="metadata" />
+            <video v-else-if="mediaUrl && mediaKind === 'video'" :src="mediaUrl" :autoplay="playFinal === detail.id" controls preload="metadata" />
             <pre v-else-if="chosenOutput?.kind === 'text'">{{ chosenOutput.text }}</pre>
-            <div v-else class="preview-empty"><IconVideo v-if="detail.kind === 'video'" :size="32" /><IconPhoto v-else :size="32" /><strong>{{ previewPending ? '正在加载结果…' : summaryStatus }}</strong><span>{{ detail.outputsVisibility === 'hidden' ? '当前没有查看输出内容的权限' : previewPending ? '正在读取已归档文件，请稍候。' : chosenOutput ? '暂时无法预览此结果' : '暂无生成结果' }}</span></div>
+            <div v-else class="preview-empty"><IconLoader2 v-if="previewPending || taskFeedback?.spinning" class="preview-spinner" :size="32" aria-hidden="true" /><IconVideo v-else-if="detail.kind === 'video'" :size="32" /><IconPhoto v-else :size="32" /><strong>{{ previewPending ? '正在加载结果…' : activePollCount ? '正在查询视频生成进度' : summaryStatus }}</strong><span v-if="activePollCount">已自动查询 {{ activePollCount }} 次</span><span v-else>{{ detail.outputsVisibility === 'hidden' ? '当前没有查看输出内容的权限' : previewPending ? '正在读取已归档文件，请稍候。' : chosenOutput ? '暂时无法预览此结果' : taskFeedback?.spinning ? '结果就绪后将在这里显示' : '暂无生成结果' }}</span></div>
           </div>
+          <SampleFinalControls v-if="detail.videoStage === 'sample' && chosenOutput?.previewUrl"
+            :can-generate="detail.allowedActions.includes('generation:copy-input')"
+            :key="detail.id" :sample="detail" @accepted="identity = $event" @play="version => { const final = detail?.sampleFinals?.find(item => item.assetVersionId === version); if (final) { playFinal = final.id; identity = final.id } }" />
           <p v-if="mediaError" class="project-error" role="alert">{{ mediaError }} <Button v-if="chosenOutput?.previewUrl" variant="ghost" :disabled="mediaLoading" @click="media(chosenOutput)">重新加载</Button></p>
           <p v-if="chosenOutput?.archiveState === 'archiving' && archiveProgressText(chosenOutput.archiveProgress)" class="muted" role="status">{{ archiveProgressText(chosenOutput.archiveProgress) }}</p>
           <div v-if="detail.outputs.length > 1" class="output-selector" aria-label="选择生成结果">
@@ -141,9 +160,10 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           <p v-if="chosenOutput?.destinationIssue" class="muted">生成结果已保留，但未能加入原素材目录。</p>
           <p v-if="chosenOutput?.file?.state === 'unavailable'" class="muted">文件当前不可用</p>
           <GenerationOutputMetadata v-if="chosenOutput" :output="chosenOutput" hide-work-status />
-          <details v-if="detail.execution" ref="executionPanel" class="detail-section">
+          <GenerationTimingSummary :detail="detail" :now="feedbackNow" />
+          <details v-if="detail.execution" ref="executionPanel" class="detail-section execution-section">
             <summary>执行过程与调用详情</summary>
-            <GenerationExecution :execution="detail.execution" />
+            <GenerationExecution :execution="detail.execution" :outputs="detail.outputs" />
           </details>
           <details v-if="detail.kind !== 'chat'" class="detail-section" @toggle="event => { if ((event.target as HTMLDetailsElement).open && !input && !inputLoading) readInput() }">
             <summary>提示词与参数</summary>
@@ -166,17 +186,22 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
   </Sheet>
 </template>
 <style scoped>
-:global(.generation-detail-sheet.generation-detail-sheet) { width:min(680px, 100vw); max-width:none; padding:0; display:flex; flex-direction:column; gap:0; background:var(--background); color:var(--foreground); }
+:global(.generation-detail-sheet.generation-detail-sheet) { font-size:13px; width:min(680px, 100vw); max-width:none; padding:0; display:flex; flex-direction:column; gap:0; background:var(--background); color:var(--foreground); }
 :global(.generation-detail-sheet > button) { top:32px; right:20px; width:32px; height:32px; display:grid; place-items:center; border:0; background:transparent; }
 .detail-heading { display:flex; align-items:center; justify-content:space-between; padding:24px 56px 20px 24px; border-bottom:1px solid var(--border); }
-.detail-heading :deep(h2) { font-size:18px; margin:0 0 6px; }
+.detail-heading :deep(h2) { font-size:13px; margin:0 0 6px; }
 .detail-heading :deep(p) { font-size:12px; color:var(--muted-foreground); margin:0; }
 .detail-refresh { width:32px; padding:0; }
+.detail-scroll :deep(button) { font-size:12px; }
+.detail-scroll :deep(.output-metadata) { font-size:12px; line-height:1.6; }
 .detail-scroll { flex:1; min-height:0; overflow-y:auto; padding:24px; }
 .result-preview { display:flex; align-items:center; justify-content:center; min-height:260px; border-radius:12px; overflow:hidden; background:var(--surface-raised); }
 .result-preview img,.result-preview video { display:block; width:100%; max-height:52vh; object-fit:contain; }
 .preview-empty { display:flex; flex-direction:column; align-items:center; gap:12px; padding:40px; color:var(--muted-foreground); font-size:12px; }
-.preview-empty strong { color:var(--foreground); font-size:14px; }
+.preview-spinner { color:var(--primary); }
+@media (prefers-reduced-motion:no-preference) { .preview-spinner { animation:preview-spin 1s linear infinite; } }
+@keyframes preview-spin { to { transform:rotate(360deg); } }
+.preview-empty strong { color:var(--foreground); font-size:13px; }
 .record-diagnostic { padding:12px; border:1px solid var(--border); border-radius:8px; font-size:12px; }
 .result-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:16px; }
 .detail-section { border-top:1px solid var(--border); padding:18px 0; margin-top:12px; font-size:12px; }
@@ -189,4 +214,9 @@ summary { cursor:pointer; font-size:13px; font-weight:500; }
 .output-thumbnail :deep(.generation-card-media) { width:100%; height:100%; margin:0; }
 .output-thumbnail button { position:absolute; inset:0; border:0; background:transparent; cursor:pointer; }
 .output-thumbnail button span { position:absolute; bottom:2px; right:3px; font-size:11px; background:var(--surface); color:var(--foreground); padding:1px 4px; border-radius:4px; }
+.execution-section { padding:6px 0; }
+.execution-section > summary { display:flex; align-items:center; justify-content:space-between; min-height:36px; list-style:none; font-size:13px; font-weight:600; }
+.execution-section > summary::-webkit-details-marker { display:none; }
+.execution-section > summary::after { content:''; width:7px; height:7px; margin-right:7px; border:solid var(--muted-foreground); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); }
+.execution-section[open] > summary::after { transform:rotate(45deg); }
 </style>

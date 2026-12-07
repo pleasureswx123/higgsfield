@@ -106,7 +106,7 @@ class PlatformRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await route_tests.GenerationRouteTests.asyncSetUp(self)
-        await apply_migrations(self.engine, '20261027_35_provider_calls.py')
+        await apply_migrations(self.engine, '20261027_35_provider_calls.py', '20261204_104_reference_preparation.py')
         spec = importlib.util.spec_from_file_location('platform_migration',
             Path(__file__).resolve().parents[1] / 'alembic/versions/20261102_86_platform_model_routing.py')
         migration = importlib.util.module_from_spec(spec)

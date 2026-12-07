@@ -2,6 +2,8 @@
 
 import os
 
+from module_higgsfield.entity.vo.provider_media_policy_vo import DirectUploadPolicy
+
 MAX_UPLOAD_IMAGE_BYTES = 20_000_000
 MAX_IMAGE_REFERENCES = 16
 MAX_IMAGE_URL_LENGTH = 20_971_520
@@ -21,10 +23,7 @@ def validate_image_references(media: list[dict], *, temporary_upload: bool = Fal
         size = int(item['byteSize'])
         if size <= 0:
             raise ValueError('参考图文件为空')
-        if temporary_upload:
-            if size > MAX_UPLOAD_IMAGE_BYTES:
-                raise ValueError('参考图超过供应商单张上传上限 20 MB，请缩小图片')
-        else:
+        if not temporary_upload:
             # 旧接口使用内联地址，其长度包含前缀和 Base64 填充。
             encoded_length = len(f'data:{mime};base64,') + 4 * ((size + 2) // 3)
             if encoded_length > MAX_IMAGE_URL_LENGTH:
@@ -34,3 +33,11 @@ def validate_image_references(media: list[dict], *, temporary_upload: bool = Fal
             raise ValueError(f'参考图超出本部署设置的单图上限（{single_limit} 字节），请缩小图片')
         if total_limit and total > int(total_limit):
             raise ValueError(f'参考图超出本部署设置的合计上限（{total_limit} 字节），请减少图片或缩小图片')
+
+
+def image_edit_upload_policy(limit=MAX_UPLOAD_IMAGE_BYTES):
+    return DirectUploadPolicy(
+        roles=['reference_image'],
+        mimeLimits=dict.fromkeys(IMAGE_MIME_TYPES, min(limit, 49_999_999)), requiredSeconds=60,
+        evidenceRef='GPT Image 2 编辑输入单图小于 50 MB，当前网关默认上传上限 20 MB',
+    )

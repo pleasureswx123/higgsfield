@@ -8,7 +8,8 @@ from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
 from module_higgsfield.service.generation_policy_service import GenerationPolicyService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
-from module_higgsfield.service.video_reference_padding import reference_mode_policy
+from module_higgsfield.service.gateway_image_test import BASE
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25, reference_mode_policy
 
 
 class ModelCatalogService:
@@ -48,6 +49,9 @@ class ModelCatalogService:
             grouped.setdefault(variant.model_version_id, []).append(
                 {'id': str(variant.variant_id), 'dimensions': variant.dimensions}
             )
+        sample_connections = await ModelCatalogDao.sample_connections(db, {
+            model.connection_id for model, version in rows if model.kind == 'video' and version.gateway_alias in SEEDANCE_25
+        }, BASE)
         values = []
         for model, version in rows:
             config = cls.capability(version)
@@ -61,6 +65,7 @@ class ModelCatalogService:
                     'parametersSchema': config.parameters_schema.model_dump(by_alias=True),
                     'referenceRules': config.reference_rules.model_dump(by_alias=True),
                     'defaultParameters': config.default_parameters,
+                    'supportsVideoSample': version.gateway_alias in SEEDANCE_25 and model.connection_id in sample_connections,
                     'videoReferenceMode': reference_mode_policy(version.gateway_alias, config.reference_rules) if model.kind == 'video' else None,
                     'availableVariants': grouped.get(version.model_version_id, []),
                     'availability': cls.availability(project, config, runtime_ready),

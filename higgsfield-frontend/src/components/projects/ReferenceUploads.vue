@@ -4,11 +4,12 @@ import { ElMessage } from 'element-plus'
 import { IconCloudUpload } from '@tabler/icons-vue'
 import Button from '@/components/ui/Button.vue'
 import { useReferenceUploads } from '@/composables/useReferenceUploads'
-const props = defineProps<{ projectId: string; folderId: string | null; disabled: boolean; compact?: boolean; requiredMediaType?: 'image' | 'video' }>()
-const emit = defineEmits<{ uploaded: [] }>()
+import type { Asset } from '@/api/assets'
+const props = defineProps<{ projectId: string; folderId: string | null; disabled: boolean; compact?: boolean; useAs?: string; single?: boolean; requiredMediaType?: 'image' | 'video' }>()
+const emit = defineEmits<{ uploaded: [asset?: Asset] }>()
 const input = ref<HTMLInputElement>()
 const { items, running, checking, error, enqueue, pause, retry } = useReferenceUploads(
-  props.projectId, () => props.folderId, () => props.disabled, () => emit('uploaded'),
+  props.projectId, () => props.folderId, () => props.disabled, asset => emit('uploaded', asset),
 )
 function choose(event: Event) {
   const control = event.target as HTMLInputElement
@@ -21,16 +22,16 @@ function choose(event: Event) {
   void enqueue(files)
   control.value = ''
 }
-const stages = { queued: '等待上传', hashing: '计算校验值', uploading: '上传中', verifying: '校验并归档', binding: '绑定素材', done: '已上传，可从下方加入引用', paused: '已暂停', failed: '上传失败' }
+const stages = { queued: '等待上传', hashing: '计算校验值', uploading: '上传中', verifying: '校验并归档', binding: '绑定素材', done: '已保存到项目', paused: '已暂停', failed: '上传失败' }
 defineExpose({ pause })
 </script>
 <template>
   <section :class="['reference-upload', { 'reference-upload--compact': compact }]" aria-label="上传参考素材">
     <div class="reference-upload-heading">
-      <Button class="reference-upload-card" variant="outline" :disabled="disabled || checking" aria-label="从电脑上传图片 / 视频" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : '上传素材' }}</span></Button>
+      <Button class="reference-upload-card" variant="outline" :disabled="disabled || checking" :aria-label="useAs || '从电脑上传图片 / 视频'" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : useAs || '上传素材' }}</span></Button>
       <span v-if="!compact" class="muted">保存到{{ folderId ? `当前草稿目录 #${folderId}` : '项目根目录' }}</span>
       <Button v-if="running" variant="ghost" @click="pause">暂停上传</Button>
-      <input ref="input" type="file" :accept="requiredMediaType ? `${requiredMediaType}/*` : 'image/*,video/*'" multiple hidden aria-label="上传参考图片或视频" @change="choose" />
+      <input ref="input" type="file" :accept="requiredMediaType ? `${requiredMediaType}/*` : 'image/*,video/*'" :multiple="!single" hidden aria-label="上传参考图片或视频" @change="choose" />
     </div>
     <p v-if="error" class="project-error" role="alert">{{ error }}</p>
     <ul v-if="items.length" class="reference-upload-list">

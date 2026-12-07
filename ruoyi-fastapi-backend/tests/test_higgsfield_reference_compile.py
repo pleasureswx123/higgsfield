@@ -128,6 +128,15 @@ class ReferenceResolveTests(unittest.IsolatedAsyncioTestCase):
         compiled = await self.resolve(value, roles={'reference_image': ['image'], 'reference_person': ['image']})
         self.assertEqual(compiled['media'][0]['mediaRole'], 'reference_image')
 
+    async def test_virtual_frame_keeps_role_and_uses_model_registration_capability(self):
+        for role in ('first_frame', 'last_frame'):
+            value = self.input(mediaRole=role)
+            registered = await self.resolve(value, roles={role: ['image'], 'reference_person': ['image']})
+            self.assertEqual(registered['media'][0]['mediaRole'], role)
+            self.assertIs(registered['media'][0]['virtualPortrait'], True)
+            ordinary = await self.resolve(value, roles={role: ['image']})
+            self.assertNotIn('virtualPortrait', ordinary['media'][0])
+
     async def test_revoked_permission_and_forged_revision_media(self):
         await references.ReferenceTests.use_member(self)
         async with self.sessions() as db:

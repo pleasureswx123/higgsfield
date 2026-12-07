@@ -11,8 +11,15 @@ export const videoModels = [
   { alias: 'mm-h3', code: 'mm-h3', kind: 'video', name: 'H3 · 国际站', market: 'eva', resolutions: ['2K'] },
 ]
 
-export function findVideoModel(code) {
-  return videoModels.find(model => model.code === code || model.alias === code)
+export function gatewaySeedance25(alias) {
+  return ['mm-eva-sd-2.5', 'mm-nova-sd-2.5'].includes(alias)
+}
+
+export function findVideoModel(code, native = false) {
+  const preset = videoModels.find(model => model.code === code || model.alias === code)
+  if (native && gatewaySeedance25(preset?.alias))
+    return { ...preset, resolutions: [...preset.resolutions, '4k'] }
+  return preset
 }
 
 /** SD 单价保留人民币基准，通过计价基数精确表达除以 6.69，不提前舍入美元。 */
@@ -36,7 +43,7 @@ export function sdPriceItems(alias, resolution, hasVideo) {
     formulaTemplate: 'linear', quantityFrom: '0', quantityTo: null, freeReason: null }]
 }
 
-export function sdCapabilities(model) {
+export function sdCapabilities(model, native = false) {
   const resolution = { type: 'string', enum: model.resolutions }
   const result = {
     variantDimensions: { resolution, has_video_input: { type: 'boolean' } },
@@ -56,6 +63,20 @@ export function sdCapabilities(model) {
     defaultParameters: { resolution: '720p', duration: 5, ratio: '16:9', generate_audio: true, bitrate_mode: 'standard' },
     presentation: { aliases: [model.alias], family: 'SD', market: model.market === 'eva' ? 'overseas' : 'domestic',
       tier: model.alias.endsWith('-fast') ? 'fast' : 'standard', releaseLabel: '视频接入 v1' }, estimatePolicy: null,
+  }
+  if (native) {
+    if (gatewaySeedance25(model.alias)) {
+      result.referenceRules.roles.reference_image.maxCount = 30
+      result.referenceRules.roles.reference_video.maxCount = 10
+      result.referenceRules.maxTotal = 50
+    }
+    result.parametersSchema.properties.duration.enum = [-1, ...Array.from({ length: 27 }, (_, i) => i + 4)]
+    result.parametersSchema.properties.omni_reference_task_type = { type: 'string', enum: ['edit', 'extend'] }
+    result.parametersSchema.properties.extend_direction = { type: 'string', enum: ['before', 'after'] }
+    if (gatewaySeedance25(model.alias)) result.referenceRules.roles.reference_person.maxCount = 30
+    else delete result.referenceRules.roles.reference_person
+    result.referenceRules.roles.last_frame = { mediaTypes: ['image'], maxCount: 1 }
+    return result
   }
   if (model.alias === 'mm-eva-sd-2.5') {
     result.referenceRules.maxTotal = 50
@@ -84,7 +105,14 @@ export function sdCapabilities(model) {
 }
 
 /** 编辑报价使用十进制文本；汇率乘百万后为整数，避免先舍入美元单价。 */
-export function editedVideoItems(alias, dimensions, form) {
+export function editedVideoItems(alias, dimensions, form, native = false) {
+  if (native) {
+    const row = form.videoPrices.find(item => item.resolution === dimensions.resolution)
+    if (!row) throw new Error('缺少此分辨率的供应商报价')
+    return [{ itemCode: 'video_tokens', unit: 'token', unitQuantity: '1000000',
+      unitPrice: dimensions.has_video_input ? row.withVideo : row.withoutVideo,
+      formulaTemplate: 'linear', quantityFrom: '0', quantityTo: null, freeReason: null }]
+  }
   const positive = value => {
     const text = String(value).trim()
     if (!/^(0|[1-9]\d{0,7})(\.\d{1,10})?$/.test(text) || !/[1-9]/.test(text)) throw new Error('价格须为大于零的数字，最多 10 位小数')
@@ -106,4 +134,21 @@ export function editedVideoItems(alias, dimensions, form) {
   items[0].unitPrice = positive(dimensions.has_video_input ? row.withVideo : row.withoutVideo)
   items[0].unitQuantity = quantity
   return items
+}
+
+/** 按新网关目录的美元总 Token 报价匹配已开放规格。 */
+export function gatewayVideoPrices(rules, resolutions) {
+  const includes = (value, expected) => Array.isArray(value) ? value.includes(expected) : value === expected
+  function price(resolution, hasVideo) {
+    const matches = rules.filter(rule => includes(rule.conditions?.resolution, resolution) &&
+      includes(rule.conditions?.has_video_input, hasVideo) && includes(rule.conditions?.model_family, '2-5-260628'))
+    const rule = matches[0]
+    if (matches.length !== 1 || Object.keys(rule.conditions).length !== 3 ||
+        rule.usage_field !== 'total_tokens' || rule.unit !== 'token' || Number(rule.per) !== 1000000 ||
+        Number(rule.free_quantity || 0) !== 0 || !/^(0|[1-9]\d*)(\.\d{1,10})?$/.test(String(rule.price)) || Number(rule.price) <= 0)
+      throw new Error(`无法唯一匹配 ${resolution} 的供应商总 Token 报价，请核对模型目录`)
+    return String(rule.price)
+  }
+  if (!Array.isArray(rules)) throw new Error('供应商未返回视频计费规则')
+  return resolutions.map(resolution => ({ resolution, withVideo: price(resolution, true), withoutVideo: price(resolution, false) }))
 }

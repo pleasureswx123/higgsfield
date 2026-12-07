@@ -21,6 +21,7 @@ test('费用列表和明细隔离迟到结果，页面退出清除金额并重�
       onDeactivated: fn => { hooks.deactivate = fn }, onBeforeUnmount: fn => { hooks.unmount = fn },
     },
     '@/api/studio/billing': {
+      getTeamBalance: async () => ({ data: { visible: true, amount: '0', currency: 'USD' } }),
       listBillingConsumers: async () => ({ data: [] }),
       getBillingSummary: (params, signal) => new Promise(resolve => summaries.push({ params, signal, resolve })),
       listBillingEvents: (params, signal) => new Promise((resolve, reject) => lists.push({ params, signal, resolve, reject })),
@@ -61,7 +62,9 @@ test('费用列表和明细隔离迟到结果，页面退出清除金额并重�
   await unpriced
   assert.equal(state.detail.value.amount, null)
   assert.equal(state.detail.value.state, 'unpriced')
+  assert.equal(state.balance.value.amount, '0')
   hooks.deactivate()
+  assert.equal(state.balance.value, undefined)
   assert.equal(state.rows.value.length, 0)
   assert.equal(state.detail.value, undefined)
   hooks.activate()

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import ipaddress
 import os
+import re
 import socket
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -39,6 +40,12 @@ class OutputDownloadPolicy:
             raise ValueError('分段下载并发必须为1至4')
 
 
+class UnconfirmedDownloadHost(ValueError):
+    def __init__(self, host: str):
+        self.host = host
+        super().__init__('媒体下载域名待确认')
+
+
 class OutputDownloadService:
     def __init__(self, storage: StorageService, policy: OutputDownloadPolicy) -> None:
         if policy.local_test and (
@@ -50,7 +57,7 @@ class OutputDownloadService:
     async def target(self, source_url: str) -> tuple[httpx.URL, str, str]:
         parsed = urlsplit(source_url)
         if (
-            parsed.hostname not in self.policy.allowed_hosts
+            not parsed.hostname
             or parsed.username
             or parsed.password
             or parsed.fragment
@@ -61,6 +68,11 @@ class OutputDownloadService:
         port = parsed.port or (HTTPS_PORT if parsed.scheme == 'https' else 80)
         if port not in self.policy.allowed_ports:
             raise ValueError('媒体下载端口未授权')
+        if parsed.hostname not in self.policy.allowed_hosts:
+            host = parsed.hostname
+            if len(host) <= 253 and re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}', host):
+                raise UnconfirmedDownloadHost(host)
+            raise ValueError('媒体下载主机未授权')
         addresses = await asyncio.get_running_loop().getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
         ips = {ipaddress.ip_address(item[4][0]) for item in addresses}
         if not ips or any(not (ip.is_global or (self.policy.local_test and ip.is_loopback)) for ip in ips):

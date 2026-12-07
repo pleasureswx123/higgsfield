@@ -93,11 +93,11 @@ class UsageNormalizationService:
         )
 
     @classmethod
-    def video(cls, task_usage: object) -> UsageFact:
+    def video(cls, task_usage: object, *, native=False) -> UsageFact:
         # completion_tokens代表视频生成Token；total_tokens不重复映射到输入或输出。
         return cls._normalize(
             task_usage,
-            {'completion_tokens': 'video_tokens'},
+            {'total_tokens' if native else 'completion_tokens': 'video_tokens'},
             path='usage',
-            parser='videoplus-video-usage-v1',
+            parser='m-seedance-usage-v1' if native else 'videoplus-video-usage-v1',
         )

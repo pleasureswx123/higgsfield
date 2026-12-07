@@ -6,6 +6,16 @@ const { webcrypto } = require('node:crypto')
 const ts = require('typescript')
 const vue = require('vue')
 
+test('时长提示识别带风格的成片描述，忽略局部镜头与时间点', () => {
+  const source = readFileSync(require('node:path').join(__dirname, '../src/utils/requestedVideoSeconds.ts'), 'utf8')
+  const helpers = {}
+  runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: helpers })
+  assert.equal(helpers.requestedVideoSeconds('创作一段30秒的写实真人短片：在第27秒落座。'), 30)
+  assert.equal(helpers.requestedVideoSeconds('拍摄一段5秒的镜头，然后制作写实真人短片。'), undefined)
+})
+
 function harness(api = {}, confirm = () => true, autoSave = false) {
   const folder = vue.ref(null)
   const auth = vue.reactive({ token: 'one', user: { permissions: [] } })
@@ -76,6 +86,23 @@ function harness(api = {}, confirm = () => true, autoSave = false) {
   state.formRef.value = { validate: async () => true }
   return { state, auth, calls, hooks, folder }
 }
+
+test('标准版草稿可混合添加30张图和10段视频，任一类型超限即提示', () => {
+  const { appendCandidate } = referenceHelpers()
+  const model = { videoReferenceMode: { adaptiveFrameRatio: true, maxReferenceImages: 30 },
+    referenceRules: { maxTotal: 50, roles: {
+      reference_image: { maxCount: 30, mediaTypes: ['image'] },
+      reference_video: { maxCount: 10, mediaTypes: ['video'] },
+    } } }
+  let draft = []
+  const add = (role, id) => appendCandidate(draft, { kind: 'asset', assetVersionIds: [String(id)],
+    allowedMediaRoles: [role] }, role, model)
+  for (let id = 1; id <= 30; id++) draft = add('reference_image', id)
+  for (let id = 31; id <= 40; id++) draft = add('reference_video', id)
+  assert.equal(draft.length, 40)
+  assert.throws(() => add('reference_image', 41), /最多 30 张/)
+  assert.throws(() => add('reference_video', 41), /数量限制/)
+})
 
 test('普通参考图与人物图共享模型目录下发的张数上限', () => {
   const { appendCandidate } = referenceHelpers()
@@ -172,6 +199,33 @@ test('创作参数按类型分页，切换清空旧列表并拒绝迟到响应',
   state.changeKind('image')
   assert.equal(state.drafts.value.length, 0)
   assert.equal(requests.at(-1).params.kind, 'image')
+  hooks.unmount()
+})
+
+test('新视频草稿默认 Eva，打开已有 Nova 草稿及刷新目录时保留原版本', async () => {
+  const video = (versionId, displayName, alias) => ({
+    versionId, displayName, kind: 'video', menuMeta: { aliases: [alias] },
+    parametersSchema: { properties: {} }, defaultParameters: {}, referenceRules: { roles: {}, maxTotal: 0 },
+  })
+  const nova = video('11', 'Seedance 2.5 · 国内版 Nova', 'mm-nova-sd-2.5')
+  const eva = video('12', 'Seedance 2.5 · 国际版 Eva', 'mm-eva-sd-2.5')
+  const { state, hooks } = harness({
+    getModelCatalog: async ({ kind }) => ({ rows: kind === 'video' ? [nova, eva] : [], total: 2 }),
+    getCreationDraft: async () => ({ data: {
+      id: '88', projectId: '9', kind: 'video', revision: '1',
+      body: { modelVersionId: nova.versionId, parameters: {}, prompt: { content: [] } }, references: [],
+    } }),
+  })
+  state.changeKind('video')
+  await new Promise(setImmediate)
+  assert.equal(state.selected.value.versionId, eva.versionId)
+  await state.openDraft('88')
+  assert.equal(state.selected.value.versionId, nova.versionId)
+  assert.equal(state.dirty.value, false)
+  state.newDraft()
+  await new Promise(setImmediate)
+  assert.equal(state.selected.value.versionId, eva.versionId)
+  assert.equal(state.dirty.value, false)
   hooks.unmount()
 })
 
@@ -948,11 +1002,16 @@ test('后台保存期间可继续修改参数，迟到保存不能覆盖新输�
 })
 
 test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿按角色恢复', async () => {
+  const editorHelpers = {}
+  const editorSource = readFileSync(require('node:path').join(__dirname, '../src/utils/promptEditorDocument.ts'), 'utf8')
+  runInNewContext(ts.transpileModule(editorSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: editorHelpers, require: () => promptHelpers() })
   const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useVideoCreationMethod.ts'), 'utf8')
   const exported = {}
   runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { exports: exported, require: () => vue })
+  }).outputText, { exports: exported, require: name => name === 'vue' ? vue : editorHelpers })
   const model = vue.ref({ versionId: '3', videoReferenceMode: { adaptiveFrameRatio: true },
     referenceRules: { roles: { reference_image: { maxCount: 9 }, first_frame: { maxCount: 1 }, last_frame: { maxCount: 1 } } } })
   const references = vue.ref([{ referenceKey: '1', assetVersionId: '10', mediaRole: 'reference_image' }])
@@ -963,12 +1022,21 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
   state.switchMethod('frames')
   assert.equal(references.value.length, 0)
   assert.equal(prompt.value.content[0].content.length, 1)
+  assert.equal(prompt.value.content[0].content[0].text, '镜头推进 ')
   references.value = [{ referenceKey: '1', assetVersionId: '20', mediaRole: 'first_frame' }]
   state.switchMethod('free')
   assert.equal(prompt.value.content[0].content[1].referenceKey, '1')
   assert.equal(references.value[0].assetVersionId, '10')
   state.switchMethod('frames')
   assert.equal(references.value[0].assetVersionId, '20')
+  state.switchMethod('edit')
+  assert.equal(prompt.value.content[0].content.length, 0)
+  prompt.value.content[0].content.push({ type: 'text', text: '把外套改成灰色' })
+  state.switchMethod('extend')
+  assert.equal(prompt.value.content[0].content.length, 0)
+  state.switchMethod('edit')
+  assert.equal(prompt.value.content[0].content[0].text, '把外套改成灰色')
+  state.switchMethod('frames')
   state.reset()
   assert.equal(state.method.value, 'frames')
   state.switchMethod('free')
@@ -1006,4 +1074,33 @@ test('图片方式切换隔离发送素材，恢复固定引用，只保留当�
   model.value = { kind: 'image', versionId: '9', referenceRules: { roles: {} } }
   await vue.nextTick()
   assert.equal(state.imageEdit.value, false)
+})
+
+
+test('开始新创作先保存原稿，保留设置并分离新输入', async () => {
+  const { state, calls, hooks } = harness()
+  await new Promise(setImmediate)
+  state.prompt.value = '镜头缓慢前移'
+  state.parameters.value = { resolution: '1080p' }
+  state.references.value = [{ referenceKey: '1', assetVersionId: '19', mediaRole: 'reference_video', ordinal: 0 }]
+  assert.equal(await state.startFreshCreation(), true)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][3].prompt.content[0].content[0].text, '镜头缓慢前移')
+  assert.equal(calls[0][5][0].assetVersionId, '19')
+  assert.equal(state.draft.value, null)
+  assert.equal(state.prompt.value, '')
+  assert.equal(state.references.value.length, 0)
+  assert.equal(state.parameters.value.resolution, '1080p')
+  hooks.unmount()
+})
+
+test('开始新创作保存失败时保留原稿和提示词', async () => {
+  const { state, hooks } = harness({ saveCreationDraft: async () => { throw new Error('断网') } })
+  await new Promise(setImmediate)
+  state.draft.value = { id: '7', revision: '1' }
+  state.prompt.value = '修改后的镜头'
+  assert.equal(await state.startFreshCreation(), false)
+  assert.equal(state.draft.value.id, '7')
+  assert.equal(state.prompt.value, '修改后的镜头')
+  hooks.unmount()
 })

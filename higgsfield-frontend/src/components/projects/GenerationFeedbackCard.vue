@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
 import { IconLoader2, IconCircleCheck, IconAlertCircle, IconClock } from '@tabler/icons-vue'
 import type { GenerationSummary } from '@/api/generations'
@@ -13,11 +13,18 @@ const elapsed = computed(() => props.row ? generationElapsed(props.row, now.valu
 const stage = computed(() => props.row ? generationStage(props.row) : 0)
 const steps = ['任务已提交', '准备素材', '生成', '保存结果']
 const completed = computed(() => feedback.value?.tone === 'success')
+const collapsed = ref(false)
+watch([() => props.row?.id, completed, () => props.error], ([id, success, error], _, onCleanup) => {
+  collapsed.value = false
+  if (!id || !success || error) return
+  const timer = window.setTimeout(() => { collapsed.value = true }, 6000)
+  onCleanup(() => window.clearTimeout(timer))
+}, { immediate: true })
 const resultLabel = computed(() => props.row?.kind === 'image' ? '查看图片' : props.row?.kind === 'video' ? '查看视频' : '查看结果')
 </script>
 
 <template>
-  <section class="generation-feedback" :data-tone="feedback?.tone" aria-label="本次创作进度">
+  <section v-if="!collapsed" class="generation-feedback" :data-tone="feedback?.tone" aria-label="本次创作进度">
     <div class="feedback-main">
       <IconLoader2 v-if="feedback?.spinning || awaiting" class="feedback-spinner" :size="18" aria-hidden="true" />
       <IconCircleCheck v-else-if="completed" :size="18" aria-hidden="true" />

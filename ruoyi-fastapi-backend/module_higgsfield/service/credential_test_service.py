@@ -54,9 +54,11 @@ class CredentialTestService:
             poll = (metadata.get('videoLatestPoll') or {}).get('response') or {}
             task = poll.get('task', poll) if isinstance(poll, dict) else None
             upstream = task.get('status') if isinstance(task, dict) else None
-            if upstream == 'succeeded':
+            if upstream in ('succeeded', 'completed'):
                 result['progress'] = {'stage': 'archiving', 'message': '视频已生成，正在下载并保存；保存完成后即可启用模型。无需重新测试。'}
-                if metadata.get('videoArchiveIssue'):
+                if metadata.get('videoArchiveIssue') == 'DOWNLOAD_HOST_UNCONFIRMED':
+                    result['progress'] = {'stage': 'archive_retry', 'message': '视频已生成，待确认下载域名。请打开测试详情查看域名。'}
+                elif metadata.get('videoArchiveIssue'):
                     result['progress'] = {'stage': 'archive_retry', 'message': '视频已生成，但下载保存暂未完成，后台会单独重试归档，不会重新生成或重复收费。'}
         return result
 

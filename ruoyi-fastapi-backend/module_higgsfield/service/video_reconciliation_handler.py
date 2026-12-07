@@ -26,6 +26,8 @@ class VideoReconciliationHandler:
                 and evidence and evidence.job_id == job.job_id
             ):
                 saved = {
+                    'sample_flow': bool(job.input_snapshot.get('videoStage')),
+                    'native': call.request_metadata.get('nativeVideo', False),
                     'call_id': call.call_id, 'job_id': job.job_id,
                     'evidence_id': evidence.response_evidence_id, 'http_status': evidence.http_status,
                     'files': {key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')},
@@ -35,7 +37,7 @@ class VideoReconciliationHandler:
             return
         # 文件校验、解密及解析均在数据库事务外执行。
         body = await self.evidence_storage.load(saved['files'], saved['call_id'], saved['job_id'])
-        fact = VideoPlusResponseService.submission(saved['http_status'], body)
+        fact = VideoPlusResponseService.submission(saved['http_status'], body, native=saved['native'], sample_flow=saved['sample_flow'])
         if fact.acceptance == 'unknown':
             await context.require_manual_review()
             return

@@ -9,6 +9,7 @@ export function useProviderCalls() {
   const allowed = computed(() => user.permissions.includes('*:*:*') || user.permissions.includes('operations:read'))
   const filters = reactive({ jobId: '', accountId: '', state: '', from: '', to: '' })
   const rows = ref([]), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
+  const mediaTransfers = ref(null)
   const selectedId = ref(''), detail = ref(), detailLoading = ref(false), detailError = ref('')
   const view = ref('tasks'), processId = ref(''), processRows = ref([]), processLoading = ref(false), processError = ref('')
   let active = false, controller, detailController, processController
@@ -45,6 +46,7 @@ export function useProviderCalls() {
   function clear() {
     controller?.abort()
     controller = undefined
+    mediaTransfers.value = null
     rows.value = []
     total.value = 0
     loading.value = false
@@ -70,7 +72,11 @@ export function useProviderCalls() {
       }
       if (params.from && params.to && Date.parse(params.from) >= Date.parse(params.to)) throw new Error('结束时间必须晚于开始时间')
       const result = await (view.value === 'tasks' ? listCallTasks : listProviderCalls)(params, current.signal)
-      if (controller === current) { rows.value = result.rows; total.value = result.total }
+      if (controller === current) {
+        rows.value = result.rows
+        total.value = result.total
+        mediaTransfers.value = result.mediaTransfers ?? null
+      }
     } catch (cause) {
       if (controller === current) error.value = cause?.message || '调用记录读取失败'
     } finally {
@@ -107,6 +113,6 @@ export function useProviderCalls() {
   onActivated(activate)
   onDeactivated(deactivate)
   onBeforeUnmount(deactivate)
-  return { allowed, filters, rows, page, total, loading, error, selectedId, detail, detailLoading, detailError, load, search, reset, inspect, close,
+  return { allowed, filters, mediaTransfers, rows, page, total, loading, error, selectedId, detail, detailLoading, detailError, load, search, reset, inspect, close,
     view, processId, processRows, processLoading, processError, inspectProcess, closeProcess }
 }

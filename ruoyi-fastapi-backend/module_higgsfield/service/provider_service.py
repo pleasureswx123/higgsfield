@@ -13,10 +13,22 @@ from module_higgsfield.entity.do.provider_do import HfProviderConnectionVersion,
 from module_higgsfield.entity.vo.provider_vo import ConnectionFields
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.write_service import WriteService
+from module_higgsfield.service.credential_crypto_service import CredentialCryptoService
 
 
 class ProviderService:
     fail = staticmethod(WorkspaceService.conflict)
+
+    @classmethod
+    async def copy_key(cls, db, user, connection_id, key_id):
+        if not user.user.admin:
+            raise PermissionException(message='仅超级管理员可以复制供应商密钥')
+        connection = await ProviderDao.connection(db, int(connection_id))
+        key = await ProviderDao.catalog_key(db, int(connection_id), connection.current_version_id,
+                                            credential_version_id=int(key_id)) if connection else None
+        if key is None:
+            cls.fail('CREDENTIAL_UNAVAILABLE', '密钥已失效或不属于当前配置，请刷新状态')
+        return CredentialCryptoService().decrypt(key, key.credential_id, key.connection_version_id, key.version_no).decode('ascii')
 
     @classmethod
     async def model_catalog(cls, db, user, connection_id, redis):
@@ -170,6 +182,7 @@ class ProviderService:
             summaries = await ProviderDao.key_summaries(db, [row.current_version_id for row in rows])
             for row, item in zip(rows, items):
                 item['configuredKeys'] = summaries.get(row.current_version_id, [])
+                item['canCopyKey'] = user.user.admin
         return PageModel(
             rows=items,
             total=total,

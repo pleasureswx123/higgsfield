@@ -10,6 +10,7 @@ from module_higgsfield.entity.vo.reference_vo import PromptBody, Reference, Refe
 
 class VideoReferenceCheck(ReferenceInput):
     task_type: Literal['edit', 'extend'] | None = None
+    extend_direction: Literal['before', 'after'] | None = None
     project_id: BigId
     model_version_id: BigId
     prompt: PromptBody = Field(default_factory=PromptBody)
@@ -25,12 +26,22 @@ class GenerationInput(ReferenceInput):
     folder_id: BigId | None = None
     draft_id: BigId | None = None
     draft_revision: BigId | None = None
+    video_stage: Literal['sample', 'final'] | None = None
     source_job_id: BigId | None = None
     target_element_id: BigId | None = None
     estimate_token: str | None = Field(default=None, min_length=1, max_length=4096)
 
     @model_validator(mode='after')
     def paired_draft(self) -> Self:
+        if self.video_stage and self.kind != 'video':
+            raise ValueError('样片模式仅适用于视频')
+        if self.video_stage == 'sample' and self.parameters.get('resolution') != '480p':
+            raise ValueError('样片只能生成 480p')
+        if self.video_stage == 'final' and (
+            not self.source_job_id or self.references or self.prompt.content or self.draft_id
+            or set(self.parameters) != {'resolution'} or self.parameters['resolution'] not in ('1080p', '4k')
+        ):
+            raise ValueError('请从样片选择 1080p 或 4K，原始输入由系统沿用')
         if self.target_element_id is not None and self.kind != 'image':
             raise ValueError('目标元素仅支持图片生成')
         if (self.draft_id is None) != (self.draft_revision is None):
@@ -41,6 +52,9 @@ class GenerationInput(ReferenceInput):
     def serialize_request(self, handler):
         # 新增可选上下文不能改变未使用此能力的历史幂等/估价签名。
         data = handler(self)
+        if self.video_stage is None:
+            data.pop('videoStage', None)
+            data.pop('video_stage', None)
         if self.target_element_id is None:
             data.pop('targetElementId', None)
             data.pop('target_element_id', None)

@@ -5,7 +5,8 @@ import re
 from pydantic import SecretStr
 
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
-from module_higgsfield.service.video_reference_padding import check_image_roles, check_video_inputs
+from module_higgsfield.service.video_reference_adaptation import video_lengths
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25, check_image_roles, check_video_inputs
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from utils.output_source_util import validate_output_source
 
@@ -33,7 +34,20 @@ class VideoPlusRequestService:
         capabilities: ModelCapabilities,
         snapshot: dict,
         media_urls: dict[int, SecretStr] | None = None,
+        *, native: bool = False,
     ) -> dict:
+        if native and gateway_alias not in SEEDANCE_25:
+            raise ValueError('此模型尚未接通新版视频生成')
+        stage = snapshot.get('videoStage')
+        if stage and (not native or gateway_alias not in SEEDANCE_25):
+            raise ValueError('当前线路不支持样片模式')
+        if stage == 'final':
+            resolution = snapshot['parameters']['resolution']
+            if resolution not in ('1080p', '4k') or not snapshot.get('sampleReferenceId'):
+                raise ValueError('样片引用或成片清晰度无效')
+            return {'model': gateway_alias, 'content': [
+                {'type': 'draft_task', 'draft_task': {'id': snapshot['sampleReferenceId']}}
+            ], 'resolution': resolution}
         parameters = ModelCapabilityService.parameters(capabilities, snapshot['parameters'])
         # 平台能力中的audio开关对应网关generate_audio，禁止两个名称产生歧义。
         if 'audio' in parameters:
@@ -42,7 +56,7 @@ class VideoPlusRequestService:
             parameters['generate_audio'] = parameters.pop('audio')
         task_type = parameters.pop('omni_reference_task_type', None)
         direction = parameters.pop('extend_direction', None)
-        if (task_type or direction) and gateway_alias != 'mm-eva-sd-2.5':
+        if (task_type or direction) and not native and gateway_alias != 'mm-eva-sd-2.5':
             raise ValueError('当前模型不支持该创作方式')
         if direction and task_type != 'extend':
             raise ValueError('仅延长视频可以指定续接方向')
@@ -55,16 +69,22 @@ class VideoPlusRequestService:
         urls = media_urls or {}
         media = compiled['media']
         check_image_roles(gateway_alias, media, capabilities.reference_rules)
-        if gateway_alias == 'mm-eva-sd-2.5' and any(item['mediaRole'] == 'first_frame' for item in media):
+        standard_25 = native or gateway_alias == 'mm-eva-sd-2.5'
+        if standard_25 and any(item['mediaRole'] == 'first_frame' for item in media):
             parameters['ratio'] = 'adaptive'
-        if gateway_alias == 'mm-eva-sd-2.5':
-            check_video_inputs(media, task_type)
+        if standard_25:
+            if compiled.get('videoAdaptation') == 1:
+                video_lengths(media, task_type)
+            else:
+                check_video_inputs(media, task_type)
             if task_type in ('edit', 'extend'):
                 parameters['ratio'] = 'adaptive'
                 if task_type == 'edit':
                     parameters['duration'] = -1
-                parameters['omni_reference_task_type'] = task_type
-            elif any(item['mediaRole'].startswith('reference_') for item in media):
+                # 新网关通过提示词引导编辑或延长，仅发送网关列出的输出参数。
+                if not native:
+                    parameters['omni_reference_task_type'] = task_type
+            elif not native and any(item['mediaRole'].startswith('reference_') for item in media):
                 parameters['omni_reference_task_type'] = 'reference'
         if gateway_alias == 'mm-h3':
             if not media and parameters.get('ratio') == 'adaptive':
@@ -102,5 +122,11 @@ class VideoPlusRequestService:
             prompt = ('向前延长视频 1。' if direction == 'before' else '向后延长视频 1。') + prompt
         if gateway_alias == 'mm-h3' and not prompt.strip():
             raise ValueError('H3 必须填写提示词')
+        if stage == 'sample':
+            if parameters.get('resolution') != '480p':
+                raise ValueError('样片只能生成 480p')
+            parameters['draft'] = True
+        if native:
+            return {'model': gateway_alias, 'content': [{'type': 'text', 'text': prompt}, *contents], **parameters}
         content = [{'type': 'text', 'text': prompt}, *contents] if contents else prompt
         return {'model': gateway_alias, 'messages': [{'role': 'user', 'content': content}], **parameters}

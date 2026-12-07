@@ -4,7 +4,7 @@ import base64
 import io
 import json
 import shlex
-from module_higgsfield.service.gateway_image_test import BASE, EDIT_PATH, IMAGE_PATH, probe_path
+from module_higgsfield.service.gateway_image_test import BASE, EDIT_PATH, IMAGE_PATH, VIDEO_PATH, VIDEO_QUERY, poll_path, probe_path
 from types import SimpleNamespace
 from PIL import Image
 from module_higgsfield.dao.production_capacity_dao import ProductionCapacityDao
@@ -29,7 +29,7 @@ class CredentialTestDetailService:
     def request_view(url, body=None, method='POST'):
         headers = {'Authorization': 'Bearer <YOUR_API_KEY>', 'X-Biz-Id': 'op',
                    'Content-Type': 'application/json', 'Accept': 'application/json', 'Accept-Encoding': 'identity'}
-        if url in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}'):
+        if url in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}', f'{BASE}/{VIDEO_PATH}') or url.startswith(f'{BASE}/{VIDEO_QUERY}'):
             headers.pop('X-Biz-Id')
         request = {'method': method, 'url': url, 'headers': headers}
         curl = 'curl --request ' + method + ' ' + shlex.quote(url) + ''.join(
@@ -52,7 +52,7 @@ class CredentialTestDetailService:
         result = cls.request_view(binding.config.base_url.rstrip('/') + '/' + probe_path(binding.config, body), body)
         result['requestSource'] = 'preview'
         if binding.model_kind == 'video':
-            result['pollPreview'] = cls.request_view(binding.config.base_url + 'v1/video/tasks/<TASK_ID>', method='GET')
+            result['pollPreview'] = cls.request_view(binding.config.base_url + poll_path(binding.config, '<TASK_ID>'), method='GET')
         return result
 
     @staticmethod
@@ -99,7 +99,7 @@ class CredentialTestDetailService:
         if isinstance(body, dict) and ('status' in body or 'task' in body):
             from module_higgsfield.service.videoplus_response_service import VideoPlusResponseService
             task = body.get('task', body)
-            fact = VideoPlusResponseService.polling(status, body, expected_task_id=task.get('id', 'unknown'))
+            fact = VideoPlusResponseService.polling(status, body, expected_task_id=task.get('id', 'unknown'), native=native)
             return {'response': CredentialTestDetailService.redact(body), 'images': [], 'preview': None,
                     'usage': CredentialTestDetailService.redact(task.get('usage')), 'currentValidation': {'upstreamState': fact.upstream_state, 'issues': fact.issues}}
         parsed = CredentialTestImageProbeService.parse(ProviderHttpResult(transport='response', http_status=status, body=body),
@@ -158,9 +158,10 @@ class CredentialTestDetailService:
             result['taskId'] = call.request_metadata['videoTaskId']
             result['submissionHttpStatus'] = call.request_metadata.get('videoSubmissionHttpStatus')
             result['latestPoll'] = call.request_metadata.get('videoLatestPoll')
-            result['pollRequest'] = {'method': 'GET', 'url': config.base_url + 'v1/video/tasks/' + call.request_metadata['videoTaskId'],
-                                     'headers': {'Authorization': 'Bearer <YOUR_API_KEY>', 'X-Biz-Id': 'op',
-                                                 'Content-Type': 'application/json', 'Accept': 'application/json', 'Accept-Encoding': 'identity'}}
+            result['videoArchiveIssue'] = call.request_metadata.get('videoArchiveIssue')
+            if result['videoArchiveIssue'] == 'DOWNLOAD_HOST_UNCONFIRMED':
+                result['videoArchiveHost'] = call.request_metadata.get('videoArchiveHost')
+            result['pollRequest'] = cls.request_view(config.base_url + poll_path(config, result['taskId']), method='GET')['request']
             result['hasVideo'] = bool((call.response_metadata or {}).get('testVideoFile'))
             submission = call.request_metadata.get('videoSubmissionEvidence')
             if submission:
@@ -180,13 +181,19 @@ class CredentialTestDetailService:
         if snapshot:
             result.update(cls.request_view(snapshot['url'], snapshot['body']))
         evidence = await CredentialTestResponseDao.get(db, test_id)
+        if (call and call.request_metadata.get('videoRecoveredSubmission')
+                and not call.request_metadata.get('videoRecoveredFinalEvidence')):
+            return result
         if evidence:
             result['httpStatus'] = evidence.http_status
             storage, crypto, response, maximum = image_resources()
             saved = ProviderResponseStorageService(storage, CredentialTestResponseCryptoService(crypto.keyring), max_bytes=response.max_bytes)
-            body = await saved.load({key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}, evidence.provider_call_id, test_id)
+            # 历史误判记录的原始证据是创建响应，复核后单独保留最终查询响应。
+            final_evidence = (call.request_metadata or {}).get('videoRecoveredFinalEvidence') if call else None
+            facts = final_evidence or {key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}
+            body = await saved.load(facts, evidence.provider_call_id, test_id)
             result.update(await asyncio.to_thread(cls.inspect, body, evidence.http_status, storage, maximum,
-                bool(snapshot and snapshot['url'] in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}'))))
+                bool(snapshot and snapshot['url'] in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}', f'{BASE}/{VIDEO_PATH}'))))
         else:
             result['evidenceMessage'] = '尚无保存的完整响应；仅显示已记录状态，不重发请求。'
         return result

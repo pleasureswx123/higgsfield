@@ -4,6 +4,8 @@ import asyncio
 
 from pydantic import SecretStr
 
+from module_higgsfield.service.gateway_image_test import native_gateway
+from module_higgsfield.service.reference_rendition_cache import cached_image, cached_video
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.model_dao import ModelDao
 from module_higgsfield.dao.provider_upload_dao import ProviderUploadDao
@@ -21,10 +23,13 @@ from module_higgsfield.service.provider_temporary_media_service import ProviderT
 from module_higgsfield.service.provider_upload_service import ProviderUploadService
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.write_service import WriteService
-from module_higgsfield.service.video_reference_padding import check_video_stream, prepare_image, requires_copy, upload_policy
+from module_higgsfield.service.video_reference_adaptation import video_lengths
+from module_higgsfield.service.video_reference_padding import check_video_stream, requires_copy, upload_policy
 
 
 class VideoPlusMediaResolver(ProviderTemporaryMediaService):
+    video_slots = asyncio.Semaphore(2)
+
     def __init__(
         self,
         *,
@@ -42,18 +47,30 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                 WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '媒体清单与固定任务快照不一致')
             model = await ModelDao.version(db, job.model_version_id)
             alias = model.gateway_alias
+            roles = model.capabilities.get('referenceRules', {}).get('roles', {})
+            standard_25 = alias == 'mm-eva-sd-2.5' or (alias == 'mm-nova-sd-2.5' and 'last_frame' in roles)
             policy = upload_policy(alias, job.model_version_id, self.policies)
+            parameters = job.input_snapshot.get('parameters', {})
         media = compiled['media']
+        task_type = parameters.get('omni_reference_task_type')
+        adapt = standard_25 and compiled.get('videoAdaptation') == 1
+        lengths = video_lengths(media, task_type) if adapt else {}
+        tail = task_type == 'extend' and parameters.get('extend_direction') != 'before'
+        first_video = next(iter(lengths), None)
         for item in media:
             try:
-                requires_copy(item, policy)
+                if not (adapt and item['mediaRole'] == 'reference_video'):
+                    requires_copy(item, policy)
             except ValueError as error:
                 WorkspaceService.conflict('PROVIDER_MEDIA_UNSUPPORTED', str(error))
         storage = self.storage or StorageService()
         identities, registered = {}, set()
+        portrait_ordinals = {item['ordinal'] for item in media
+                             if item['mediaRole'] == 'reference_person' or item.get('virtualPortrait') is True}
         project = 'eva' if alias.startswith('mm-eva-') else 'nova'
         for item in media:
-            if alias == 'mm-eva-sd-2.5' and item['mediaType'] == 'video':
+            padded = None
+            if standard_25 and item['mediaType'] == 'video':
                 async with context.sessions() as db:
                     await JobLeaseService.guard(db, context.lease)
                     file = await AssetDao.file(db, int(item['fileId']))
@@ -61,10 +78,14 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                         WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '参考视频与固定版本不一致')
                     key = file.storage_key
                 try:
-                    await asyncio.to_thread(check_video_stream, storage, key, item['mimeType'])
+                    if adapt:
+                        async with self.video_slots:
+                            padded = await asyncio.to_thread(cached_video, storage, key, item, lengths[item['ordinal']],
+                                                             tail and item['ordinal'] == first_video, policy)
+                    else:
+                        await asyncio.to_thread(check_video_stream, storage, key, item['mimeType'])
                 except ValueError as error:
                     WorkspaceService.conflict('PROVIDER_MEDIA_UNSUPPORTED', str(error))
-            padded = None
             if item['mediaType'] == 'image' and (requires_copy(item, policy) or
                     policy.image_dimensions and not (item.get('width') and item.get('height'))):
                 async with context.sessions() as db:
@@ -73,40 +94,45 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                     if file is None or file.state != '1' or file.sha256 != item['sha256']:
                         WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '参考图与固定版本不一致')
                     source_key = file.storage_key
-                padded = await asyncio.to_thread(prepare_image, storage, source_key, item, policy)
+                padded = await asyncio.to_thread(cached_image, storage, source_key, item, policy)
             prepared = await self.prepare_upload(
                 context, item, required_seconds=policy.required_seconds,
-                max_bytes=policy.mime_limits[padded[1] if padded else item['mimeType']],
-                registration_project=project if item['mediaRole'] == 'reference_person' else None, padded=padded,
+                max_bytes=policy.mime_limits[padded.mime if padded else item['mimeType']],
+                registration_project=project if item['ordinal'] in portrait_ordinals else None, padded=padded,
             )
             if prepared.status == 'registered':
                 registered.add(item['ordinal'])
             identities[item['ordinal']] = prepared.upload_id
         # 全部上传完成后重新检查有效期；不能为刷新刚返回的短期地址再次创建上传意图。
         urls = {}
+        registration_ids = set()
         for ordinal, identity in identities.items():
             if ordinal not in registered:
                 async with context.sessions() as db:
                     urls[ordinal] = await ProviderUploadService.ready_url(
                         db, context.lease, identity, required_seconds=policy.required_seconds, crypto=self.crypto
                     )
-            if media[ordinal]['mediaRole'] == 'reference_person':
+            if ordinal in portrait_ordinals and identity not in registration_ids:
+                registration_ids.add(identity)
                 # 先发起所有人物的注册，让供应商同时处理；不能等待第一张就绪才注册第二张。
                 await self.person_reference(context, identity, urls.get(ordinal),
                     project=project, register_only=True)
+        portraits = {}
         for ordinal, identity in identities.items():
-            if media[ordinal]['mediaRole'] == 'reference_person':
-                urls[ordinal] = await self.person_reference(context, identity, urls.get(ordinal), project=project)
+            if ordinal in portrait_ordinals:
+                if identity not in portraits:
+                    portraits[identity] = await self.person_reference(context, identity, urls.get(ordinal), project=project)
+                urls[ordinal] = portraits[identity]
         # 必须等全部人物查询结束后再检查，避免后面的慢查询消耗前面地址的剩余有效期。
         for ordinal, identity in identities.items():
-            if media[ordinal]['mediaRole'] != 'reference_person':
+            if ordinal not in portrait_ordinals:
                 async with context.sessions() as db:
                     urls[ordinal] = await ProviderUploadService.ready_url(
                         db, context.lease, identity, required_seconds=policy.required_seconds, crypto=self.crypto,
                     )
         return urls
 
-    async def person_reference(self, context, upload_id, source, *, project, register_only=False):
+    async def person_reference(self, context, upload_id, source, *, project, register_only=False, group_id=None):
         """复用同一上传、账号和区域的素材注册事实；结果不明时不重复注册。"""
         async with context.sessions() as db:
             job, now = await JobLeaseService.guard(db, context.lease)
@@ -119,7 +145,8 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
             registry = dict(call.response_metadata.get('assetRegistrations', {}))
             registration = registry.get(project)
             needs_registration = registration is None or registration.get('state') == 'invalid'
-            if needs_registration:
+            needs_group = needs_registration and native_gateway(config) and group_id is None
+            if needs_registration and not needs_group:
                 if source is None:
                     WorkspaceService.conflict('PROVIDER_UPLOAD_UNRESOLVED', '重新注册需要有效的上传地址')
                 registration_call = await self.asset_call(db, job, now, upload, 'register', project, context.lease.worker)
@@ -127,9 +154,15 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                 call.response_metadata = {**call.response_metadata, 'assetRegistrations': registry}
                 call.update_time, call.update_by = now, context.lease.worker
             await db.commit()
+        if needs_group:
+            # 分组接口不持有事务；获取后重新检查注册记录，避免并发重复注册。
+            group_id = await transport.virtual_asset_group(project)
+            return await self.person_reference(context, upload_id, source, project=project,
+                                             register_only=register_only, group_id=group_id)
         if needs_registration:
             ProviderExchangeService.bind(transport, context, registration_call.call_id)
-            response = await transport.register_asset(source.get_secret_value(), project=project, asset_type='Image', name='人物参考图')
+            response = await transport.register_asset(source.get_secret_value(), project=project, asset_type='Image', name='人物参考图',
+                                                      **({'group_id': group_id} if group_id else {}))
             await self.record_asset_call(context, registration_call.call_id, response)
             if response.transport != 'response':
                 WorkspaceService.conflict('ASSET_REGISTRATION_UNKNOWN', '注册响应未确认，不会自动重新注册')

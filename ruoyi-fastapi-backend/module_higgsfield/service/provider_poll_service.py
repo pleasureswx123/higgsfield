@@ -7,6 +7,8 @@ from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_higgsfield.service.sample_video_service import SampleVideoService
+from module_higgsfield.service.gateway_image_test import native_gateway
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.entity.vo.video_provider_fact_vo import VideoProviderFact
@@ -61,6 +63,7 @@ class ProviderPollService:
                         'upstreamTaskId': job.upstream_task_id,
                         'connectionVersionId': str(config.connection_version_id),
                         'adapterVersion': config.adapter_version,
+                        'nativeVideo': native_gateway(config),
                         'fencingToken': str(lease.fencing_token),
                     },
                     'started_time': now,
@@ -116,6 +119,7 @@ class ProviderPollService:
             job, now = await JobLeaseService.guard(db, lease)
             fact = (
                 VideoPlusResponseService.polling(http_status, body, expected_task_id=job.upstream_task_id,
+                    native=call.request_metadata.get('nativeVideo', False),
                     input_image_count=sum(item['mediaType'] == 'image' for item in job.input_snapshot.get('compiled', {}).get('media', [])))
                 if transport == 'response'
                 else VideoProviderFact(upstreamState='unknown', issues=['QUERY_TRANSPORT_UNKNOWN'])
@@ -127,6 +131,11 @@ class ProviderPollService:
                 'transport': transport,
                 'outputCount': len(fact.outputs),
             }
+            if job.input_snapshot.get('videoStage') == 'sample' and fact.upstream_state == 'succeeded' and fact.outputs:
+                reference = SampleVideoService.reference(body, job.create_time,
+                    expected_task_id=job.upstream_task_id if call.request_metadata.get('nativeVideo') else None)
+                if reference:
+                    call.response_metadata = {**call.response_metadata, 'sampleReference': reference}
             usage_added = False
             if fact.upstream_state in {'succeeded', 'failed'} and fact.usage_fact is not None:
                 _, usage_added = await UsageRecordService.append(

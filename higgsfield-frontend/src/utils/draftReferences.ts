@@ -80,6 +80,8 @@ export function appendCandidate(
     if (mode?.maxReferenceImages != null &&
         roles.filter(r => r === 'reference_image' || r === 'reference_person').length > mode.maxReferenceImages)
       throw new Error(`普通参考图和人物参考图合计最多 ${mode.maxReferenceImages} 张，请减少参考图`)
+    if (mode?.maxReferenceVideos != null && roles.filter(r => r === 'reference_video').length > mode.maxReferenceVideos)
+      throw new Error(`当前模型最多可添加 ${mode.maxReferenceVideos} 段参考视频`)
     if (byRole.size > model.referenceRules.maxTotal)
       throw new Error('所选素材超过当前模型引用总数限制')
     const count = roles.filter(value => value === role).length

@@ -37,6 +37,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         from pathlib import Path
         from unittest.mock import patch
         self.enterContext(patch('module_higgsfield.service.reference_png_cache.CACHE_ROOT', Path(self.temporary.name) / 'cache'))
+        self.enterContext(patch('module_higgsfield.service.reference_rendition_cache.CACHE_ROOT', Path(self.temporary.name) / 'renditions'))
         source = BytesIO()
         Image.new('RGB', (400, 400), 'blue').save(source, 'PNG')
         self.data = source.getvalue()
@@ -140,17 +141,53 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 # 允许发送节点的短事务；若网络等待持有锁，仍会在返回响应前超时。
                 await db.execute(text("SET LOCAL lock_timeout = '1s'"))
                 await db.execute(text('SELECT job_id FROM hf_creation_job FOR UPDATE'))
-            if lines[0] == 'GET /v1/video/tasks/task HTTP/1.1':
+            if hasattr(self, 'sample_requests'):
+                if lines[0] == 'POST /v1/assets/upload HTTP/1.1':
+                    boundary = body.split(b'\r\n', 1)[0]
+                    data = body.split(b'\r\n\r\n', 1)[1].removesuffix(b'\r\n' + boundary + b'--\r\n')
+                    image = data.startswith(b'\x89PNG')
+                    if not image:
+                        self.assertEqual(data[4:8], b'ftyp')
+                    response = {'code': 0, 'data': {'fileName': 'input.png' if image else 'input.mp4',
+                        'url': 'https://example.com/' + hashlib.sha256(data).hexdigest(), 'expiresIn': 86400,
+                        'assetType': 'image' if image else 'video', 'contentType': 'image/png' if image else 'video/mp4',
+                        'size': str(len(data))}}
+                elif lines[0] == 'POST /v1/contents/generations/tasks HTTP/1.1':
+                    self.sample_requests.append(json.loads(body))
+                    response = {'id': 'query-' + str(len(self.sample_requests))}
+                else:
+                    task = 'query-' + str(len(self.sample_requests))
+                    self.assertEqual(lines[0], 'GET /v1/contents/generations/get/tasks/' + task + ' HTTP/1.1')
+                    response = {'id': task, 'status': 'succeeded', 'content': {'video_url': self.output_url},
+                                'usage': {'total_tokens': 123, 'completion_tokens': 100}}
+                    if self.sample_requests[-1].get('draft'):
+                        field = 'draft_task_id' if self.sample_requests[-1]['model'] == 'mm-nova-sd-2.5' else 'cgtid'
+                        response[field] = 'reference-' + str(len(self.sample_requests))
+            elif lines[0] == 'POST /v1/contents/generations/tasks HTTP/1.1':
+                payload = json.loads(body)
+                self.assertNotIn('X-Biz-Id', headers)
+                self.assertNotIn('messages', payload)
+                self.assertEqual(payload['model'], 'mm-eva-sd-2.5')
+                self.assertEqual(payload['content'][1]['role'], getattr(self, 'expected_native_role', 'first_frame'))
+                response = {'id': 'task', 'status': 'queued'}
+            elif lines[0] == 'GET /v1/contents/generations/get/tasks/task HTTP/1.1':
+                self.assertNotIn('X-Biz-Id', headers)
+                response = {'id': 'task', 'status': 'succeeded', 'content': {'video_url': self.output_url},
+                            'usage': {'total_tokens': 123, 'completion_tokens': 100}}
+            elif lines[0] == 'GET /v1/video/tasks/task HTTP/1.1':
                 response = {'id': 'task', 'status': 'succeeded',
                     'content': {'video_url': getattr(self, 'output_url', 'https://example.com/video?signature=secret')},
                     'usage': {'completion_tokens': 123}}
-            elif lines[0] == 'POST /v1/mm/assets HTTP/1.1':
+            elif lines[0] == 'POST /v1/asset-groups/page HTTP/1.1':
+                response = {'code': 0, 'data': {'records': [{'id': 7, 'name': '虚拟人像-eva',
+                                                            'groupType': 'AIGC', 'projectName': 'eva'}]}}
+            elif lines[0] in ('POST /v1/mm/assets HTTP/1.1', 'POST /v1/register/assets HTTP/1.1'):
                 payload = json.loads(body)
                 self.assertEqual(payload['ProjectName'], getattr(self, 'register_project', 'eva'))
                 self.assertEqual(payload['AssetType'], 'Image')
                 self.assertEqual(payload['URL'], 'https://example.com/reference?signature=secret')
                 response = {'Id': getattr(self, 'registered_identity', 'asset-20261102155631-test'), 'base_resp': {'status_code': 0}}
-            elif lines[0] == 'POST /v1/mm/assets/get HTTP/1.1':
+            elif lines[0] in ('POST /v1/mm/assets/get HTTP/1.1', 'POST /v1/assets/get HTTP/1.1'):
                 if getattr(self, 'asset_disconnect', False):
                     return  # 模拟查询响应前连接断开，客户端必须保留原素材身份。
                 queried_id = json.loads(body)['Id']
@@ -178,7 +215,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                     'url': 'https://example.com/reference?signature=secret',
                     'expires_in': 3600,
                 }
-                if self.mode == 'image_edit':
+                if self.mode in ('image_edit', 'native_video'):
                     self.assertNotIn('X-Biz-Id', headers)
                     response = {'code': 0, 'data': {'fileName': 'reference.png', 'url': response['url'], 'expiresIn': 3600,
                                 'assetType': 'image', 'contentType': 'image/png', 'size': str(len(received))}}
@@ -287,6 +324,29 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(meta['sourceSha256'], hashlib.sha256(self.data).hexdigest())
             self.assertLess(int(meta['byteSize']), int(meta['sourceByteSize']))
 
+    async def test_native_image_edit_adapts_oversized_transparent_png(self):
+        self.storage = StorageService(StoragePolicy(self.temporary.name, 'local-test', '', 30_000_000, 8_000_000))
+        stream = BytesIO()
+        Image.new('RGBA', (2500, 2100), (20, 40, 60, 100)).save(stream, 'PNG', compress_level=0)
+        self.data = stream.getvalue()
+        self.assertGreater(len(self.data), 20_000_000)
+        digest = hashlib.sha256(self.data).hexdigest()
+        async with self.sessions() as db:
+            key = 'media/' + 'e' * 32
+            with self.storage.open_key(key, write=True) as handle:
+                handle.write(self.data)
+            snapshot = await db.scalar(text('SELECT input_snapshot FROM hf_creation_job'))
+            snapshot['compiled']['media'][0].update(width=2500, height=2100, sha256=digest, byteSize=str(len(self.data)))
+            await db.execute(text('UPDATE hf_creation_job SET input_snapshot=CAST(:s AS jsonb)'), {'s': json.dumps(snapshot)})
+            await db.execute(text('UPDATE hf_stored_file SET storage_key=:k,width=2500,height=2100,sha256=:d,byte_size=:n'),
+                             {'k': key, 'd': digest, 'n': len(self.data)})
+            await db.commit()
+        await self.run_native_image_edits([], 1)
+        self.assertEqual([line.split()[1] for line, _ in self.requests],
+                         ['/v1/assets/upload', '/v1/content/models/image/edits'])
+        with self.storage.open_key(key) as handle:
+            self.assertEqual(hashlib.file_digest(handle, 'sha256').hexdigest(), digest)
+
     async def test_access_revoked_before_upload_sends_no_media(self):
         changes = (
             ("UPDATE hf_project SET status='1'", "UPDATE hf_project SET status='0'"),
@@ -342,6 +402,78 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([row['operation'] for row in calls[1:]], ['register', 'asset_get', 'video_submit'])
             self.assertTrue(all(row['job_id'] == job_id for row in calls[1:]))
             self.assertTrue(all(row['request_metadata'].get('exchanges') for row in calls[1:]))
+
+    async def test_virtual_first_frame_submits_registered_id(self):
+        await self.check_native_portrait('first_frame')
+
+    async def test_virtual_last_frame_submits_registered_id_with_ordinary_first(self):
+        await self.check_native_portrait('last_frame')
+
+    async def test_virtual_reference_submits_registered_id(self):
+        await self.check_native_portrait('reference_person')
+
+    async def test_selected_portrait_reused_at_both_frame_positions(self):
+        await self.check_native_portrait('first_frame', prewarm=True)
+
+    async def check_native_portrait(self, role, prewarm=False):
+        from unittest.mock import patch
+        self.mode = 'native_video'
+        port = self.server.sockets[0].getsockname()[1]
+        self.enterContext(patch('module_higgsfield.service.gateway_image_test.BASE', f'http://127.0.0.1:{port}'))
+        async with self.sessions() as db:
+            rules = {name: {'mediaTypes': ['image'], 'maxCount': 1} for name in ('first_frame', 'last_frame', 'reference_person')}
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5', "
+                                  "capabilities=jsonb_set(capabilities,'{referenceRules}',CAST(:rules AS jsonb))"),
+                             {'rules': json.dumps({'maxTotal': 2, 'roles': rules})})
+            snapshot = await db.scalar(text('SELECT input_snapshot FROM hf_creation_job'))
+            media = snapshot['compiled']['media']
+            if role == 'last_frame':
+                media.append({**media[0], 'ordinal': 1})
+            media[-1]['mediaRole'] = role
+            if role != 'reference_person':
+                media[-1]['virtualPortrait'] = True
+            else:
+                self.expected_native_role = 'reference_image'
+            if prewarm:
+                media.append({**media[0], 'ordinal': 1, 'mediaRole': 'last_frame'})
+            await db.execute(text('UPDATE hf_creation_job SET input_snapshot=CAST(:snapshot AS jsonb)'),
+                             {'snapshot': json.dumps(snapshot)})
+            await db.commit()
+        policy = ProviderMediaPolicies(modelVersions={str(self.model_version_id): {
+            'roles': list(rules), 'mimeLimits': {'image/png': 100000}, 'requiredSeconds': 60,
+            'evidenceRef': 'test-only'}})
+        self.worker.handlers['prepare'] = VideoPlusSubmitHandler(credential_crypto=self.crypto,
+            media_resolver=VideoPlusMediaResolver(credential_crypto=self.crypto, policies=policy, storage=self.storage))
+        if prewarm:
+            from unittest.mock import AsyncMock
+            from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
+            payload = VideoReferenceCheck(projectId=str(self.project_id), modelVersionId=str(self.model_version_id),
+                references=[dict(referenceKey='1', assetVersionId=str(self.asset_version_id), mediaRole='reference_person', ordinal=0)])
+            with patch('module_higgsfield.service.reference_preparation_service.CredentialCryptoService', return_value=self.crypto), patch(
+                    'module_higgsfield.service.reference_preparation_service.StorageService', return_value=self.storage), patch.dict(
+                    os.environ, {'HF_PROVIDER_MEDIA_POLICY': policy.model_dump_json(by_alias=True)}):
+                await ReferencePreparationService.run(self.engine, self.owner, payload, AsyncMock(return_value=False))
+            self.assertEqual([row[0].split(' ')[1] for row in self.requests],
+                ['/v1/assets/upload', '/v1/asset-groups/page', '/v1/register/assets', '/v1/assets/get'])
+        self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+        self.assertEqual(self.errors, [])
+        if prewarm:
+            self.assertEqual([row[0].split(' ')[1] for row in self.requests[4:]],
+                             ['/v1/assets/get', '/v1/contents/generations/tasks'])
+            frames = json.loads(self.requests[-1][1])['content'][1:]
+            self.assertEqual([frame['role'] for frame in frames], ['first_frame', 'last_frame'])
+            self.assertEqual({frame['image_url']['url'] for frame in frames}, {'asset://asset-20261102155631-test'})
+            return
+        self.assertEqual([row[0].split(' ')[1] for row in self.requests],
+                         ['/v1/assets/upload', '/v1/asset-groups/page', '/v1/register/assets',
+                          '/v1/assets/get', '/v1/contents/generations/tasks'])
+        self.assertEqual(json.loads(self.requests[2][1])['GroupId'], 7)
+        content = json.loads(self.requests[-1][1])['content']
+        if role == 'last_frame':
+            self.assertEqual(content[1]['image_url']['url'], 'https://example.com/reference?signature=secret')
+        frame = content[-1]
+        self.assertEqual(frame['image_url']['url'], 'asset://asset-20261102155631-test')
+        self.assertEqual(frame['role'], 'reference_image' if role == 'reference_person' else role)
 
     async def test_all_people_register_before_waiting_and_processing_rechecks_in_five_seconds(self):
         self.mode = 'two_people'

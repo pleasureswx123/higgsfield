@@ -72,6 +72,47 @@ class ProviderExchangeService:
             command += ' --data-raw ' + shlex.quote(json.dumps(request['body'], ensure_ascii=False))
         return command
 
+    @classmethod
+    def apifox_curl(cls, request, media_urls=None):
+        """按保存的交换记录生成导入命令，用 Apifox 变量标明需要补齐的值。"""
+        if not request.get('method') or not request.get('url') or not isinstance(request.get('headers'), dict):
+            return None
+        headers = {key: cls.redact(value) for key, value in request['headers'].items()
+                   if key in {'Accept', 'Accept-Encoding', 'Content-Type', 'X-Biz-Id'}}
+        if any(key.lower() == 'authorization' for key in request['headers']):
+            headers['Authorization'] = 'Bearer {{API_KEY}}'
+        if headers.get('Content-Type', '').startswith('multipart/'):
+            headers.pop('Content-Type')
+            return cls.curl({**request, 'headers': headers, 'body': None}) + " --form 'file=@/path/to/file'"
+        body = cls.redact(request.get('body'), parse_embedded=False)
+        for index, (container, key) in enumerate(cls.media_slots(body)):
+            if container[key] == '[媒体或外部地址已脱敏]' and index in (media_urls or {}):
+                container[key] = media_urls[index]
+        command = cls.curl({**request, 'headers': headers, 'body': body})
+        for index in range(command.count('[媒体或外部地址已脱敏]')):
+            command = command.replace('[媒体或外部地址已脱敏]', '{{MEDIA_URL_' + str(index + 1) + '}}', 1)
+        return command
+
+    @staticmethod
+    def media_slots(body):
+        """按适配器发送顺序定位媒体字段，保留素材 ID 和内嵌媒体的序号。"""
+        if not isinstance(body, dict):
+            return
+        images = body.get('images')
+        if isinstance(images, list):
+            for index in range(len(images)):
+                yield images, index
+            return
+        parts = body.get('content')
+        messages = body.get('messages')
+        if isinstance(messages, list) and messages and isinstance(messages[0], dict):
+            parts = messages[0].get('content')
+        for part in parts if isinstance(parts, list) else ():
+            if isinstance(part, dict) and part.get('type') in ('image_url', 'video_url', 'audio_url'):
+                field = part.get(part['type'])
+                if isinstance(field, dict) and 'url' in field:
+                    yield field, 'url'
+
     @staticmethod
     def bind(transport, context, call_id):
         async def save(identity, evidence):
@@ -120,9 +161,14 @@ class ProviderExchangeService:
         secret = transport.secret.get_secret_value()
         body = None
         inline_sizes = {}
+        media_hashes = {}
         if isinstance(content, bytes):
             try:
                 payload = json.loads(content)
+                for index, (container, key) in enumerate(cls.media_slots(payload)):
+                    url = container[key]
+                    if isinstance(url, str) and url.startswith('https://'):
+                        media_hashes[str(index)] = hashlib.sha256(url.encode()).hexdigest()
                 if path == 'v1/chat/completions':
                     inline_sizes = cls.inline_image_sizes(payload)
                 body = cls.redact(payload, secret, parse_embedded=False)
@@ -148,6 +194,7 @@ class ProviderExchangeService:
         await writer(
             identity, {'id': identity, 'request': request, 'startedAt': datetime.now(timezone.utc).isoformat(),
                        **({'inlineMediaBytes': inline_sizes} if inline_sizes else {}),
+                       **({'mediaUrlHashes': media_hashes} if media_hashes else {}),
                        'requestBodyBytes': len(content) if isinstance(content, bytes) else None,
                        'requestBodySha256': hashlib.sha256(content).hexdigest() if isinstance(content, bytes) else None}
         )
@@ -191,7 +238,7 @@ class ProviderExchangeService:
             if milestone:
                 milestones[milestone] = datetime.now(timezone.utc).isoformat()
                 # 视频状态查询的计时随结果一起保存，避免传输回调争用任务行锁。
-                if method == 'GET' and path.startswith('v1/video/tasks/'):
+                if method == 'GET' and path.startswith(('v1/video/tasks/', 'v1/contents/generations/get/tasks/')):
                     return
                 try:
                     await writer(identity, {**milestones, 'timingsMs': dict(timings)})

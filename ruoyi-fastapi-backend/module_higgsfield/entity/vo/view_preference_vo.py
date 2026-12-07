@@ -33,6 +33,7 @@ class ContentViewSettings(WorkspaceInput):
 
 
 class LibraryViewSettings(ContentViewSettings):
+    card_size: int = Field(default=2, strict=True, ge=1, le=8)
     include_descendants: StrictBool = False
     layout: Literal['square', 'masonry'] = 'square'
     file_type: Literal['image', 'video', 'pdf', 'txt', 'md', 'html', 'docx', 'pptx'] | None = None

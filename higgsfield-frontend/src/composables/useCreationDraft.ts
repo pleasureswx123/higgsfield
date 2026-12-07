@@ -285,6 +285,17 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     saved.value = signature.value
     return true
   }
+  async function startFreshCreation() {
+    if (!readable() || locked.value || opening.value) return false
+    const session = epoch, view = viewEpoch, before = signature.value
+    if (currentDirty.value) {
+      await save()
+      if (currentDirty.value || session !== epoch || view !== viewEpoch || before !== signature.value) return false
+    } else if (!hasContent(body.value) && references.value.length && signature.value !== saved.value) {
+      if (!window.confirm('这些参考素材尚未随提示词保存。清除本次输入并开始新创作？')) return false
+    }
+    return clearCompletedInput()
+  }
   function newDraft() {
     if (!readable()) return
     if (
@@ -305,6 +316,11 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     parameters.value = {}
     notice.value = ''
     saved.value = signature.value
+    if (kind.value === 'video') {
+      q.value = ''
+      page.value = 1
+      void load()
+    }
   }
   async function load() {
     if (!readable()) return
@@ -322,10 +338,11 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       models.value = response.rows
       total.value = response.total
       // 仅在尚未选定模型时应用当前类型默认项，草稿和手动选择优先。
-      if (!selectedVersion.value && !q.value && page.value === 1) {
+      if (!draft.value && !selectedVersion.value && !q.value && page.value === 1) {
         const defaultModel = kind.value === 'image' ? 'mm-imagen2' : 'mm-eva-sd-2.5'
         const preferred = response.rows.find(model => model.kind === kind.value && (
-          model.displayName === defaultModel || model.menuMeta.aliases.includes(defaultModel)
+          model.displayName === defaultModel || model.menuMeta.aliases.includes(defaultModel) ||
+          (kind.value === 'video' && model.displayName === 'Seedance 2.5 · 国际版 Eva')
         ))
         if (preferred) choose(preferred.versionId)
       }
@@ -339,9 +356,10 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     }
   }
   function choose(versionId: string) {
-    if (!readable()) return
-    if (editingLocked.value || opening.value) return
-    const model = models.value.find((item) => item.versionId === versionId) || null
+    chooseModel(models.value.find(item => item.versionId === versionId) || null)
+  }
+  function chooseModel(model: ModelCapability | null) {
+    if (!readable() || editingLocked.value || opening.value) return
     if (selected.value && selectedVersion.value === (model?.versionId || null)) return
     const transition = modelTransition(model, parameters.value, references.value)
     if (transition.warnings.length && !window.confirm(
@@ -614,6 +632,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     openDraft,
     newDraft,
     clearCompletedInput,
+    startFreshCreation,
     prompt,
     promptDocument,
     models,
@@ -636,6 +655,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     load,
     search,
     choose,
+    chooseModel,
     setParameter,
     changeKind,
     save,

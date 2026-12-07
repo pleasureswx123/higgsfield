@@ -23,7 +23,7 @@ const testHistory = ref()
 const props = defineProps({ startAdd: { type: Boolean, default: false } })
 const emit = defineEmits(['configure', 'supplier'])
 const router = useRouter(), settings = useSettingsStore(), editor = ref(), versionEditor = ref(), detail = ref()
-const { changing, changeError, toggle, connections, selected, connection, models, visible, loading, error, search, kind, can, load } = useModelHub()
+const { changing, changeError, toggle, copyingKey, copyKey, connections, selected, connection, models, visible, loading, error, search, kind, can, load } = useModelHub()
 const nextModel = computed(() => models.value.find(row => row.state.supported && !row.canToggle && row.state.tone !== 'success'))
 const configured = computed(() => models.value.some(row => row.state.tone === 'success'))
 const waiting = computed(() => models.value.filter(row => !row.state.supported && !row.versions.length).length)
@@ -66,7 +66,9 @@ async function saved() { detail.value = undefined; await load() }
           <dt>连接状态</dt><dd>{{ connection.status === 'active' ? '已启用' : connection.status === 'disabled' ? '已停用' : '待启用' }}</dd>
           <template v-if="can('credential:read')">
             <dt>API Key</dt><dd>
-              <span v-for="(key, index) in connection.configuredKeys" :key="index" class="key-summary">{{ key.maskedSuffix }}（{{ { active: '已启用', draft: '已保存，待启用', invalid: '不在有效期内' }[key.status] }}）</span>
+              <span v-for="key in connection.configuredKeys" :key="key.versionId" class="key-summary">{{ key.maskedSuffix }}（{{ { active: '已启用', draft: '已保存，待启用', invalid: '不在有效期内' }[key.status] }}）
+                <el-button v-if="connection.canCopyKey && key.status !== 'invalid'" link type="primary" :loading="copyingKey === key.versionId" :disabled="Boolean(copyingKey)" @click="copyKey(key.versionId)">复制 API Key</el-button>
+              </span>
               <span v-if="!connection.configuredKeys?.length">{{ connection.configuredKeys ? '当前配置无可用密钥' : '状态尚未读取' }}</span>
             </dd>
           </template>

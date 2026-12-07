@@ -1,8 +1,10 @@
 from module_higgsfield.service.stored_media_service import StoredMediaService
 from common.vo import PageModel
 from module_higgsfield.dao.asset_dao import AssetDao
+from module_higgsfield.dao.generation_read_dao import GenerationReadDao
 from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
-from module_higgsfield.service.video_reference_padding import prepare_image, requires_copy, upload_policy
+from module_higgsfield.service.reference_rendition_cache import cached_image
+from module_higgsfield.service.video_reference_padding import requires_copy, upload_policy
 from module_higgsfield.dao.comment_dao import CommentDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
@@ -81,9 +83,14 @@ class AssetService:
         rows, total = await AssetDao.library(db, space.space_id, query, user.user.user_id)
         can_read_comments = 'comment:read' in scopes and (role == 'owner' or '*:*:*' in user.permissions or 'comment:read' in user.permissions)
         comment_counts = await CommentDao.asset_version_counts(db, [asset.current_version_id for asset, _ in rows]) if can_read_comments else {}
+        stages = {}
+        if 'generation:read' in scopes and (role == 'owner' or '*:*:*' in user.permissions or 'generation:read' in user.permissions):
+            stages = await GenerationReadDao.asset_stages(db, [a.current_version_id for a, _ in rows if a.media_type == 'video'],
+                project_id, None if scopes['generation:read'] == 'project' else user.user.user_id)
         items = []
         for asset, entry in rows:
             result = await cls.result(db, asset)
+            result['videoOrigin'] = stages.get(asset.current_version_id)
             result['commentCount'] = comment_counts.get(asset.current_version_id, 0) if can_read_comments else None
             result['allowedActions'] = sorted(
                 code
@@ -181,16 +188,15 @@ class AssetService:
             if model:
                 policy = upload_policy(model[1].gateway_alias, video_model_version)
                 role = next((role for role in policy.roles if role != 'reference_video'), 'reference_image')
-                item = dict(mediaType='image', mediaRole=role, width=file.width, height=file.height,
+                item = dict(assetVersionId=version_id, mediaType='image', mediaRole=role, width=file.width, height=file.height,
                             sha256=file.sha256, byteSize=size, mimeType=mime)
                 if requires_copy(item, policy) or not (file.width and file.height):
                     await db.rollback()
-                    rendered = await run_in_threadpool(prepare_image, storage or StorageService(), key, item, policy)
+                    rendered = await run_in_threadpool(cached_image, storage or StorageService(), key, item, policy)
                     if rendered:
-                        data, mime, _ = rendered
-                        headers = {'Content-Length': str(len(data)), 'Cache-Control': 'no-store',
+                        headers = {'Content-Length': str(rendered.size), 'Cache-Control': 'no-store',
                                    'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff'}
-                        return None if head else iter((data,)), headers, mime, 200
+                        return None if head else iter((await run_in_threadpool(rendered.path.read_bytes),)), headers, rendered.mime, 200
         async def record_download(byte_range):
             try:
                 # 打开文件期间事务已释放，发送前重新校验撤权及回收状态。
@@ -229,7 +235,8 @@ class AssetService:
         """预览仅投影有权读取的生成参数，不暴露供应商执行快照。"""
         from exceptions.exception import PermissionException
         from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
-        from module_higgsfield.dao.generation_read_dao import GenerationReadDao
+        from module_higgsfield.service.generation_read_service import GenerationReadService
+        from module_higgsfield.service.sample_video_service import SampleVideoService
 
         seen = set()
         while version and version.version_id not in seen:
@@ -248,7 +255,7 @@ class AssetService:
         if job is None:
             return None
         try:
-            await WorkspaceService.authorize(db, user, job.project_id, 'generation:read', owner_id=job.actor_id)
+            _, _, allowed = await WorkspaceService.authorize(db, user, job.project_id, 'generation:read', owner_id=job.actor_id)
         except PermissionException:
             return None
         snapshot = job.input_snapshot or {}
@@ -269,7 +276,22 @@ class AssetService:
         text = '\n'.join(paragraphs)
         parameters = snapshot.get('parameters') or {}
         model = await GenerationReadDao.model(db, job.model_version_id)
+        stage = snapshot.get('videoStage')
+        extra = {}
+        if stage == 'sample' and 'asset:read' in allowed:
+            reference = await SampleVideoService.saved_reference(db, job)
+            extra['sample'] = {
+                'id': str(job.job_id), 'projectId': str(job.project_id), 'model': {'versionId': str(job.model_version_id)},
+                'sampleExpiresAt': reference['expiresAt'] if reference else None,
+                'sampleFinals': await GenerationReadDao.sample_finals(db, job, user.user.user_id),
+                'canGenerate': 'generation:create' in allowed,
+            }
+        elif stage == 'final':
+            source = await GenerationReadService.source_job(db, user, job)
+            version_id = await db.scalar(GenerationReadDao.video_version(int(source))) if source else None
+            extra['sourceSampleVersionId'] = str(version_id) if version_id else None
         return {
+            **extra, 'videoStage': stage,
             'jobId': str(job.job_id),
             'prompt': text,
             'modelName': model.display_name if model else None,

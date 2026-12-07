@@ -1,8 +1,11 @@
 """按已持久化证据展示执行过程，未观察到的节点不推测为成功。"""
 from datetime import datetime
+from hashlib import sha256
 
 from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
 from module_higgsfield.service.provider_exchange_service import ProviderExchangeService
+from module_higgsfield.service.provider_upload_crypto_service import ProviderUploadCryptoService
+from exceptions.exception import ServiceWarning
 
 
 def elapsed(start, end):
@@ -66,10 +69,14 @@ class GenerationTraceService:
                      'archiving': '正在保存结果', 'source_expired': '结果源地址已过期'}.get(data.get('archiveState'))
         if event.event_type == 'task.problem':
             label = '执行遇到问题'
-        return {'id': str(event.sequence), 'time': event.occurred_time, 'label': label} if label else None
+        if event.event_type == 'usage.updated':
+            label = '用量记录已更新'
+        code = (data.get('archiveState') if event.event_type == 'output.state' else
+                data.get('stage') or data.get('orchestrationState') or event.event_type)
+        return {'id': str(event.sequence), 'time': event.occurred_time, 'label': label, 'code': code} if label else None
 
     @staticmethod
-    def call(call, *, include_body=True):
+    def call(call, *, include_body=True, replay_urls=None):
         metadata = call.request_metadata or {}
         exchanges = []
         for row in sorted(metadata.get('exchanges', {}).values(), key=lambda item: item.get('startedAt') or '')[-20:]:
@@ -87,6 +94,7 @@ class GenerationTraceService:
                 'responseBodyAt': row.get('responseBodyAt'), 'timingsMs': row.get('timingsMs', {}),
                 'requestBodyBytes': row.get('requestBodyBytes'),
                 'requestBodySha256': row.get('requestBodySha256'),
+                'curl': ProviderExchangeService.apifox_curl(request, (replay_urls or {}).get(row.get('id'))) if include_body else None,
                 'httpStatus': row.get('httpStatus'), 'transport': row.get('transport'),
                 'request': ProviderExchangeService.redact(request.get('body')) if include_body else None,
                 'response': ProviderExchangeService.redact(row.get('response')) if include_body else None,
@@ -105,7 +113,7 @@ class GenerationTraceService:
                 'exchanges': exchanges}
 
     @staticmethod
-    def transfer_summary(media, reused, calls):
+    def transfer_summary(media, reused, calls, *, include_versions=False):
         """按固定引用顺序列出各次传输，只有请求体发送完成才确认字节数。"""
         media = [{**item, 'ordinal': item.get('ordinal', index)} for index, item in enumerate(media)]
         transfers = {item['ordinal']: [] for item in media}
@@ -143,11 +151,12 @@ class GenerationTraceService:
             if ordinal in transfers:
                 transfers[ordinal].append({'mode': 'reuse', 'bytes': 0, 'durationMs': 0})
         return {'references': [{'ordinal': item['ordinal'], 'mediaType': item.get('mediaType'),
+                                **({'assetVersionId': str(item['assetVersionId'])} if include_versions and item.get('assetVersionId') else {}),
                                 'transfers': transfers[item['ordinal']]} for item in media],
                 'supplierWaits': waits}
 
     @classmethod
-    async def read(cls, db, job, *, include_body=True):
+    async def read(cls, db, job, *, include_body=True, include_media_urls=False):
         events = await GenerationTraceDao.events(db, job.job_id)
         calls = await GenerationTraceDao.calls(db, job.job_id)
         timeline = []
@@ -156,10 +165,40 @@ class GenerationTraceService:
             item = cls.event(event)
             if item is not None:
                 item['sincePreviousMs'] = max(0, round((event.occurred_time - previous).total_seconds() * 1000)) if previous else None
+                if include_body and event.event_type == 'output.state' and event.payload.get('outputId'):
+                    item.update(outputId=str(event.payload['outputId']), archiveState=event.payload.get('archiveState'))
                 previous = event.occurred_time
                 timeline.append(item)
         media = (job.input_snapshot or {}).get('compiled', {}).get('media', [])
         reused = await GenerationTraceDao.reused_ordinals(db, job.job_id) if media else set()
-        return {**cls.transfer_summary(media, reused, calls), 'attemptCount': job.attempt_count,
+        replay_urls = {}
+        for call in calls if include_media_urls and include_body and media else ():
+            if call.operation not in ('image', 'video_submit'):
+                continue
+            for row in (call.request_metadata or {}).get('exchanges', {}).values():
+                slots = list(ProviderExchangeService.media_slots((row.get('request') or {}).get('body')))
+                if len(slots) != len(media) or not row.get('id') or not row.get('startedAt'):
+                    continue
+                uploads = await GenerationTraceDao.media_uploads(db, job, media, datetime.fromisoformat(row['startedAt']))
+                resolved = {}
+                for index, (container, key) in enumerate(slots):
+                    if container[key] != '[媒体或外部地址已脱敏]':
+                        continue
+                    candidates = [u for u in uploads if str(u.asset_version_id) == str(media[index]['assetVersionId'])]
+                    digest = (row.get('mediaUrlHashes') or {}).get(str(index))
+                    if not digest and len(candidates) != 1:
+                        continue
+                    for upload in candidates:
+                        try:
+                            url = ProviderUploadCryptoService().decrypt(upload.url_ciphertext, upload.provider_upload_id,
+                                                                       upload.credential_version_id)
+                        except ServiceWarning:
+                            continue
+                        if not digest or sha256(url.encode()).hexdigest() == digest:
+                            resolved[index] = url
+                            break
+                replay_urls[row['id']] = resolved
+        return {**cls.transfer_summary(media, reused, calls, include_versions=include_body),
+                'pollSummary': await GenerationTraceDao.poll_summary(db, job.job_id), 'attemptCount': job.attempt_count,
                 'events': timeline,
-                'calls': [cls.call(call, include_body=include_body) for call in calls]}
+                'calls': [cls.call(call, include_body=include_body, replay_urls=replay_urls) for call in calls]}

@@ -1,5 +1,6 @@
 """视频测试持久化任务编号后轮询，进程恢复也不重复提交付费生成。"""
 
+from module_higgsfield.service.gateway_image_test import native_gateway, BASE, VIDEO_PATH
 from datetime import datetime, timedelta
 
 from module_higgsfield.dao.credential_test_dao import CredentialTestDao
@@ -12,7 +13,7 @@ from module_higgsfield.service.credential_test_response_service import Credentia
 from module_higgsfield.service.provider_http_service import ProviderHttpService
 from module_higgsfield.service.videoplus_response_service import VideoPlusResponseService
 from module_higgsfield.service.archive_worker_runtime import video_download_policy
-from module_higgsfield.service.output_download_service import OutputDownloadService
+from module_higgsfield.service.output_download_service import OutputDownloadService, UnconfirmedDownloadHost
 from module_higgsfield.service.credential_test_usage_service import CredentialTestUsageService
 from module_higgsfield.service.credential_test_billing_service import CredentialTestBillingService
 from module_higgsfield.service.production_policy_service import ProductionPolicyService
@@ -21,7 +22,7 @@ from module_higgsfield.service.production_policy_service import ProductionPolicy
 class CredentialVideoTestService:
     @staticmethod
     async def submitted(executor, test_id, intent, response):
-        fact = VideoPlusResponseService.submission(response.http_status or 0, response.body)
+        fact = VideoPlusResponseService.submission(response.http_status or 0, response.body, native=native_gateway(intent.binding.config))
         if fact.acceptance == 'accepted':
             submission_evidence = await executor.evidence_storage.save(response.body, intent.call_id, test_id)
             async with executor.sessions() as db:
@@ -72,7 +73,9 @@ class CredentialVideoTestService:
                 test.cost_center_id, test.model_version_id)
             transport = executor.transport_factory(binding) if executor.transport_factory else ProviderHttpService.from_versions(
                 binding.config, binding.version, crypto=executor.credentials)
+            native = native_gateway(binding.config)
             call_id = call.call_id
+            recovered_submission = call.request_metadata.get('videoRecoveredSubmission')
             call.request_metadata = {**call.request_metadata, 'videoNextPoll': (now + timedelta(seconds=300)).isoformat()}
             stored_video = call.response_metadata.get('testVideoFile') if call.response_metadata else None
             await db.commit()
@@ -89,7 +92,7 @@ class CredentialVideoTestService:
             latest['receivedAt'] = (await JobLeaseDao.now(db)).isoformat()
             call.request_metadata = {**call.request_metadata, 'videoLatestPoll': latest}
             await db.commit()
-        fact = VideoPlusResponseService.polling(response.http_status or 0, response.body, expected_task_id=task_id, input_image_count=0)
+        fact = VideoPlusResponseService.polling(response.http_status or 0, response.body, expected_task_id=task_id, input_image_count=0, native=native)
         if fact.upstream_state not in {'succeeded', 'failed'}:
             async with executor.sessions() as db:
                 call = await ProviderCallDao.locked(db, call_id)
@@ -98,7 +101,15 @@ class CredentialVideoTestService:
             return True
         evidence = await executor.evidence_storage.save(response.body, call_id, test_id)
         async with executor.sessions() as db:
-            await CredentialTestResponseService.register(db, test_id, call_id, evidence, http_status=response.http_status)
+            if recovered_submission:
+                call = await ProviderCallDao.locked(db, call_id)
+                # 历史误判时创建响应已占用不可变证据索引，单独保存最终查询证据。
+                if not call.request_metadata.get('videoRecoveredFinalEvidence'):
+                    call.request_metadata = {**call.request_metadata, 'videoRecoveredFinalEvidence': evidence,
+                                             'videoRecoveredFinalStatus': response.http_status}
+                await db.commit()
+            else:
+                await CredentialTestResponseService.register(db, test_id, call_id, evidence, http_status=response.http_status)
         return await CredentialVideoTestService.finish_saved(executor, test_id)
 
     @staticmethod
@@ -113,10 +124,16 @@ class CredentialVideoTestService:
             if not call or not call.request_metadata.get('videoTaskId') or evidence is None:
                 return False
             task_id, call_id, status = call.request_metadata['videoTaskId'], call.call_id, evidence.http_status
+            native = call.request_metadata.get('requestSnapshot', {}).get('url') == f'{BASE}/{VIDEO_PATH}'
             saved = bool((call.response_metadata or {}).get('testVideoFile'))
             facts = {key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}
+            if call.request_metadata.get('videoRecoveredSubmission'):
+                facts = call.request_metadata.get('videoRecoveredFinalEvidence')
+                if not facts:
+                    return False
+                status = call.request_metadata['videoRecoveredFinalStatus']
         body = await executor.evidence_storage.load(facts, call_id, test_id)
-        fact = VideoPlusResponseService.polling(status, body, expected_task_id=task_id, input_image_count=0)
+        fact = VideoPlusResponseService.polling(status, body, expected_task_id=task_id, input_image_count=0, native=native)
         # 费用随真实结果入账；归档失败不能丢掉已发生的消费。
         async with executor.sessions() as db:
             test = await CredentialTestDao.locked(db, test_id)
@@ -135,8 +152,13 @@ class CredentialVideoTestService:
                 # 只记录安全错误类别；保留生成事实，不能把归档失败误报为仍在生成。
                 async with executor.sessions() as db:
                     call = await ProviderCallDao.locked(db, call_id)
-                    call.request_metadata = {**call.request_metadata, 'videoArchiveIssue':
-                        'DOWNLOAD_TIMEOUT' if isinstance(exc, TimeoutError) else 'ARCHIVE_RETRY_REQUIRED'}
+                    metadata = dict(call.request_metadata)
+                    metadata.pop('videoArchiveHost', None)
+                    if isinstance(exc, UnconfirmedDownloadHost):
+                        metadata.update(videoArchiveIssue='DOWNLOAD_HOST_UNCONFIRMED', videoArchiveHost=exc.host)
+                    else:
+                        metadata['videoArchiveIssue'] = 'DOWNLOAD_TIMEOUT' if isinstance(exc, TimeoutError) else 'ARCHIVE_RETRY_REQUIRED'
+                    call.request_metadata = metadata
                     await db.commit()
                 raise
             # ffprobe 校验返回 Decimal 秒数；JSONB 中保留十进制字符串，避免浮点误差。
@@ -145,6 +167,8 @@ class CredentialVideoTestService:
             async with executor.sessions() as db:
                 call = await ProviderCallDao.locked(db, call_id)
                 call.response_metadata = {**(call.response_metadata or {}), 'testVideoFile': stored_video}
+                call.request_metadata = {k: v for k, v in call.request_metadata.items()
+                                         if k not in {'videoArchiveIssue', 'videoArchiveHost'}}
                 await db.commit()
             saved = True
         passed = fact.upstream_state == 'succeeded' and bool(fact.outputs) and saved

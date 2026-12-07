@@ -1,5 +1,8 @@
 import request from '@/utils/request'
 
+export const getTeamBalance = signal =>
+  request({ url: '/api/admin/v1/billing/team-balance', signal, timeout: 20000, skipErrorMessage: true })
+
 export const listBillingConsumers = (keyword, signal) =>
   request({ url: '/api/admin/v1/billing-consumers', params: { keyword }, signal })
 

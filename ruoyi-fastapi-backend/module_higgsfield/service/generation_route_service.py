@@ -15,7 +15,7 @@ from module_higgsfield.service.project_workspace_service import WorkspaceService
 
 class GenerationRouteService:
     @classmethod
-    async def select(cls, db: AsyncSession, user: CurrentUserModel, project_id: int, version_id: int, *, allow_queue=False) -> dict:
+    async def select(cls, db: AsyncSession, user: CurrentUserModel, project_id: int, version_id: int, *, allow_queue=False, sample_route=None) -> dict:
         """必须在输入准备前调用；调用方在同一事务持锁写入任务后才可提交。"""
         await WorkspaceService.authorize(db, user, project_id, 'generation:create', write=True)
         group = await RoutingDao.group(db, project_id, lock=True)
@@ -110,12 +110,18 @@ class GenerationRouteService:
                     'region': account.region,
                     'upstreamProject': account.upstream_project,
                 }
+                if sample_route is not None and any(choice[key] != sample_route.get(key) for key in (
+                    'connectionVersionId', 'accountId', 'region', 'upstreamProject'
+                )):
+                    continue
                 if not full:
                     return choice
                 if queued_route is None:
                     queued_route = choice
         if queued_route is not None:
             return queued_route
+        if sample_route is not None:
+            WorkspaceService.conflict('SAMPLE_ROUTE_CHANGED', '原样片的供应商线路或账号不可用，请恢复原线路后再出片')
         WorkspaceService.conflict('GENERATION_ROUTE_UNAVAILABLE',
             '当前生成名额已占满，请等待正在处理的任务结束；若长期无变化，请管理员核查任务记录。'
             if capacity_full else '模型连接或凭据当前不可用，请管理员检查启用状态和有效期。')

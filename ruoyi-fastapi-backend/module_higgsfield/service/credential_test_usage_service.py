@@ -17,6 +17,7 @@ class CredentialTestUsageService:
         if (fact.parser_version, fact.source_path) not in {
             ('videoplus-image-usage-v1', 'choices[0].message.content.usage'),
             ('videoplus-video-usage-v1', 'usage'),
+            ('m-seedance-usage-v1', 'usage'),
             ('videoplus-h3-usage-v1', 'task.usage'),
         }:
             raise ValueError('测试用量解析规则与当前图片探针不一致')

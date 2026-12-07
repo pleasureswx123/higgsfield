@@ -20,6 +20,7 @@ export const retryGenerationArchive = (
   })
 
 export interface GenerationSubmission {
+  videoStage?: 'sample' | 'final'
   projectId: string
   kind: 'image' | 'video'
   modelVersionId: string
@@ -33,7 +34,11 @@ export interface GenerationSubmission {
   targetElementId?: string
   estimateToken?: string
 }
-export type VideoReferenceInput = Pick<GenerationSubmission, 'projectId' | 'modelVersionId' | 'references'> & { taskType?: 'edit' | 'extend' }
+export type VideoReferenceInput = Pick<GenerationSubmission, 'projectId' | 'modelVersionId' | 'references'> & { taskType?: 'edit' | 'extend'; extendDirection?: 'before' | 'after' }
+export const prepareReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
+  request<{ code: number }>({
+    url: '/api/v1/generations/prepare-references', method: 'post', data, signal, timeout: 300000,
+  })
 export const checkVideoReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
   request<{ code: number; data: { issues: string[]; adapted: string[]; videoSeconds?: string; videoDurations?: Record<string, string> } }>({
     url: '/api/v1/generations/check-video-references', method: 'post', data, signal, timeout: 120000,
@@ -133,14 +138,24 @@ export const updateOutputStatus = (
   url: `/api/v1/outputs/${encodeURIComponent(id)}/work-status`, method: 'post', data, signal,
   headers: { 'Idempotency-Key': key },
 })
+export interface SampleFinalSource {
+  id: string
+  projectId: string
+  model: { versionId: string }
+  sampleExpiresAt?: string | null
+  sampleFinals?: { id: string; resolution: string; failed: boolean; inProgress?: boolean; assetVersionId?: string | null }[]
+}
 export interface GenerationSnapshot extends GenerationSummary {
+  sampleExpiresAt?: SampleFinalSource['sampleExpiresAt']
+  sampleFinals?: SampleFinalSource['sampleFinals']
   execution?: {
-    references?: { ordinal: number; mediaType: string; transfers: {
+    pollSummary?: { firstQueryAt?: string | null; resultAt?: string | null; resultWaitMs?: number | null; count: number; finishedCount: number; requestMs: number | null }
+    references?: { assetVersionId?: string; ordinal: number; mediaType: string; transfers: {
       mode: 'upload' | 'inline' | 'reuse'; bytes: number | null; durationMs: number | null
     }[] }[]
     supplierWaits?: { operation: string; sent: boolean; finished: boolean; videoResultMs?: number | null; headersMs: number | null; bodyMs: number | null; elapsedMs: number | null }[]
     attemptCount: number
-    events: { id: string; time: string; label: string; sincePreviousMs?: number | null }[]
+    events: { id: string; time: string; label: string; code?: string; outputId?: string; archiveState?: string; sincePreviousMs?: number | null }[]
     calls: {
       id: string; operation: string; httpStatus: number | null; acceptance: string
       startedAt: string | null; finishedAt: string | null
@@ -151,6 +166,7 @@ export interface GenerationSnapshot extends GenerationSummary {
         timingsMs?: Record<string, number>
         requestBodyBytes?: number | null
         requestBodySha256?: string | null
+        curl?: string | null
         transport: string | null; request: unknown; response: unknown; issue: unknown
         diagnostic?: { exceptionType?: string; receivedBytes?: number; phase?: string; failedPhase?: string; [key: string]: unknown }
       }[]
@@ -227,6 +243,7 @@ export type GenerationState =
   | 'blocked'
 export type GenerationKind = 'image' | 'video' | 'chat'
 export interface GenerationSummary {
+  videoStage?: 'sample' | 'final' | null
   queueReason?: 'capacity_unknown' | 'capacity_full' | 'channel_paused' | null
   folderId?: string | null
   executionStage?: string | null

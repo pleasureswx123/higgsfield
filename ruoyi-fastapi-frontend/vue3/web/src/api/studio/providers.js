@@ -1,6 +1,8 @@
 import request from '@/utils/request'
 
 const base = '/api/admin/v1'
+export const readKeyForCopy = (connectionId, versionId) =>
+  request({ url: `${base}/provider-connections/${connectionId}/keys/${versionId}/copy`, method: 'post', headers: { repeatSubmit: false } })
 export const listProviderConnections = (params) =>
   request({ url: `${base}/provider-connections`, params })
 export const getProviderConnection = (id) => request({ url: `${base}/provider-connections/${id}` })

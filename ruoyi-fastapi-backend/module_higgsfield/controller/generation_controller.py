@@ -7,6 +7,7 @@ from common.router import APIRouterPro
 from module_higgsfield.controller.project_workspace_controller import Db, Key, ProjectId, User, mutation_response
 from module_higgsfield.entity.vo.generation_action_vo import GenerationCancel, GenerationRetryArchive
 from module_higgsfield.entity.vo.generation_input_vo import GenerationInput, VideoReferenceCheck
+from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
 from module_higgsfield.service.video_reference_check_service import VideoReferenceCheckService
 from module_higgsfield.entity.vo.generation_query_vo import GenerationQuery, GenerationActivityQuery
 from module_higgsfield.service.generation_activity_service import GenerationActivityService
@@ -18,11 +19,21 @@ from module_higgsfield.service.generation_read_service import GenerationReadServ
 from module_higgsfield.service.generation_validation_service import GenerationValidationService
 from module_higgsfield.service.task_event_service import TaskEventService
 from module_higgsfield.service.project_activity_stream_service import ProjectActivityStreamService
+from module_higgsfield.service.project_workspace_service import WorkspaceService
 from utils.response_util import ResponseUtil
 
 generation_controller = APIRouterPro(
     prefix='/api/v1', tags=['制作平台-生成任务'], order_num=87, dependencies=[PreAuthDependency()]
 )
+
+
+@generation_controller.post('/generations/prepare-references', summary='提前准备已选参考素材')
+async def prepare_references(request: Request, payload: VideoReferenceCheck, db: Db, user: User):
+    try:
+        await ReferencePreparationService.run(db.bind, user, payload, request.is_disconnected)
+    except ValueError:
+        WorkspaceService.conflict('REFERENCE_PREPARATION_FAILED', '参考素材尚未准备完成，提交时将重新核对')
+    return ResponseUtil.success()
 
 
 @generation_controller.post('/generations/check-video-references', summary='只读检查视频参考素材及可适配性')
@@ -87,7 +98,8 @@ async def original_input(request: Request, job_id: ProjectId, db: Db, user: User
 
 @generation_controller.get('/generations/{job_id}', summary='读取任务聚合状态与已授权输出快照')
 async def snapshot(request: Request, job_id: ProjectId, db: Db, user: User):
-    return ResponseUtil.success(data=await GenerationReadService.snapshot(db, user, job_id))
+    return ResponseUtil.success(data=await GenerationReadService.snapshot(db, user, job_id, include_media_urls=True),
+                                headers={'Cache-Control': 'no-store'})
 
 
 @generation_controller.get('/generations/{job_id}/events', summary='订阅任务持久事件与重放')

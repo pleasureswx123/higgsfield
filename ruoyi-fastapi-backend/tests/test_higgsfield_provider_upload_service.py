@@ -2,6 +2,10 @@
 
 import asyncio
 import importlib.util
+from contextlib import nullcontext
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import json
 import os
 import unittest
@@ -85,6 +89,43 @@ class ProviderUploadServiceTests(unittest.IsolatedAsyncioTestCase):
                 'expires_in': 3600,
             },
         )
+
+    async def test_selection_and_worker_share_one_upload(self):
+        from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
+        async with self.sessions() as db:
+            snapshot, credential = (await db.execute(text('SELECT input_snapshot, credential_version_id FROM hf_creation_job'))).one()
+        item = snapshot['compiled']['media'][0]
+        owner = dict(preparation_project_id=self.project_id, actor_id=self.owner.user.user_id,
+                     account_id=int(snapshot['route']['accountId']), credential_version_id=credential)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def send(stream):
+            started.set()
+            await release.wait()
+            return self.response()
+
+        transport = SimpleNamespace(connection=SimpleNamespace(config=SimpleNamespace(operation_timeout_seconds=30)),
+                                    upload=AsyncMock(side_effect=send))
+        storage = SimpleNamespace(open_key=lambda *a, **kw: nullcontext(BytesIO(b'x' * 10)))
+
+        async def select_reference():
+            async with self.sessions() as db:
+                await ReferencePreparationService.prepare_item(db, owner, transport, self.upload_crypto, storage,
+                                                              'test/file', item, None, 60, 100, None)
+
+        with patch('module_higgsfield.service.reference_preparation_service.upload_copy', new=AsyncMock(return_value=None)):
+            first = asyncio.create_task(select_reference())
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                await select_reference()
+                self.assertEqual((await self.begin()).status, 'busy')
+            finally:
+                release.set()
+                await first
+            self.assertEqual((await self.begin()).status, 'ready')
+            transport.upload.assert_awaited_once()
+            await select_reference()
+            transport.upload.assert_awaited_once()
 
     async def test_concurrent_preparation_then_ready_reuse(self) -> None:
         results = await asyncio.gather(self.begin(), self.begin())

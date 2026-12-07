@@ -2,10 +2,11 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { readBrief } from '@/api/projectWorkspace'
 import { useAssetUploads } from './useAssetUploads'
+import type { Asset } from '@/api/assets'
 import { assetUploadMime } from '@/utils/assetFormats'
 
 /** 引用选择器复用素材上传流水线，上传前实时核验当前项目授权。 */
-export function useReferenceUploads(projectId: string, folder: () => string | null, disabled: () => boolean, changed: () => void) {
+export function useReferenceUploads(projectId: string, folder: () => string | null, disabled: () => boolean, changed: (asset?: Asset) => void) {
   const auth = useAuthStore()
   const uploads = useAssetUploads(projectId, changed)
   const checking = ref(false), error = ref('')

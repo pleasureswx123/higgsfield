@@ -1,5 +1,7 @@
 """从已记录调用事实生成固定脱敏说明，不展示供应商自由文本。"""
 
+from datetime import datetime, timezone
+
 from module_higgsfield.dao.generation_read_dao import GenerationReadDao
 from module_higgsfield.service.preparation_diagnostic_service import PreparationDiagnosticService
 
@@ -62,6 +64,10 @@ class GenerationDiagnosticService:
 
     @classmethod
     async def read(cls, db, job):
+        if job.orchestration_state == '6' and (job.input_snapshot or {}).get('videoStage') == 'final':
+            expires = job.input_snapshot.get('sampleExpiresAt')
+            if expires and datetime.fromisoformat(expires) <= datetime.now(timezone.utc):
+                return {'code': 'SAMPLE_EXPIRED', 'phase': 'submit', 'message': '样片引用已过期，请重新生成样片后出片。'}
         if job.orchestration_state == '3':
             actual = cls.project(job, await GenerationReadDao.latest_execution_call(db, job.job_id))
             if actual:

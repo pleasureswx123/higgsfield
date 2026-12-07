@@ -1,6 +1,7 @@
 """调用记录查询不接受供应商原始载荷或秘密筛选条件。"""
 from datetime import UTC
 from typing import Literal
+from common.vo import PageModel
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 from module_higgsfield.entity.vo.project_workspace_vo import WorkspaceInput, BigId
 
@@ -24,3 +25,7 @@ class ProviderCallQuery(WorkspaceInput):
         if self.from_time is not None and self.to_time is not None and self.from_time >= self.to_time:
             raise ValueError('调用查询结束时间必须晚于开始时间')
         return self
+
+
+class ProviderCallPage(PageModel):
+    media_transfers: dict[str, int | str]

@@ -44,6 +44,8 @@ class ProviderUploadStorageTests(unittest.IsolatedAsyncioTestCase):
         self.migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.migration)
         await self.migrate('upgrade')
+        from tests.migration_fixture import apply_migrations
+        await apply_migrations(self.engine, '20261204_104_reference_preparation.py')
         spec = importlib.util.spec_from_file_location(
             'provider_upload_storage',
             MIGRATION_PATH,

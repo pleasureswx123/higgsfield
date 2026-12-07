@@ -18,6 +18,19 @@
 }
 .studio-input::placeholder,
 .studio-select-trigger[data-placeholder] { color: var(--muted-foreground); }
+
+.studio-brand-radio .el-radio-button {
+  --el-radio-button-checked-bg-color: var(--primary);
+  --el-radio-button-checked-text-color: var(--primary-foreground);
+  --el-radio-button-checked-border-color: var(--primary);
+}
+.studio-brand-radio .el-radio-button.is-active .el-radio-button__inner { font-weight: 700; }
+@media (hover: hover) {
+  .studio-brand-radio .el-radio-button:not(.is-disabled):not(.is-active):hover .el-radio-button__inner {
+    background-color: color-mix(in srgb, var(--primary) 18%, var(--surface));
+    color: var(--foreground);
+  }
+}
 .studio-input:hover:not(:disabled):not(:focus),
 .studio-select-trigger:hover:not(:disabled) { border-color: var(--control-hover-border); }
 .studio-input:focus-visible,

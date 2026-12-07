@@ -33,7 +33,7 @@ class CredentialTestExecutorService:
             transport = (self.transport_factory(binding) if self.transport_factory else
                 ProviderHttpService.from_versions(binding.config, binding.version, crypto=self.credentials,
                                                    max_response_bytes=self.response_limit))
-            if probe_path(binding.config) == IMAGE_PATH and isinstance(transport, ProviderHttpService):
+            if binding.model_kind == 'image' and probe_path(binding.config) == IMAGE_PATH and isinstance(transport, ProviderHttpService):
                 transport.configure_sync_image_timeout()
             return payload
         try:
@@ -57,7 +57,7 @@ class CredentialTestExecutorService:
         if intent is None:
             return False
         # 取消、进程退出或证据落盘失败均保留已提交意图；禁止重新调用 submit。
-        native_image = probe_path(intent.binding.config) == IMAGE_PATH
+        native_image = intent.binding.model_kind == 'image' and probe_path(intent.binding.config) == IMAGE_PATH
         if native_image:
             response = await transport.submit_native_image(intent.payload)
             response = await retain_image(response, self.storage, self.max_decoded_bytes)

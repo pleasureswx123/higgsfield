@@ -42,7 +42,7 @@ class ReferenceLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await asset_lifecycle.AssetLifecycleTests.asyncSetUp(self)
         self.project_id = int(self.project_id)
         async with self.engine.begin() as conn:
-            for filename in ('20261027_29_jobs_outbox.py', '20261027_35_provider_calls.py'):
+            for filename in ('20261027_29_jobs_outbox.py', '20261027_35_provider_calls.py', '20261204_104_reference_preparation.py'):
                 spec = importlib.util.spec_from_file_location('reference_lifecycle', Path(__file__).resolve().parents[1] / 'alembic/versions' / filename)
                 migration = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(migration)

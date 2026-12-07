@@ -24,7 +24,7 @@ class CredentialTestRequestTests(unittest.IsolatedAsyncioTestCase):
         self.owner.user.admin = True
         async with self.engine.begin() as conn:
             await conn.execute(text('ALTER TABLE sys_user ADD COLUMN dept_id bigint'))
-            for name in ('20261027_35_provider_calls.py', '20261027_38_usage_records.py', '20261027_39_billing_facts.py', '20261028_56_cost_centers.py', '20261028_57_credential_tests.py', '20261028_58_credential_test_permission.py'):
+            for name in ('20261027_35_provider_calls.py', '20261204_104_reference_preparation.py', '20261027_38_usage_records.py', '20261027_39_billing_facts.py', '20261028_56_cost_centers.py', '20261028_57_credential_tests.py', '20261028_58_credential_test_permission.py'):
                 spec = importlib.util.spec_from_file_location('test_request_migration', Path(__file__).resolve().parents[1] / 'alembic/versions' / name)
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)

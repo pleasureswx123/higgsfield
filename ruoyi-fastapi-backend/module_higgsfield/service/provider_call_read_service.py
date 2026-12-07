@@ -2,6 +2,7 @@
 import re
 from module_higgsfield.service.provider_exchange_service import ProviderExchangeService
 from common.vo import PageModel
+from module_higgsfield.entity.vo.provider_call_query_vo import ProviderCallPage
 from module_higgsfield.dao.provider_call_read_dao import ProviderCallReadDao, STATES
 from module_higgsfield.service.admin_scope_service import AdminScopeService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
@@ -98,7 +99,8 @@ class ProviderCallReadService:
     async def listing(cls, db, user, query):
         actor, roles = await AdminScopeService.context(db, user, 'operations:read')
         rows, total = await ProviderCallReadDao.page(db, query, actor, roles)
-        return PageModel(rows=[cls.summary(row) for row in rows], total=total,
+        transfers = await ProviderCallReadDao.media_transfers(db, query, actor, roles)
+        return ProviderCallPage(mediaTransfers=transfers, rows=[cls.summary(row) for row in rows], total=total,
                          pageNum=query.page_num, pageSize=query.page_size,
                          hasNext=query.page_num * query.page_size < total)
 

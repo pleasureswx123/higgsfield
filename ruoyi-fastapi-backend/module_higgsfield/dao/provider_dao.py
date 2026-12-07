@@ -11,24 +11,35 @@ class ProviderDao:
         """只读连接卡片需要的密钥尾号和状态，不读取密文。"""
         v, c, a = HfCredentialVersion, HfProviderCredential, HfProviderAccount
         valid = (v.valid_from <= func.now()) & (v.valid_until.is_(None) | (v.valid_until > func.now()))
-        query = select(v.connection_version_id, v.masked_suffix, v.state, valid.label('valid')).join(
+        query = select(v.connection_version_id, v.credential_version_id, v.masked_suffix, v.state, valid.label('valid')).join(
             c, c.credential_id == v.credential_id
         ).join(a, a.account_id == c.account_id).where(
             v.connection_version_id.in_(version_ids), a.status == '0', c.status.in_(['0', '1']),
             v.state.in_(['0', '1']), v.revoked_time.is_(None),
         ).order_by(v.state.desc(), v.credential_version_id.desc())
         grouped = {}
-        for version_id, suffix, state, is_valid in await db.execute(query):
+        for version_id, key_id, suffix, state, is_valid in await db.execute(query):
             grouped.setdefault(version_id, []).append({
+                'versionId': str(key_id),
                 'maskedSuffix': suffix, 'status': ('active' if state == '1' else 'draft') if is_valid else 'invalid',
             })
         return grouped
 
     @staticmethod
-    async def catalog_key(db, connection_id, version_id):
+    async def active_gateway_versions(db, base_url):
+        version, connection = HfProviderConnectionVersion, HfProviderConnection
+        return (await db.scalars(select(version).join(
+            connection, connection.current_version_id == version.connection_version_id
+        ).where(connection.status == '1', version.base_url.in_((base_url, base_url + '/'))).limit(2))).all()
+
+    @staticmethod
+    async def catalog_key(db, connection_id, version_id, *, credential_version_id=None):
         """目录是网关级只读数据，优先使用当前连接有效的启用密钥，其次用草稿密钥。"""
         v, c, a = HfCredentialVersion, HfProviderCredential, HfProviderAccount
-        return await db.scalar(select(v).join(c, c.credential_id == v.credential_id)
+        query = select(v).join(c, c.credential_id == v.credential_id)
+        if credential_version_id is not None:
+            query = query.where(v.credential_version_id == credential_version_id)
+        return await db.scalar(query
             .join(a, a.account_id == c.account_id).where(
                 a.connection_id == connection_id, a.status == '0', c.status.in_(['0', '1']),
                 v.connection_version_id == version_id, v.state.in_(['0', '1']),

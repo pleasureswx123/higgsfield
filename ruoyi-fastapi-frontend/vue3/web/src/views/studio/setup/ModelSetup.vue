@@ -1,5 +1,6 @@
 <script setup>
 import { computed, watch, ref } from 'vue'
+import { gatewaySeedance25 } from '@/utils/videoModels'
 import TestEvidence from './TestEvidence.vue'
 import TestProgress from './TestProgress.vue'
 import { modelPriceSources } from '@/utils/modelPriceSources'
@@ -32,7 +33,7 @@ const probeFields = computed(() => {
   { key: 'format', label: '测试图片格式', options: fields.output_format?.enum ?? ['png', 'jpeg', 'webp'] },
   ].filter(field => field.key !== 'resolution' || !['Auto', 'Custom'].includes(form.imageTest.ratio))
 })
-const readyToEnable = computed(() => (!nativeGateway.value || modelName.value === 'mm-imagen2') && (enabled.value || (test.value?.state === 'passed' && test.value?.result?.modelVerified)))
+const readyToEnable = computed(() => (!nativeGateway.value || modelName.value === 'mm-imagen2' || gatewaySeedance25(modelName.value)) && (enabled.value || (test.value?.state === 'passed' && test.value?.result?.modelVerified)))
 const availableSources = computed(() => modelPriceSources(sources.value, modelVersion.value?.gatewayAlias || modelName.value))
 const source = computed(() => availableSources.value.find(row => row.id === selection.source))
 const videoPrices = computed(() => form.videoPrices)
@@ -118,14 +119,14 @@ const confirmRetest = () => prepareTest(true)
         </template>
 
         <template v-else-if="step === 1">
-          <div class="setup-model"><strong>{{ modelName }}</strong><span>{{ modelName === 'mm-h3' ? '视频生成 · 支持首尾帧或参考素材模式' : isVideo ? '视频生成 · 支持普通参考图、虚拟人物与参考视频' : '图片生成与编辑 · 底层 gpt-image-2' }}</span></div>
+          <div class="setup-model"><strong>{{ modelName }}</strong><span>{{ modelName === 'mm-h3' ? '视频生成 · 支持首尾帧或参考素材模式' : nativeGateway && isVideo ? (videoPreset.market === 'nova' ? 'M-Seedance 国内站 · 视频生成' : 'M-Seedance 国际站 · 视频生成') : isVideo ? '视频生成 · 支持普通参考图、虚拟人物与参考视频' : '图片生成与编辑 · 底层 gpt-image-2' }}</span></div>
           <p v-if="!modelVersions.length" class="setup-note">确认价格后自动保存模型参数配置，无需填写版本号。</p>
           <el-form-item v-else label="模型能力版本">
             <el-select v-model="selection.version" @change="changePriceVersion" placeholder="选择现有版本">
               <el-option v-for="row in modelVersions" :key="row.id" :value="row.id" :label="`第 ${row.versionNo} 版 · ${row.region} · ${row.status === 'published' ? '已发布' : row.status === 'verified' ? '已验证' : '待验证'}`" />
             </el-select>
           </el-form-item>
-          <p class="setup-note">{{ modelName === 'mm-h3' ? '支持 2K、4～15 秒，每次生成一个视频，按实际秒数与输入图片数量结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '员工可按当前版本选择比例、分辨率、画质、生成张数和文件格式。添加参考图后进入图片编辑。' }}</p>
+          <p class="setup-note">{{ modelName === 'mm-h3' ? '支持 2K、4～15 秒，每次生成一个视频，按实际秒数与输入图片数量结算。' : nativeGateway && isVideo ? '火山方舟 Seedance 2.5 标准版支持 480p、720p、1080p、4K，时长可选自动或 4～30 秒。按实际总 Token 及供应商美元报价结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '员工可按当前版本选择比例、分辨率、画质、生成张数和文件格式。添加参考图后进入图片编辑。' }}</p>
           <p v-if="!isVideo && modelVersion?.capabilities" class="setup-hint">
             当前版本每次最多生成 {{ modelVersion.capabilities.parametersSchema.properties.n?.maximum ?? 1 }} 张，
             最多使用 {{ modelVersion.capabilities.referenceRules.maxTotal }} 张参考图。
@@ -135,14 +136,15 @@ const confirmRetest = () => prepareTest(true)
             <el-checkbox v-model="form.extendImageCapabilities">为当前草稿配置自定义尺寸、背景和生成张数</el-checkbox>
             <el-form-item v-if="form.extendImageCapabilities" label="每次最多生成"><el-input-number v-model="form.imageMax" :min="1" :max="10" /> 张</el-form-item>
           </template>
-          <el-form-item v-if="videoPrices.length" label="换算汇率（1 USD = 多少 CNY）">
+          <el-form-item v-if="videoPrices.length && !nativeGateway" label="换算汇率（1 USD = 多少 CNY）">
             <el-input v-model="form.exchangeRate" inputmode="decimal" placeholder="例如 6.69" aria-label="美元兑人民币汇率" />
           </el-form-item>
-          <p v-if="videoPrices.length" class="setup-hint">下方价格可直接修改，单位为人民币 / 百万输出 Token，系统按上方汇率换算为美元结算。</p>
+          <p v-if="videoPrices.length && nativeGateway" class="setup-hint">供应商目录报价，单位为美元 / 百万总 Token。</p>
+          <p v-else-if="videoPrices.length" class="setup-hint">下方价格可直接修改，单位为人民币 / 百万输出 Token，系统按上方汇率换算为美元结算。</p>
           <el-table v-if="videoPrices.length" :data="videoPrices">
-            <el-table-column prop="resolution" label="分辨率" />
-            <el-table-column label="含参考视频（CNY / 百万输出 Token）"><template #default="{ row }"><el-input v-model="row.withVideo" inputmode="decimal" :aria-label="`${row.resolution} 含参考视频价格`" /></template></el-table-column>
-            <el-table-column label="无参考视频（CNY / 百万输出 Token）"><template #default="{ row }"><el-input v-model="row.withoutVideo" inputmode="decimal" :aria-label="`${row.resolution} 无参考视频价格`" /></template></el-table-column>
+            <el-table-column prop="resolution" label="分辨率"><template #default="{ row }">{{ row.resolution === '4k' ? '4K' : row.resolution }}</template></el-table-column>
+            <el-table-column :label="nativeGateway ? '含参考视频（USD）' : '含参考视频（CNY / 百万输出 Token）'"><template #default="{ row }"><span v-if="nativeGateway">{{ row.withVideo }}</span><el-input v-else v-model="row.withVideo" inputmode="decimal" :aria-label="`${row.resolution} 含参考视频价格`" /></template></el-table-column>
+            <el-table-column :label="nativeGateway ? '无参考视频（USD）' : '无参考视频（CNY / 百万输出 Token）'"><template #default="{ row }"><span v-if="nativeGateway">{{ row.withoutVideo }}</span><el-input v-else v-model="row.withoutVideo" inputmode="decimal" :aria-label="`${row.resolution} 无参考视频价格`" /></template></el-table-column>
           </el-table>
           <div v-if="modelName === 'mm-h3'" class="setup-grid">
             <el-form-item label="视频合计单价（USD / 秒）"><el-input v-model="form.secondPrice" inputmode="decimal" /></el-form-item>

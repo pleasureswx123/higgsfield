@@ -32,32 +32,65 @@ class CredentialTestExecutorTests(unittest.IsolatedAsyncioTestCase):
     request = requests.CredentialTestRequestTests.request
 
     async def test_video_waits_for_poll_and_archive_without_resubmission(self):
+        await self.check_video_recovery(native=False)
+
+    async def test_gateway_seedance_request_and_archive_without_resubmission(self):
+        await self.check_video_recovery(native=True)
+
+    async def test_gateway_nova_request_and_archive_without_resubmission(self):
+        await self.check_video_recovery(native=True, alias='mm-nova-sd-2.5')
+
+    async def test_recovered_video_keeps_original_creation_evidence(self):
+        await self.check_video_recovery(native=True, alias='mm-nova-sd-2.5', recovered=True)
+
+    async def check_video_recovery(self, *, native, alias='mm-eva-sd-2.5', recovered=False):
+        from module_higgsfield.service.gateway_image_test import BASE, VIDEO_PATH
         from module_higgsfield.service.credential_video_test_service import CredentialVideoTestService
-        from module_higgsfield.service.output_download_service import OutputDownloadService
+        from module_higgsfield.service.output_download_service import OutputDownloadService, UnconfirmedDownloadHost
         cap = {'parametersSchema': {'properties': {
             'resolution': {'type': 'string', 'enum': ['720p']}, 'duration': {'type': 'integer', 'minimum': 4, 'maximum': 15},
             'ratio': {'type': 'string', 'enum': ['16:9']}}, 'required': ['resolution', 'duration', 'ratio']},
             'referenceRules': {'maxTotal': 0}}
         async with self.sessions() as db:
+            if native:
+                await db.execute(text('UPDATE hf_provider_connection_version SET base_url=:base'), {'base': BASE + '/'})
             await db.execute(text("UPDATE hf_model_profile SET kind='video'"))
-            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5', capabilities=CAST(:cap AS jsonb)"), {'cap': json.dumps(cap)})
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias=:alias, capabilities=CAST(:cap AS jsonb)"), {'alias': alias, 'cap': json.dumps(cap)})
             await db.commit()
         receipt, _ = await self.request(modelVersionId=str(self.model_version_id))
         identity = int(receipt['data']['id'])
         transport = type('Transport', (), {})()
         transport.submit = AsyncMock(return_value=ProviderHttpResult('response', 200, {
             'id': 'outer', 'choices': [{'message': {'content': '{"id":"inner-task","base_resp":{"status_code":0}}'}}]}))
+        if native:
+            acknowledgement = {'base_resp': {'status_code': 0}} if alias == 'mm-nova-sd-2.5' else {'status': 'queued'}
+            transport.submit.return_value = ProviderHttpResult('response', 200, {'id': 'inner-task', **acknowledgement})
         transport.poll = AsyncMock(return_value=ProviderHttpResult('response', 200, {
             'id': 'inner-task', 'status': 'succeeded', 'content': {'video_url': 'https://example.com/movie.mp4'},
-            'usage': {'completion_tokens': 77260, 'total_tokens': 77260}}))
+            'usage': {'completion_tokens': 100 if native else 77260, 'total_tokens': 77260}}))
         self.executor.transport_factory = lambda binding: transport
         await self.executor.execute(identity)
         self.assertFalse(await self.executor.execute(identity))
         async with self.sessions() as db:
             self.assertEqual(await db.scalar(text('SELECT state FROM hf_credential_test')), '0')
-        with patch.object(OutputDownloadService, 'download', AsyncMock(side_effect=OSError('测试下载失败'))):
-            with self.assertRaises(OSError):
+            if recovered:
+                from module_higgsfield.service.credential_test_response_service import CredentialTestResponseService
+                call_id, metadata = (await db.execute(text('SELECT call_id, request_metadata FROM hf_provider_call'))).one()
+                original = metadata['videoSubmissionEvidence']
+                await db.execute(text("""UPDATE hf_provider_call SET request_metadata =
+                    request_metadata || jsonb_build_object('videoRecoveredSubmission', true)"""))
+                await CredentialTestResponseService.register(db, identity, call_id, original, http_status=200)
+        if recovered:
+            with self.assertRaises(UnconfirmedDownloadHost):
                 await CredentialVideoTestService.poll(self.executor, identity)
+            async with self.sessions() as db:
+                metadata = await db.scalar(text('SELECT request_metadata FROM hf_provider_call'))
+                self.assertEqual(metadata['videoArchiveHost'], 'example.com')
+                self.assertEqual(metadata['videoArchiveIssue'], 'DOWNLOAD_HOST_UNCONFIRMED')
+        else:
+            with patch.object(OutputDownloadService, 'download', AsyncMock(side_effect=OSError('测试下载失败'))):
+                with self.assertRaises(OSError):
+                    await CredentialVideoTestService.poll(self.executor, identity)
         async with self.sessions() as db:
             self.assertEqual(await db.scalar(text('SELECT state FROM hf_credential_test')), '0')
             self.assertEqual(await db.scalar(text('SELECT max(video_tokens) FROM hf_usage_record')), 77260)
@@ -73,6 +106,17 @@ class CredentialTestExecutorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await db.scalar(text('SELECT max(video_tokens) FROM hf_usage_record')), 77260)
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_billing_subject')), 1)
             metadata = await db.scalar(text('SELECT request_metadata FROM hf_provider_call'))
+            if recovered:
+                self.assertNotIn('videoArchiveHost', metadata)
+                self.assertNotIn('videoArchiveIssue', metadata)
+                self.assertEqual(await db.scalar(text('SELECT sha256 FROM hf_credential_test_response')), original['sha256'])
+                self.assertNotEqual(metadata['videoRecoveredFinalEvidence']['sha256'], original['sha256'])
+            if native:
+                snapshot = metadata['requestSnapshot']
+                self.assertEqual(snapshot['body']['model'], alias)
+                self.assertEqual(snapshot['url'], f'{BASE}/{VIDEO_PATH}')
+                self.assertEqual(snapshot['body'], transport.submit.await_args.args[0])
+                self.assertEqual(snapshot['body']['content'][0]['type'], 'text')
             self.assertEqual(metadata['videoSubmissionHttpStatus'], 200)
             self.assertEqual(metadata['videoLatestPoll']['response']['status'], 'succeeded')
             self.assertEqual(metadata['videoLatestPoll']['httpStatus'], 200)

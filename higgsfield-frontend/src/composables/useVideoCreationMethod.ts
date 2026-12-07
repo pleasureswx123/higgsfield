@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import type { DraftReference, ModelCapability } from '@/api/creation'
 import type { PromptDocument } from '@/utils/promptDocument'
+import { fromEditorDocument, toEditorDocument } from '@/utils/promptEditorDocument'
 
 export type CreationMethod = 'free' | 'frames' | 'edit' | 'extend'
 export const frameRoles = ['first_frame', 'last_frame'] as const
@@ -29,13 +30,23 @@ export function useVideoCreationMethod(model: Ref<ModelCapability | null>, refer
     const previous = { references: references.value, prompt: prompt.value }
     // 普通描述随方式切换；带有素材引用的文档与所属素材一起恢复，避免同号引用串用。
     const hasMentions = (doc: PromptDocument) => doc.content.some(p => p.content.some(n => n.type === 'mention'))
-    const nextPrompt = inactive && (next === 'edit' || next === 'extend' || method.value === 'edit' || method.value === 'extend' || hasMentions(inactive.prompt) || hasMentions(previous.prompt))
-      ? inactive.prompt
-      : { ...previous.prompt, content: previous.prompt.content.map(p => ({ ...p, content: p.content.filter(n => n.type !== 'mention') })) }
+    const independent = [method.value, next].some(value => value === 'edit' || value === 'extend')
     references.value = inactive?.references ?? []
-    prompt.value = nextPrompt
+    if (independent) {
+      prompt.value = inactive?.prompt ?? { ...previous.prompt, content: [{ type: 'paragraph', content: [] }] }
+    } else {
+      prompt.value = inactive && (hasMentions(inactive.prompt) || hasMentions(previous.prompt))
+        ? inactive.prompt : withoutMentions(previous.prompt)
+    }
     saved.set(method.value, previous)
     method.value = next
   }
   return { available, method, frames, inputModel, switchMethod, reset }
+}
+
+function withoutMentions(prompt: PromptDocument) {
+  const document = toEditorDocument(prompt)
+  for (const paragraph of document.content ?? [])
+    paragraph.content = paragraph.content?.filter(node => node.type !== 'mention')
+  return fromEditorDocument(document, [])
 }

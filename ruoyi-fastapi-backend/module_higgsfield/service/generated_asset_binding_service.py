@@ -1,11 +1,44 @@
 """生成图片和视频自动成为提交目录素材；由持有任务及输出锁的归档事务调用。"""
 
+import re
+import unicodedata
+
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion, HfFolderEntry
 
 
 class GeneratedAssetBindingService:
+    @staticmethod
+    def output_name(job, output, file):
+        """从原始提示词摘取画面描述，保留任务号和输出序号以区分同题素材。"""
+        prompt = job.input_snapshot.get('prompt') or {}
+        paragraphs = prompt.get('content', []) if isinstance(prompt, dict) else []
+        lines = [
+            ''.join(node.get('text', '') for node in paragraph.get('content', [])
+                    if node.get('type') == 'text')
+            for paragraph in paragraphs
+        ]
+        text = re.sub(r'https?://\S+', ' ', '\n'.join(lines))
+        clauses = re.split(r'[，。！？；：\n]|[,;!?]', text)
+        parts = []
+        for clause in clauses:
+            clause = re.sub(r'^\s*(?:请(?:帮我)?|帮我)?(?:生成|绘制|制作|创作)(?:一[张幅段个条])?', '', clause)
+            clause = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', clause)
+            clause = ' '.join(clause.split()).strip(' ._-')
+            if not clause or re.fullmatch(r'\d+(?:\.\d+)?\s*秒|(?:单一)?连续镜头|一镜到底', clause):
+                continue
+            clause = ''.join(' ' if unicodedata.category(char).startswith('P') else char for char in clause)
+            clause = ' '.join(clause.split())
+            if not clause:
+                continue
+            parts.append(clause)
+            if len(parts) == 2:
+                break
+        title = ' '.join(parts)[:24].rstrip().replace(' ', '-')
+        fallback = '生成图片' if output.kind == 'image' else '生成视频'
+        return f'{title or fallback}-{job.job_id}-{output.ordinal + 1}.{file.mime_type.split("/")[1]}'
+
     @staticmethod
     async def bind(db, job, output, file, now, worker):
         if job.input_snapshot.get('billingMode') != 'actual_usage' or output.kind not in {'image', 'video'}:
@@ -21,8 +54,7 @@ class GeneratedAssetBindingService:
             output.actual_metadata = {**output.actual_metadata, 'destinationIssue': '原目录不可用，请从任务详情另存素材'}
             return
         audit = dict(create_by=worker, update_by=worker, create_time=now, update_time=now)
-        label = '图片' if output.kind == 'image' else '视频'
-        name = f'生成{label}-{job.job_id}-{output.ordinal + 1}.{file.mime_type.split("/")[1]}'
+        name = GeneratedAssetBindingService.output_name(job, output, file)
         metadata = {'mimeType': file.mime_type, 'width': file.width, 'height': file.height}
         if file.seconds is not None:
             metadata['seconds'] = str(file.seconds)

@@ -13,6 +13,7 @@ function adjustmentSaved() {
   void load()
 }
 const {
+  balance, balanceError, balanceLoading, loadBalance,
   consumers, consumersLoading, consumersError, searchConsumers,
   allowed,
   filters,
@@ -86,6 +87,11 @@ const amount = (value) => (value == null ? '待核算' : String(value))
     <el-alert v-if="!allowed" title="没有费用读取权限或会话已失效" type="warning" :closable="false" />
     <div class="heading">
       <h2>用量与费用</h2>
+      <div v-if="allowed && balance?.visible !== false" class="team-balance">
+        <span>VideoPlus 新网关 · 团队余额</span>
+        <strong aria-live="polite">{{ balanceLoading ? '查询中…' : balanceError || (balance ? balance.amount + ' ' + balance.currency : '—') }}</strong>
+        <el-button link type="primary" :disabled="balanceLoading" @click="loadBalance">刷新余额</el-button>
+      </div>
 
     </div>
     <el-form
@@ -403,7 +409,11 @@ const amount = (value) => (value == null ? '待核算' : String(value))
 </template>
 
 <style scoped>
+.team-balance { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; font-size:13px; }
+.team-balance span { color:var(--el-text-color-secondary); }
+.team-balance strong { font-variant-numeric:tabular-nums; }
 .heading {
+  flex-wrap:wrap;
   display: flex;
   justify-content: space-between;
   align-items: center;

@@ -13,6 +13,7 @@ from module_higgsfield.entity.do.model_do import HfModelVariant
 from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
 from module_higgsfield.entity.vo.image_request_vo import ImageRequestParameters
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities, scalar_equal
+from module_higgsfield.service.sample_video_service import SampleVideoService
 from module_higgsfield.service.folder_service import FolderService
 from module_higgsfield.service.generation_target_service import GenerationTargetService
 from module_higgsfield.service.image_reference_policy import validate_image_references
@@ -23,7 +24,7 @@ from module_higgsfield.service.model_capability_service import ModelCapabilitySe
 from module_higgsfield.service.model_catalog_service import ModelCatalogService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.reference_compile_service import ReferenceCompileService
-from module_higgsfield.service.video_reference_padding import requires_copy, upload_policy
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25, requires_copy, upload_policy
 from module_higgsfield.service.write_service import WriteService
 
 
@@ -46,7 +47,7 @@ class GenerationInputService:
         return matched[0]
 
     @classmethod
-    async def prepare(cls, db: AsyncSession, user: CurrentUserModel, payload: GenerationInput, *, native_image: bool = False) -> dict:
+    async def prepare(cls, db: AsyncSession, user: CurrentUserModel, payload: GenerationInput, *, native_image: bool = False, native_video: bool = False) -> dict:
         project_id = int(payload.project_id)
         await WorkspaceService.authorize(db, user, project_id, 'generation:create', write=True)
         if payload.target_element_id:
@@ -91,8 +92,18 @@ class GenerationInputService:
         row = await ModelCatalogDao.version(db, project_id, int(payload.model_version_id))
         if row is None or row[0].kind != payload.kind:
             WorkspaceService.conflict('MODEL_CAPABILITY_UNAVAILABLE', '模型版本未发布、未授权此项目或类型不匹配')
+        if payload.video_stage and (not native_video or row[1].gateway_alias not in SEEDANCE_25):
+            WorkspaceService.conflict('SAMPLE_UNSUPPORTED', '当前模型线路不支持样片模式')
         capabilities = ModelCatalogService.capability(row[1])
-        parameters = ModelCapabilityService.parameters(capabilities, payload.parameters)
+        final = payload.video_stage == 'final'
+        original = source.input_snapshot if final else {}
+        if final:
+            await WorkspaceService.authorize(db, user, project_id, 'asset:read', owner_id=source.actor_id)
+            if (source.model_version_id != int(payload.model_version_id) or original.get('videoStage') != 'sample'
+                    or source.upstream_state != '3'):
+                WorkspaceService.conflict('SAMPLE_UNAVAILABLE', '请选择同一模型已成功生成的样片')
+            reference = await SampleVideoService.require_reference(db, source)
+        parameters = ModelCapabilityService.parameters(capabilities, {**original.get('parameters', {}), **payload.parameters})
         provider_parameters = None
         if payload.kind == 'image':
             try:
@@ -102,13 +113,17 @@ class GenerationInputService:
         variant_parameters = dict(parameters)
         if payload.kind == 'video' and 'has_video_input' in capabilities.variant_dimensions:
             # 从真实引用角色派生价格维度，客户端不能伪造更便宜的计价档位。
-            variant_parameters['has_video_input'] = any(item.media_role == 'reference_video' for item in payload.references)
+            variant_parameters['has_video_input'] = (
+                any(item['mediaRole'] == 'reference_video' for item in original['compiled']['media']) if final
+                else any(item.media_role == 'reference_video' for item in payload.references)
+            )
         variant = cls.select_variant(capabilities, variant_parameters, await ModelDao.variants(db, row[1].model_version_id))
         space = await FolderDao.space(db, project_id)
+        folder_id = original.get('folderId') if final else payload.folder_id
         await FolderService.check_target(
-            db, space.space_id, int(payload.folder_id) if payload.folder_id else None, 'media'
+            db, space.space_id, int(folder_id) if folder_id else None, 'media'
         )
-        compiled = await ReferenceCompileService.resolve(
+        compiled = original['compiled'] if final else await ReferenceCompileService.resolve(
             db,
             user,
             project_id,
@@ -116,15 +131,20 @@ class GenerationInputService:
             {name: rule.media_types for name, rule in capabilities.reference_rules.roles.items()},
         )
         ModelCapabilityService.references(capabilities, compiled)
-        if payload.kind == 'video':
+        if payload.kind == 'video' and not final:
             try:
                 if compiled['media']:
                     policy = upload_policy(row[1].gateway_alias, row[1].model_version_id)
+                    if native_video or row[1].gateway_alias == 'mm-eva-sd-2.5':
+                        compiled['videoAdaptation'] = 1
                     for item in compiled['media']:
+                        if compiled.get('videoAdaptation') and item['mediaRole'] == 'reference_video':
+                            continue
                         requires_copy(item, policy)
                 video_request = VideoPlusRequestService.video(row[1].gateway_alias, capabilities,
                     {'parameters': parameters, 'compiled': compiled},
-                    {index: SecretStr('https://reference.invalid/media') for index in range(len(compiled['media']))})
+                    {index: SecretStr('https://reference.invalid/media') for index in range(len(compiled['media']))},
+                    native=native_video)
                 if parameters.get('omni_reference_task_type') == 'edit':
                     parameters['duration'] = video_request['duration']
                 if 'ratio' in video_request:
@@ -146,11 +166,13 @@ class GenerationInputService:
             'modelVariantId': str(variant.variant_id),
             'inputSnapshot': {
                 **({'targetElementId': payload.target_element_id} if payload.target_element_id else {}),
-                'prompt': payload.prompt.model_dump(by_alias=True),
+                'prompt': original['prompt'] if final else payload.prompt.model_dump(by_alias=True),
                 'parameters': parameters,
                 **({'providerParameters': provider_parameters, 'sizeMappingVersion': 1} if provider_parameters else {}),
-                'references': [item.model_dump(by_alias=True) for item in payload.references],
-                'folderId': payload.folder_id,
+                'references': original['references'] if final else [item.model_dump(by_alias=True) for item in payload.references],
+                'folderId': folder_id,
+                **({'videoStage': payload.video_stage} if payload.video_stage else {}),
+                **({'sampleReferenceId': reference['id'], 'sampleExpiresAt': reference['expiresAt']} if final else {}),
                 'sourceJobId': payload.source_job_id,
                 'draftId': payload.draft_id,
                 'draftRevision': payload.draft_revision,

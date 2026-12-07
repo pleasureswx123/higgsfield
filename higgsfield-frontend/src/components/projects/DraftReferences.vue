@@ -3,6 +3,7 @@ import { ElButton, ElDialog, ElPopover, ElInput, ElOption, ElPagination, ElSelec
 
 import { computed, reactive, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox } from '@tabler/icons-vue'
+import type { Asset } from '@/api/assets'
 import type { DraftReference, ModelCapability } from '@/api/creation'
 import type { ReferenceCandidate } from '@/api/references'
 import ElementEditor from './ElementEditor.vue'
@@ -73,7 +74,7 @@ function showCrop(row: ReferenceCandidate) {
 }
 function cropped() {
   cropSource.value = null
-  kind.value = 'asset'; source.value = 'uploaded'; mediaType.value = pickerMediaType.value || ''; recent.value = false; sort.value = 'newest'; q.value = ''
+  kind.value = 'asset'; source.value = ''; mediaType.value = pickerMediaType.value || ''; recent.value = false; sort.value = 'newest'; q.value = ''
   search(); emit('uploaded')
 }
 watch(contextRevision, () => { cropSource.value = null })
@@ -92,7 +93,7 @@ function toggleMedia(row: ReferenceCandidate, id: string, checked: boolean) {
 }
 const labels: Record<string, string> = {
   reference_image: '参考图',
-  reference_person: '虚拟人物（自动注册素材）',
+  reference_person: '虚拟人物',
   first_frame: '首帧',
   last_frame: '尾帧',
   reference_video: '参考视频',
@@ -108,9 +109,21 @@ function selectedRole(row: ReferenceCandidate) {
   const available = options(row)
   return available.includes(roles[identity(row)] || '') ? roles[identity(row)] : available[0]
 }
-function uploaded() {
+function uploaded(asset?: Asset) {
   emit('uploaded')
   if (!open.value || props.disabled) return
+  if (asset?.currentVersionId && props.linkPrompt && !props.elementMedia && props.model && asset.mediaType !== 'document') {
+    const role = frameRole.value || (asset.mediaType === 'video' ? 'reference_video' : 'reference_image')
+    const candidate: ReferenceCandidate = { kind: 'asset', projectId: props.projectId, id: asset.id,
+      displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }
+    try {
+      references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
+      if (frameRole.value) { close(); return }
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : '素材已保存，当前模式无法引用'
+      return
+    }
+  }
   kind.value = 'asset'
   q.value = ''
   search()
@@ -164,13 +177,13 @@ function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'firs
   if (open.value && kind.value === tabKind && frameRole.value === frame) { close(); return }
   frameRole.value = frame
   mediaType.value = pickerMediaType.value || ''; recent.value = false
-  if (tabKind === 'asset') source.value = 'uploaded'
+  if (tabKind === 'asset') source.value = ''
   openPicker(tabKind)
 }
 function switchTab(tab: 'asset' | 'element' | 'generated') {
   if (props.elementMedia && tab === 'element') return
   kind.value = tab === 'element' ? 'element' : 'asset'
-  source.value = tab === 'generated' ? 'generated' : tab === 'asset' ? 'uploaded' : ''
+  source.value = tab === 'generated' ? 'generated' : ''
   mediaType.value = pickerMediaType.value || ''; recent.value = false
   search()
 }
@@ -281,7 +294,7 @@ defineExpose({ show })
       <section class="reference-picker-panel" role="dialog" :aria-label="frameRole ? '选择' + labels[frameRole] : '选择参考素材'" @keydown.esc.stop="close">
       <header class="reference-picker-tabs">
         <strong v-if="frameRole">选择{{ labels[frameRole] }}</strong>
-        <button type="button" :aria-pressed="kind !== 'element' && source !== 'generated'" @click="switchTab('asset')">上传素材</button>
+        <button type="button" :aria-pressed="kind !== 'element' && source !== 'generated'" @click="switchTab('asset')">项目素材</button>
         <button v-if="!elementMedia && pickerMediaType !== 'video'" type="button" :aria-pressed="kind === 'element'" @click="switchTab('element')">元素</button>
         <button type="button" :aria-pressed="kind !== 'element' && source === 'generated'" title="已归档到项目素材库的生成结果" @click="switchTab('generated')">生成素材</button>
         <button type="button" class="reference-picker-close" aria-label="关闭素材面板" @click="close"><IconX :size="18" /></button>
@@ -319,7 +332,7 @@ defineExpose({ show })
       <p v-if="newElement.error.value" class="project-error" role="alert">{{ newElement.error.value }}</p>
       <ul class="reference-candidates">
         <li v-if="kind === 'element'"><button class="reference-new-element" :disabled="disabled || newElement.loading.value" @click="newElement.show"><span class="reference-new-element-icon"><IconPlus :size="24" /></span>新建元素</button></li>
-        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :required-media-type="pickerMediaType" :project-id="projectId" :folder-id="folderId ?? null" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
+        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :key="[projectId, folderId, model?.versionId, frameRole, contextRevision].join(':')" :single="!!frameRole" :use-as="linkPrompt ? ('上传并用作' + (labels[frameRole || ''] || '参考')) : undefined" :required-media-type="pickerMediaType" :project-id="projectId" :folder-id="folderId ?? null" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
         <li v-for="row in rows" :key="identity(row)" class="reference-candidate" :class="{ selected: isSelected(row), 'empty-element': !row.assetVersionIds.length }">
           <div class="reference-candidate-media">
             <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || (!isSelected(row) && !options(row).length)" @click="toggleCandidate(row)">

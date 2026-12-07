@@ -112,4 +112,10 @@ class ReferenceCompileService:
             if item.media_role == 'reference_image' and fictional.get(item.element_revision_id)
             and 'image' in role_media_types.get('reference_person', ()) else item
             for item in payload.references]
-        return cls.compile(payload.model_copy(update={'references': normalized}), snapshots)
+        compiled = cls.compile(payload.model_copy(update={'references': normalized}), snapshots)
+        if 'image' in role_media_types.get('reference_person', ()):
+            # 首尾帧保留构图用途；从已授权的元素修订单独确定其素材库身份。
+            for source in compiled['sources']:
+                if source['mediaRole'] in ('first_frame', 'last_frame') and fictional.get(source.get('elementRevisionId')):
+                    compiled['media'][source['compiledOrdinal']]['virtualPortrait'] = True
+        return compiled

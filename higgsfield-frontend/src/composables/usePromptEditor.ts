@@ -160,6 +160,20 @@ export function usePromptEditor(
           : prepareMentionReference(state().references, candidate, state().model, role)
       if (!result.references.some((item) => item.referenceKey === result.key))
         throw new Error('此素材已被移除')
+      if (candidate.kind === 'element' && (role === 'first_frame' || role === 'last_frame')) {
+        const keys = new Set(result.references
+          .filter(item => item.elementRevisionId === candidate.elementRevisionId)
+          .map(item => item.referenceKey))
+        const mentioned = current.state.doc.content.content.some(paragraph =>
+          paragraph.content.content.some(node => node.type.name === 'mention' && keys.has(node.attrs.id)),
+        )
+        if (mentioned) {
+          apply({ prompt: state().document, references: result.references })
+          error.value = ''
+          dismiss()
+          return true
+        }
+      }
       const transaction = closeHistory(current.state.tr).replaceWith(target.from, target.to, [
         current.schema.nodes.mention!.create({ id: result.key, label: candidate.displayName }),
         current.schema.text(' '),

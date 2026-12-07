@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_higgsfield.service.gateway_image_test import native_gateway
 from module_higgsfield.dao.generation_circuit_dao import GenerationCircuitDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
@@ -54,6 +55,7 @@ class ProviderSubmitIntentService:
                     'request_metadata': {
                         'connectionVersionId': str(config.connection_version_id),
                         'adapterVersion': config.adapter_version,
+                        'nativeVideo': native_gateway(config),
                         'modelVersionId': str(job.model_version_id),
                         'fencingToken': str(lease.fencing_token),
                     },

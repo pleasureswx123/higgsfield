@@ -2,12 +2,14 @@
 import importlib.util
 import asyncio
 import hashlib
+import json
 import os
 import shutil
 import subprocess
 import unittest
 from unittest.mock import patch
 import httpx
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from sqlalchemy import text
@@ -73,6 +75,186 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
             await writer.wait_closed()
 
     async def test_reference_upload_submission_poll_and_billing_share_one_task(self):
+        await self.check_video_flow(['/v1/assets/upload', '/v1/chat/completions', '/v1/video/tasks/task'])
+
+    async def test_native_seedance_archive_and_total_token_charge(self):
+        self.mode = 'native_video'
+        async with self.sessions() as db:
+            base = await db.scalar(text('SELECT base_url FROM hf_provider_connection_version LIMIT 1'))
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5'"))
+            await db.commit()
+        with patch('module_higgsfield.service.gateway_image_test.BASE', base.rstrip('/')):
+            await self.check_video_flow(['/v1/assets/upload', '/v1/contents/generations/tasks',
+                                         '/v1/contents/generations/get/tasks/task'])
+
+    async def add_sample_asset(self, db, kind, data, width, height, seconds=None):
+        digest = hashlib.sha256(data).hexdigest()
+        key = 'media/' + digest[:32]
+        with self.storage.open_key(key, write=True) as target:
+            target.write(data)
+        file_id = await db.scalar(text(
+            "INSERT INTO hf_stored_file(storage_key,sha256,byte_size,mime_type,width,height,seconds,state,create_time,update_time) "
+            "VALUES(:key,:digest,:size,:mime,:width,:height,:seconds,'1',NOW(),NOW()) RETURNING file_id"
+        ), dict(key=key, digest=digest, size=len(data), mime='video/mp4' if kind == 'video' else 'image/png',
+                width=width, height=height, seconds=seconds))
+        asset = await db.scalar(text(
+            "INSERT INTO hf_asset(space_id,asset_name,media_type,create_user_id,create_time,update_time) "
+            "SELECT space_id,:kind,:kind,:actor,NOW(),NOW() FROM hf_asset_space WHERE project_id=:project RETURNING asset_id"
+        ), dict(kind=kind, actor=self.owner.user.user_id, project=self.project_id))
+        version = await db.scalar(text(
+            "INSERT INTO hf_asset_version(asset_id,version_no,file_id,create_user_id,create_time,update_time) "
+            "VALUES(:asset,1,:file,:actor,NOW(),NOW()) RETURNING version_id"
+        ), dict(asset=asset, file=file_id, actor=self.owner.user.user_id))
+        await db.execute(text('UPDATE hf_asset SET current_version_id=:version WHERE asset_id=:asset'),
+                         dict(version=version, asset=asset))
+        return str(version)
+
+    async def test_sample_to_both_final_resolutions(self):
+        """两条线路分别走真实受理、回环提交和查询、归档预览、关联成片和结算。"""
+        from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
+        from module_higgsfield.service.generation_accept_service import GenerationAcceptService
+        from module_higgsfield.service.output_read_service import OutputReadService
+        from module_higgsfield.dao.generation_read_dao import GenerationReadDao
+
+        self.download_failed = False
+        self.sample_requests = []
+        # 仅本用例提供完整 4K 视频，基础上传夹具的像素上限只够小图。
+        self.storage.policy = replace(self.storage.policy, max_pixels=3840 * 2160)
+        sizes = {'480p': (854, 480), '1080p': (1920, 1080), '4k': (3840, 2160)}
+        clips = {}
+        for resolution, (width, height) in sizes.items():
+            path = Path(self.temporary.name) / (resolution + '.mp4')
+            await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
+                '-i', f'color=c=blue:s={width}x{height}:r=1', '-frames:v', '1', '-c:v', 'libx264',
+                '-preset', 'ultrafast', '-threads', '2', '-pix_fmt', 'yuv420p', str(path)],
+                check=True, capture_output=True, timeout=30)
+            clips[resolution] = path.read_bytes()
+        async with self.sessions() as db:
+            base = await db.scalar(text('SELECT base_url FROM hf_provider_connection_version LIMIT 1'))
+            cap = await db.scalar(text('SELECT capabilities FROM hf_model_profile_version LIMIT 1'))
+            from io import BytesIO
+            from PIL import Image
+            tail = BytesIO()
+            Image.new('RGB', (400, 400), 'red').save(tail, 'PNG')
+            video = Path(self.temporary.name) / 'reference.mp4'
+            await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
+                '-i', 'color=c=green:s=640x480:r=24', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+                str(video)], check=True, capture_output=True, timeout=30)
+            await db.execute(text("UPDATE hf_stored_file SET width=400,height=400 WHERE storage_key=:key"), {'key': self.key})
+            tail_version = await self.add_sample_asset(db, 'image', tail.getvalue(), 400, 400)
+            video_version = await self.add_sample_asset(db, 'video', video.read_bytes(), 640, 480, 4)
+            cap['referenceRules'] = {'maxTotal': 2, 'roles': {
+                role: {'mediaTypes': [kind], 'maxCount': 1} for role, kind in
+                [('first_frame', 'image'), ('last_frame', 'image'), ('reference_video', 'video')]
+            }}
+            cap['parametersSchema']['properties'].update({
+                'duration': {'type': 'integer', 'enum': [-1, 4]},
+                'ratio': {'type': 'string', 'enum': ['adaptive']},
+                'omni_reference_task_type': {'type': 'string', 'enum': ['edit', 'extend']},
+                'extend_direction': {'type': 'string', 'enum': ['before', 'after']},
+            })
+            schema = cap['parametersSchema']
+            schema['conditions'] = []
+            schema['properties']['resolution']['enum'] = ['480p', '1080p', '4k']
+            await db.execute(text('UPDATE hf_model_profile_version SET capabilities=CAST(:cap AS jsonb)'),
+                             {'cap': json.dumps(cap)})
+            # 基础夹具的旧任务不参与本用例的工作队列。
+            await db.execute(text("UPDATE hf_creation_job SET orchestration_state='5',next_action_time=NULL"))
+            await db.commit()
+
+        async def complete(payload, key):
+            resolution = payload.parameters['resolution']
+            self.video_bytes = clips[resolution]
+            async with self.sessions() as db:
+                options = dict(currencies=self.policy.currencies(), missing_budget_policy='reject')
+                receipt, replay = await GenerationAcceptService.accept(db, self.owner, payload, key, **options)
+                self.assertFalse(replay)
+                identity = int(receipt['data']['id'])
+                self.assertTrue((await GenerationAcceptService.accept(db, self.owner, payload, key, **options))[1])
+            self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+            async with self.sessions() as db:
+                state = await db.scalar(text('SELECT orchestration_state FROM hf_creation_job WHERE job_id=:id'), {'id': identity})
+                self.assertEqual(state, '4')
+                await db.execute(text('UPDATE hf_creation_job SET next_action_time=clock_timestamp() WHERE job_id=:id'),
+                                 {'id': identity})
+                await db.commit()
+            self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+            self.assertEqual((await self.archiver.run_once())[0]['status'], 'archived')
+            self.assertEqual((await BillingWorker(self.sessions, 'sample-bill').process(identity))['status'], 'handled')
+            async with self.sessions() as db:
+                output = await db.scalar(text('SELECT output_id FROM hf_generated_output WHERE job_id=:id'), {'id': identity})
+                dimensions = (await db.execute(text('SELECT f.width,f.height FROM hf_generated_output o '
+                    'JOIN hf_stored_file f ON f.file_id=o.file_id WHERE o.output_id=:id'), {'id': output})).one()
+                self.assertEqual(tuple(dimensions), sizes[resolution])
+                stream, _, mime, status = await OutputReadService.media(db, self.owner, output, range_header='bytes=0-15', storage=self.storage)
+                self.assertEqual(b''.join([part async for part in stream]), self.video_bytes[:16])
+                self.assertEqual((mime, status), ('video/mp4', 206))
+                if payload.video_stage == 'sample':
+                    stream, _, mime, status = await OutputReadService.media(db, self.owner, output, storage=self.storage)
+                    self.assertEqual((mime, status), ('video/mp4', 200))
+                    self.assertEqual(b''.join([part async for part in stream]), clips['480p'])
+            return str(identity)
+
+        self.worker.handlers['prepare'].media_resolver.policies = None
+        transport = httpx.AsyncHTTPTransport
+        with patch('module_higgsfield.service.gateway_image_test.BASE', base.rstrip('/')), patch(
+            'httpx.AsyncHTTPTransport', side_effect=lambda **kw: transport(verify=self.client_context, **kw)
+        ):
+            for alias in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5'):
+                async with self.sessions() as db:
+                    await db.execute(text('UPDATE hf_model_profile_version SET gateway_alias=:alias'), {'alias': alias})
+                    await db.commit()
+                for method, direction, inputs, prompt in (
+                    ('free', None, [], '街灯照亮路面'),
+                    ('frames', None, [('first_frame', str(self.asset_version_id)), ('last_frame', tail_version)], '从蓝色过渡到红色'),
+                    ('edit', None, [('reference_video', video_version)], '编辑视频 1。'),
+                    ('extend', 'after', [('reference_video', video_version)], '向后延长视频 1。'),
+                    ('extend', 'before', [('reference_video', video_version)], '向前延长视频 1。'),
+                ):
+                    key = f'{alias}-{method}'
+                    params = {'resolution': '480p', 'ratio': 'adaptive', 'duration': -1 if method == 'edit' else 4}
+                    if method in ('edit', 'extend'):
+                        params['omni_reference_task_type'] = method
+                    if direction:
+                        params['extend_direction'] = direction
+                        key += '-' + direction
+                    sample = GenerationInput(projectId=str(self.project_id), kind='video', modelVersionId=self.model_version_id,
+                        videoStage='sample', parameters=params,
+                        prompt={'content': [{'content': [{'type': 'text', 'text': prompt if method in ('free', 'frames') else '画面逐渐变暖'}]}]},
+                        references=[dict(referenceKey=str(i + 1), assetVersionId=version, ordinal=i, mediaRole=role)
+                                    for i, (role, version) in enumerate(inputs)])
+                    source = await complete(sample, key + '-sample')
+                    self.assertTrue(self.sample_requests[-1]['draft'])
+                    self.assertEqual(self.sample_requests[-1]['resolution'], '480p')
+                    request = self.sample_requests[-1]
+                    self.assertEqual(request['model'], alias)
+                    self.assertEqual([item['role'] for item in request['content'][1:]], [role for role, _ in inputs])
+                    self.assertEqual(request['ratio'], 'adaptive')
+                    self.assertEqual(request['duration'], params['duration'])
+                    self.assertIn(prompt, request['content'][0]['text'])
+                    ref_id = 'reference-' + str(len(self.sample_requests))
+                    for resolution in ('1080p', '4k'):
+                        final = GenerationInput(projectId=str(self.project_id), kind='video', modelVersionId=self.model_version_id,
+                            sourceJobId=source, videoStage='final', parameters={'resolution': resolution}, prompt={}, references=[])
+                        await complete(final, key + '-' + resolution)
+                        self.assertEqual(self.sample_requests[-1], {'model': alias, 'resolution': resolution,
+                            'content': [{'type': 'draft_task', 'draft_task': {'id': ref_id}}]})
+                    async with self.sessions() as db:
+                        job = await GenerationReadDao.job(db, int(source))
+                        finals = await GenerationReadDao.sample_finals(db, job, self.owner.user.user_id)
+                        self.assertEqual({row['resolution'] for row in finals}, {'1080p', '4k'})
+                        self.assertTrue(all(row['assetVersionId'] and not row['inProgress'] for row in finals))
+                        await db.execute(text("UPDATE hf_generated_output SET archive_state='3',file_id=NULL WHERE job_id=:job"),
+                                         {'job': int(finals[0]['id'])})
+                        interrupted = (await GenerationReadDao.sample_finals(db, job, self.owner.user.user_id))[0]
+                        self.assertFalse(interrupted['inProgress'])
+                        self.assertFalse(interrupted['failed'])
+                        self.assertIsNone(interrupted['assetVersionId'])
+        self.assertEqual(len(self.sample_requests), 30)
+        self.assertEqual(len(self.downloads), 30)
+        self.assertEqual(self.errors, [])
+
+    async def check_video_flow(self, paths):
         identity = self.lease.job_id
         self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
         async with self.sessions() as db:
@@ -83,7 +265,7 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
         self.assertEqual(self.errors, [])
         self.assertEqual([row[0].split(' ')[1] for row in self.requests],
-            ['/v1/assets/upload', '/v1/chat/completions', '/v1/video/tasks/task'])
+            paths)
         billing = BillingWorker(self.sessions, 'video-flow-billing')
         self.assertEqual((await billing.process(identity))['status'], 'handled')
         async with self.sessions() as db:

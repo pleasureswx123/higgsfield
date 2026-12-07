@@ -1396,6 +1396,15 @@ p {
 
 .studio-main:has(.project-studio-page .asset-workspace) > .workspace-header { display:none; }
 .project-studio-page:has(.asset-workspace) { padding:8px 16px 180px !important; }
+.studio-main:has(.folder-workspace-tab) { overflow:clip; }
+.project-studio-page:has(.folder-workspace-tab) { padding:8px 16px 32px !important; }
+.folder-workspace-tab { min-height:calc(100dvh - 72px); display:flex; flex-direction:column; }
+.folder-workspace-tab > .folder-workspace { flex:1; }
+.folder-workspace-tab .asset-workspace-toolbar {
+  position:sticky; top:0; z-index:12; padding-block:6px;
+  background:var(--background); border-bottom:1px solid var(--border);
+}
+
 .project-studio-page .folder-content:has(.asset-workspace) { padding:0; }
 .project-studio-page .folder-workspace:has(.asset-workspace) { min-height:calc(100dvh - 205px); overflow:visible; }
 .asset-workspace-path .folder-breadcrumb { display:flex; align-items:center; gap:8px; color:var(--muted-foreground); }

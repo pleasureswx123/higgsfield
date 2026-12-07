@@ -32,7 +32,8 @@ class TaskEventService:
 
     @classmethod
     async def batch(cls, db, user, job_id, sequence, visibility=None):
-        snapshot = await GenerationReadService.snapshot(db, user, job_id)
+        # 实时详情会覆盖首次读取的详情，两种入口须采用相同的素材权限和 URL 投影。
+        snapshot = await GenerationReadService.snapshot(db, user, job_id, include_media_urls=True)
         latest = int(snapshot['eventCursor'].split(':')[1])
         # 授权或查询诊断变化不一定产生任务事件，仍须主动刷新已打开的详情。
         permission_projection = {

@@ -1,7 +1,7 @@
 """受控供应商HTTP传输：固定端点、不跟随重定向、不自动重试生成。"""
 
 import asyncio
-from module_higgsfield.service.gateway_image_test import needs_biz_id
+from module_higgsfield.service.gateway_image_test import native_gateway, needs_biz_id, poll_path, probe_path
 
 import json
 import re
@@ -105,7 +105,7 @@ class ProviderHttpService:
 
     async def submit(self, payload: dict) -> ProviderHttpResult:
         content = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
-        return await self._request('POST', 'v1/chat/completions', content)
+        return await self._request('POST', probe_path(self.connection, payload), content)
 
     async def submit_native_image(self, payload: dict) -> ProviderHttpResult:
         from module_higgsfield.service.gateway_image_test import image_path
@@ -114,7 +114,14 @@ class ProviderHttpService:
 
     async def poll(self, task_id: str) -> ProviderHttpResult:
         identity = TypeAdapter(SafeIdentifier).validate_python(task_id)
-        return await self._request('GET', 'v1/video/tasks/' + quote(identity, safe=''), None)
+        return await self._request('GET', poll_path(self.connection, quote(identity, safe='')), None)
+
+    async def team_balance(self) -> ProviderHttpResult:
+        try:
+            async with asyncio.timeout(15):
+                return await self._request('GET', 'v1/team/balance', None)
+        except TimeoutError:
+            return ProviderHttpResult('timeout')
 
     async def model_catalog(self) -> ProviderHttpResult:
         try:
@@ -130,7 +137,46 @@ class ProviderHttpService:
         except TimeoutError:
             return ProviderHttpResult('timeout')
 
-    async def register_asset(self, url: str, *, project: str, asset_type: str, name: str = '') -> ProviderHttpResult:
+    async def virtual_asset_group(self, project: str) -> int:
+        """使用当前凭据查找同项目专用 AIGC 组，首次使用时创建。"""
+        name = f'虚拟人像-{project}'
+        page = 1
+        while True:
+            query = {'current': page, 'size': 100, 'name': name, 'groupType': 'AIGC'}
+            result = await self._request('POST', 'v1/asset-groups/page', json.dumps(query).encode())
+            data = self.group_data(result)
+            rows = data.get('records')
+            if not isinstance(rows, list):
+                raise ValueError('无法读取虚拟人像素材组列表')
+            for row in rows:
+                if (row.get('name') == name and row.get('projectName') == project
+                        and row.get('groupType') == 'AIGC'):
+                    return self.group_id(row.get('id'))
+            if len(rows) < 100:
+                break
+            page += 1
+        payload = {'name': name, 'projectName': project, 'groupType': 'AIGC'}
+        result = await self._request('POST', 'v1/asset-groups', json.dumps(payload).encode())
+        return self.group_id(self.group_data(result).get('id'))
+
+    @staticmethod
+    def group_id(identity):
+        """网关的大整数编号也可能以十进制字符串返回。"""
+        if isinstance(identity, str) and re.fullmatch(r'[1-9][0-9]{0,18}', identity):
+            return int(identity)
+        if type(identity) is not int or identity <= 0:
+            raise ValueError('供应商未返回有效的虚拟人像素材组编号')
+        return identity
+
+    @staticmethod
+    def group_data(result):
+        body = result.body
+        if (result.transport != 'response' or result.http_status != 200 or not isinstance(body, dict)
+                or body.get('code') != 0 or not isinstance(body.get('data'), dict)):
+            raise ValueError('无法访问供应商虚拟人像素材组，请检查凭据的素材库权限')
+        return body['data']
+
+    async def register_asset(self, url: str, *, project: str, asset_type: str, name: str = '', group_id: int | None = None) -> ProviderHttpResult:
         """注册已上传的素材；不重试注册，也不将临时签名地址写入普通日志。"""
         validate_output_source(url)
         if project not in {'eva', 'nova'} or asset_type not in {'Image', 'Video', 'Audio'}:
@@ -138,13 +184,20 @@ class ProviderHttpService:
         payload = {'URL': url, 'AssetType': asset_type, 'ProjectName': project}
         if name:
             payload['Name'] = name
-        return await self._request('POST', 'v1/mm/assets', json.dumps(payload, ensure_ascii=False).encode('utf-8'))
+        path = 'v1/mm/assets'
+        if native_gateway(self.connection):
+            if type(group_id) is not int or group_id <= 0:
+                raise ValueError('新版素材注册需要有效的素材组编号')
+            payload['GroupId'] = group_id
+            path = 'v1/register/assets'
+        return await self._request('POST', path, json.dumps(payload, ensure_ascii=False).encode('utf-8'))
 
     async def get_asset(self, asset_id: str) -> ProviderHttpResult:
         """查询原素材状态；生成时仍使用 asset:// 引用，不替换为签名下载地址。"""
         if not isinstance(asset_id, str) or not re.fullmatch(r'asset-[A-Za-z0-9_-]{1,128}', asset_id):
             raise ValueError('供应商素材编号无效')
-        return await self._request('POST', 'v1/mm/assets/get', json.dumps({'Id': asset_id}).encode('utf-8'))
+        path = 'v1/assets/get' if native_gateway(self.connection) else 'v1/mm/assets/get'
+        return await self._request('POST', path, json.dumps({'Id': asset_id}).encode('utf-8'))
 
     async def upload(self, upload: ProviderUploadStream) -> ProviderHttpResult:
         try:

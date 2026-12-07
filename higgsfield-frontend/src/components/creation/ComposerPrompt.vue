@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import { EditorContent } from '@tiptap/vue-3'
 import { ElPopover, ElPagination } from 'element-plus'
-import { IconCheck, IconAt } from '@tabler/icons-vue'
+import { IconCheck, IconAt, IconCircleX, IconArrowBackUp } from '@tabler/icons-vue'
 import ReferenceThumbnail from '@/components/projects/ReferenceThumbnail.vue'
 import ElementEditor from '@/components/projects/ElementEditor.vue'
 import Button from '@/components/ui/Button.vue'
@@ -11,6 +12,7 @@ import type { PromptDocument } from '@/utils/promptDocument'
 import { usePromptEditor } from '@/composables/usePromptEditor'
 
 const props = defineProps<{
+  videoAction?: 'edit' | 'before' | 'after'
   imageEdit?: boolean
   disabled?: boolean
   references: DraftReference[]
@@ -22,6 +24,23 @@ const document = defineModel<PromptDocument>({ required: true })
 const emit = defineEmits<{
   apply: [value: { prompt: PromptDocument; references: DraftReference[] }]
 }>()
+const clearedPrompt = ref<PromptDocument>()
+const hasPrompt = computed(() => document.value.content.some(paragraph =>
+  paragraph.content.some(node => node.type === 'mention' || node.text.length > 0)))
+watch(hasPrompt, () => {
+  if (hasPrompt.value) clearedPrompt.value = undefined
+})
+watch([() => props.context, () => JSON.stringify(props.references)], () => { clearedPrompt.value = undefined })
+function togglePrompt() {
+  if (props.disabled) return
+  if (clearedPrompt.value) {
+    document.value = clearedPrompt.value
+    clearedPrompt.value = undefined
+  } else if (hasPrompt.value) {
+    clearedPrompt.value = document.value
+    document.value = { schemaVersion: 1, type: 'doc', content: [{ type: 'paragraph', content: [] }] }
+  }
+}
 const editorState = {
   get document() {
     return document.value
@@ -52,11 +71,16 @@ const preview = usePromptReferencePreview(
   () => props.references,
   () => !!props.disabled,
 )
-defineExpose({ insert })
+defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
 </script>
 
 <template>
-  <div class="composer-rich-prompt" :class="{ disabled, 'is-image-edit': imageEdit }">
+  <div class="composer-rich-prompt" :data-video-action="videoAction" :class="{ disabled, 'is-image-edit': imageEdit }">
+    <button v-if="hasPrompt || clearedPrompt" type="button" class="prompt-clear" :disabled="disabled"
+      :aria-label="clearedPrompt ? '撤销清空提示词' : '清空提示词'" @click="togglePrompt">
+      <IconArrowBackUp v-if="clearedPrompt" :size="16" aria-hidden="true" />
+      <IconCircleX v-else :size="16" aria-hidden="true" />
+    </button>
     <EditorContent :editor="editor" @mouseover="preview.show" @mouseleave="preview.hide" />
     <ElPopover
       :visible="visible"
@@ -158,13 +182,23 @@ defineExpose({ insert })
 <style scoped>
 
 .composer-rich-prompt {
+  position:relative;
   width: 100%;
   color: var(--foreground);
 }
+.prompt-clear {
+  position:absolute; top:50%; right:0; transform:translateY(-50%);
+  display:grid; place-items:center; width:28px; height:28px; padding:0; border:0; border-radius:6px;
+  color:var(--muted-foreground); background:transparent; cursor:pointer;
+}
+.prompt-clear:hover:enabled { color:var(--foreground); background:var(--surface-hover); }
+.prompt-clear:focus-visible { outline:2px solid var(--focus); }
+.composer-rich-prompt:has(.prompt-clear) :deep(.tiptap) { margin-right:32px; }
 .composer-rich-prompt.disabled {
   opacity: 0.6;
 }
 :deep(.tiptap) {
+  border-radius: 8px;
   min-height: 58px;
   max-height: min(280px, 40dvh);
   overflow-y: auto;
@@ -179,6 +213,7 @@ defineExpose({ insert })
 }
 :deep(.tiptap:focus),
 :deep(.tiptap:focus-visible) {
+  background-color: color-mix(in srgb, var(--foreground) 4%, transparent);
   outline: none;
   border: 0;
   box-shadow: none;
@@ -237,6 +272,9 @@ defineExpose({ insert })
 </style>
 
 <style scoped>
+[data-video-action="edit"] { --prompt-placeholder: '描述要改什么、保留什么，例如把白天改成黄昏，保留人物动作…'; }
+[data-video-action="before"] { --prompt-placeholder: '描述原片开始前的画面，例如镜头从街口移向人物…'; }
+[data-video-action="after"] { --prompt-placeholder: '描述原片结束后发生什么，例如人物转身走向门口…'; }
 .is-image-edit { --prompt-placeholder: '描述要修改和保留的内容，输入 @ 引用元素…'; }
 :global(.dark .prompt-element-tag) {
   color: var(--primary);

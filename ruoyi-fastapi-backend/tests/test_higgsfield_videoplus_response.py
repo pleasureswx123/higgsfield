@@ -8,6 +8,15 @@ from module_higgsfield.service.videoplus_response_service import VideoPlusRespon
 
 
 class VideoPlusResponseTests(unittest.TestCase):
+    def test_native_submission_without_status_requires_business_success_and_task_id(self):
+        body = {'id': 'cgt-example', 'base_resp': {'status_code': 0, 'status_msg': 'success'}}
+        result = Parser.submission(200, body, native=True)
+        self.assertEqual((result.acceptance, result.upstream_task_id), ('accepted', 'cgt-example'))
+        for payload in ({'id': 'task'}, body | {'base_resp': {'status_code': False}},
+                        body | {'status': 'failed'}, body | {'id': None}, body | {'error': {'code': 1}}):
+            with self.subTest(payload=payload):
+                self.assertEqual(Parser.submission(200, payload, native=True).acceptance, 'unknown')
+
     def test_image_ratio_rejection_requires_unambiguous_response(self):
         body = {'error': {'code': '400', 'message': 'litellm.BadRequestError: Error while downloading image, '
             'error: expected the aspect ratio to be between 0.39 and 2.50, '

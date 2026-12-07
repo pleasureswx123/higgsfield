@@ -33,6 +33,12 @@ async def model_catalog(request: Request, connection_id: ProjectId, db: Db, user
     return ResponseUtil.success(data=entries if includeBilling else [row['requestModelName'] for row in entries])
 
 
+@provider_controller.post('/provider-connections/{connection_id}/keys/{key_id}/copy', summary='超级管理员复制指定供应商密钥')
+async def copy_key(request: Request, connection_id: ProjectId, key_id: ProjectId, db: Db, user: User):
+    return ResponseUtil.success(data=await ProviderService.copy_key(db, user, connection_id, key_id),
+                                headers={'Cache-Control': 'no-store'})
+
+
 @provider_controller.post('/provider-connections', summary='登记草稿连接与首个配置版本')
 @Log(title='登记供应商连接', business_type=BusinessType.INSERT)
 async def create(request: Request, payload: ConnectionCreate, key: Key, db: Db, user: User):

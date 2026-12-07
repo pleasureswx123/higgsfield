@@ -21,6 +21,7 @@ from module_higgsfield.service.project_workspace_service import WorkspaceService
 SD_MODELS = {
     f'mm-{site}-sd-{version}{tier}' for site in ('eva', 'nova') for version in ('2.0', '2.5') for tier in ('', '-fast')
 }
+SEEDANCE_25 = {'mm-eva-sd-2.5', 'mm-nova-sd-2.5'}
 SD_DIMENSIONS = ImageDimensions(minEdge=300, maxEdge=6000, minRatio=0.4, maxRatio=2.5)
 
 
@@ -32,7 +33,7 @@ def upload_policy(alias, version_id, configured=None):
             WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_INVALID', '此模型的素材上传配置有误，请联系管理员')
     policy = configured.model_versions.get(str(version_id)) if configured else None
     if policy is None and (alias in SD_MODELS or alias == 'mm-h3'):
-        return DirectUploadPolicy(
+        policy = DirectUploadPolicy(
             roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video'],
             imageDimensions=SD_DIMENSIONS if alias in SD_MODELS else None,
             mimeLimits={
@@ -44,6 +45,19 @@ def upload_policy(alias, version_id, configured=None):
         )
     if policy is None:
         WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_MISSING', '此模型版本缺少素材上传规则，请联系管理员')
+    if alias in SEEDANCE_25:
+        # 上传网关可接受更大的文件，供模型读取的副本仍须满足模型输入规格。
+        dims = policy.image_dimensions or SD_DIMENSIONS
+        minimum = max(dims.min_edge, SD_DIMENSIONS.min_edge)
+        maximum = min(dims.max_edge, SD_DIMENSIONS.max_edge)
+        if minimum > maximum:
+            WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_INVALID', '通道尺寸与 Seedance 输入规格没有交集，请联系管理员')
+        bounds = ImageDimensions(minEdge=minimum, maxEdge=maximum,
+                                minRatio=max(dims.min_ratio, SD_DIMENSIONS.min_ratio),
+                                maxRatio=min(dims.max_ratio, SD_DIMENSIONS.max_ratio))
+        limits = {mime: min(limit, 29_999_999 if mime.startswith('image/') else 200_000_000)
+                  for mime, limit in policy.mime_limits.items()}
+        return policy.model_copy(update={'image_dimensions': bounds, 'mime_limits': limits})
     if alias in SD_MODELS and policy.image_dimensions is None:
         return policy.model_copy(update={'image_dimensions': SD_DIMENSIONS})
     return policy
@@ -52,14 +66,18 @@ def upload_policy(alias, version_id, configured=None):
 def reference_mode_policy(alias, rules):
     # 网关发布配置与底层模型分别限流；两类参考图最终使用相同的供应商角色。
     limit = None
-    adaptive = alias == 'mm-eva-sd-2.5'
+    adaptive = alias == 'mm-eva-sd-2.5' or (alias == 'mm-nova-sd-2.5' and 'last_frame' in rules.roles)
     if adaptive:
         published = max((rule.max_count for role, rule in rules.roles.items()
                          if role in ('reference_image', 'reference_person')), default=0)
         limit = min(30, published, rules.max_total)
     elif alias in SD_MODELS or alias == 'mm-h3':
         limit = 9
-    return {'maxReferenceImages': limit, 'adaptiveFrameRatio': adaptive}
+    mode = {'maxReferenceImages': limit, 'adaptiveFrameRatio': adaptive}
+    if adaptive:
+        video = rules.roles.get('reference_video')
+        mode['maxReferenceVideos'] = min(10, video.max_count, rules.max_total) if video else 0
+    return mode
 
 
 def check_image_roles(alias, media, rules):
@@ -68,6 +86,8 @@ def check_image_roles(alias, media, rules):
     limit = mode['maxReferenceImages']
     if limit is not None and sum(role in ('reference_image', 'reference_person') for role in roles) > limit:
         raise ValueError(f'普通参考图和人物参考图合计最多 {limit} 张，请减少参考图')
+    if 'maxReferenceVideos' in mode and roles.count('reference_video') > mode['maxReferenceVideos']:
+        raise ValueError(f"当前模型最多可添加 {mode['maxReferenceVideos']} 段参考视频")
     if mode['adaptiveFrameRatio'] and set(roles) & {'first_frame', 'last_frame'}:
         if set(roles) - {'first_frame', 'last_frame'}:
             raise ValueError('首尾帧与普通参考素材不能混用，请选择一种模式')
@@ -153,7 +173,7 @@ def requires_copy(item, policy):
     return bool(transform)
 
 
-def prepare_image(storage, key, item, policy, *, inspect_original=False):
+def prepare_image(storage, key, item, policy, *, inspect_original=False, preserve_alpha=False):
     """对旧记录从原件补读尺寸；检查时验证来源及解码，始终只写内存。"""
     transform = requires_copy(item, policy)
     if (
@@ -197,19 +217,29 @@ def prepare_image(storage, key, item, policy, *, inspect_original=False):
         size = picture.size
     if math.prod(size) > storage.policy.max_pixels:
         raise ValueError('适配后的画布超出平台像素上限，请降低原图分辨率')
-    canvas = Image.new('RGB', size, 'black')
-    canvas.paste(picture, ((size[0] - picture.width) // 2, (size[1] - picture.height) // 2), picture)
-    for fmt, mime, options in [
-        ('PNG', 'image/png', {}),
-        ('JPEG', 'image/jpeg', {'quality': 90}),
-        ('WEBP', 'image/webp', {'quality': 85}),
-        ('JPEG', 'image/jpeg', {'quality': 70}),
-    ]:
-        if mime not in policy.mime_limits:
-            continue
-        stream = BytesIO()
-        canvas.save(stream, format=fmt, **options)
-        if stream.tell() <= policy.mime_limits[mime]:
-            data = stream.getvalue()
-            return data, mime, sha256(data).hexdigest()
+    transparent = preserve_alpha and picture.getchannel('A').getextrema()[0] < 255
+    canvas = Image.new('RGBA' if transparent else 'RGB', size, 0)
+    canvas.paste(picture, ((size[0] - picture.width) // 2, (size[1] - picture.height) // 2), None if transparent else picture)
+    # 高噪点大图即使降低编码质量仍可能超限，逐步缩小上传副本。
+    while True:
+        for fmt, mime, options in [
+            ('PNG', 'image/png', {}),
+            ('JPEG', 'image/jpeg', {'quality': 90}),
+            ('WEBP', 'image/webp', {'quality': 85}),
+            ('JPEG', 'image/jpeg', {'quality': 70}),
+        ]:
+            if mime not in policy.mime_limits or transparent and fmt == 'JPEG':
+                continue
+            stream = BytesIO()
+            canvas.save(stream, format=fmt, **options)
+            if stream.tell() <= policy.mime_limits[mime]:
+                data = stream.getvalue()
+                return data, mime, sha256(data).hexdigest()
+        shortest = min(canvas.size)
+        minimum = rule.min_edge if rule else 1
+        if shortest <= minimum:
+            break
+        scale = max(0.75, minimum / shortest)
+        canvas = canvas.resize(tuple(max(minimum, int(edge * scale)) for edge in canvas.size),
+                               Image.Resampling.LANCZOS)
     raise ValueError('自动压缩后仍超过模型上传大小限制，请换用较小的图片')

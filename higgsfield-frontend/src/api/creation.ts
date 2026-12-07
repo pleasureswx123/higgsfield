@@ -33,7 +33,8 @@ export interface ParameterRule {
   maxLength?: number | null
 }
 export interface ModelCapability {
-  videoReferenceMode?: { maxReferenceImages: number | null; adaptiveFrameRatio: boolean } | null
+  supportsVideoSample?: boolean
+  videoReferenceMode?: { maxReferenceImages: number | null; maxReferenceVideos?: number; adaptiveFrameRatio: boolean } | null
   id: string
   versionId: string
   displayName: string

@@ -8,8 +8,9 @@ import { creationInput } from '@/utils/creationInput'
 import useSettingsStore from '@/store/modules/settings'
 const settings = useSettingsStore()
 const displayTime = value => formatBusinessTime(value, 'YYYY-MM-DD HH:mm:ss', 'Asia/Shanghai') || '—'
+const displayBytes = bytes => BigInt(bytes).toLocaleString('zh-CN')
 const callerLabel = row => row.callerName || row.callerUsername || (row.callerId ? `用户 ${row.callerId}` : '未记录')
-const { allowed, filters, rows, page, total, loading, error, selectedId, detail, detailLoading, detailError, load, search, reset, inspect, close, view, processId, processRows, processLoading, processError, inspectProcess, closeProcess } = useProviderCalls()
+const { allowed, filters, mediaTransfers, rows, page, total, loading, error, selectedId, detail, detailLoading, detailError, load, search, reset, inspect, close, view, processId, processRows, processLoading, processError, inspectProcess, closeProcess } = useProviderCalls()
 const processOpen = computed({ get: () => !!processId.value, set: value => { if (!value) closeProcess() } })
 const processGroups = computed(() => groupCallProcess(processRows.value))
 const processTask = computed(() => view.value === 'tasks' ? rows.value.find(row => row.id === processId.value) : null)
@@ -50,6 +51,9 @@ const acceptance = { accepted: '已受理', rejected: '未受理', unknown: '受
       <el-form-item><el-button :disabled="!allowed" :loading="loading" @click="search">查询</el-button><el-button :disabled="!allowed" @click="reset">重置</el-button></el-form-item>
     </el-form>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
+    <p v-if="view === 'calls' && mediaTransfers" title="按当前筛选范围内已记录且已发送完成的请求统计，每个含内嵌图片的请求计一次。重传按素材文件大小统计。">
+      Base64 图片请求 {{ mediaTransfers.inlineRequests }} 次 · 临时地址到期重传 {{ displayBytes(mediaTransfers.expiredUploadBytes) }} 字节
+    </p>
     <el-table v-if="view === 'tasks'" v-loading="loading" :data="rows" empty-text="暂无匹配的任务">
       <el-table-column prop="id" label="任务编号" width="100" />
       <el-table-column prop="projectId" label="项目编号" width="100" />

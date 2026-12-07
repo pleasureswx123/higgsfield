@@ -10,6 +10,19 @@ BASE = 'https://mode-gw.videoplus.cc/gw'
 IMAGE_PATH = 'v1/content/models/image/generations'
 
 
+VIDEO_PATH = 'v1/contents/generations/tasks'
+VIDEO_QUERY = 'v1/contents/generations/get/tasks/'
+
+
+def native_gateway(config):
+    return getattr(config, 'base_url', '').rstrip('/') == BASE
+
+
+def poll_path(config, identity):
+    prefix = VIDEO_QUERY if native_gateway(config) else 'v1/video/tasks/'
+    return prefix + identity
+
+
 EDIT_PATH = 'v1/content/models/image/edits'
 
 
@@ -18,6 +31,8 @@ def native_upload(base_url, path):
 
 
 def needs_biz_id(base_url, path):
+    if base_url.rstrip('/') == BASE and (path in {VIDEO_PATH, 'v1/asset-groups', 'v1/asset-groups/page', 'v1/register/assets', 'v1/assets/get'} or path.startswith(VIDEO_QUERY)):
+        return False
     return path not in {'v1/models', IMAGE_PATH, EDIT_PATH} and not native_upload(base_url, path)
 
 
@@ -26,7 +41,11 @@ def image_path(payload):
 
 
 def probe_path(config, payload=None):
-    return image_path(payload or {}) if getattr(config, 'base_url', '').rstrip('/') == BASE else 'v1/chat/completions'
+    if not native_gateway(config):
+        return 'v1/chat/completions'
+    if payload and 'content' in payload:
+        return VIDEO_PATH
+    return image_path(payload or {})
 
 
 async def retain_image(response, storage, maximum):

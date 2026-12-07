@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GenerationDetail from './GenerationDetail.vue'
+import SampleFinalControls from './SampleFinalControls.vue'
 import AssetGenerationInfo from './AssetGenerationInfo.vue'
 import AssetLibraryControls, { type AssetFilterValues } from './AssetLibraryControls.vue'
 import { useResizeObserver, refDebounced } from '@vueuse/core'
@@ -26,7 +28,8 @@ import {
 } from 'element-plus'
 import { IconZoomIn, IconZoomOut, IconLoader2, IconInfoCircle, IconMessageCircle, IconMinimize, IconX, IconChevronRight, IconCircleDotted, IconMaximize, IconCheckbox, IconAt, IconPencil, IconFolderSymlink, IconFolderPlus, IconTrash, IconDownload, IconCloud, IconEye, IconPhoto, IconMovie, IconUpload, IconFileText, IconDots, IconSearch } from '@tabler/icons-vue'
 import { assetAccept } from '@/utils/assetFormats'
-import type { Asset } from '@/api/assets'
+import { useVideoAssetMenu, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
+import type { Asset, VideoOrigin } from '@/api/assets'
 import Button from '@/components/ui/Button.vue'
 import { useAssetPreviewRoute } from '@/composables/useAssetPreviewRoute'
 import { useAssetLibrary } from '@/composables/useAssetLibrary'
@@ -91,11 +94,11 @@ const props = defineProps<{
   canDownload: boolean
   canMove: boolean
   canGenerate?: boolean
-  canEditVideo?: boolean
+  useAsset?: UsePreviewAsset
   refreshKey: number
   folderSettings: FolderViewSettings
 }>()
-const emit = defineEmits<{ restoreFolders: [settings: FolderViewSettings]; create: []; reference: [asset: Asset, kind: 'image' | 'video', action?: 'edit' | 'extend']; selectionChange: [count: number]; contentsChanged: []; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
+const emit = defineEmits<{ restoreFolders: [settings: FolderViewSettings]; create: []; selectionChange: [count: number]; contentsChanged: []; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
 const {
   rows,
   total,
@@ -126,6 +129,22 @@ const { openPreview: openMedia, closePreview } = useAssetPreviewRoute(
   props.projectId, () => props.visible !== false, loadMedia, clearPreview,
   message => { error.value = message }, () => props.folderId,
 )
+function stageLabel(origin?: VideoOrigin | null) {
+  const label = origin?.videoStage === 'sample' ? '样片' : origin?.videoStage === 'final' ? '成片' : ''
+  return label && [label, origin?.resolution === '4k' ? '4K' : origin?.resolution].filter(Boolean).join(' · ')
+}
+const progressJob = ref<string>()
+const playVersion = ref<string>()
+async function openVersion(id: string, play = false) {
+  if (comments.value && !(await comments.value.confirmLeave())) return
+  playVersion.value = play ? id : undefined
+  await locationRouter.push({ query: { ...locationRoute.query, asset: undefined, assetVersion: id } })
+}
+async function openProgress(id: string) {
+  if (comments.value && !(await comments.value.confirmLeave())) return
+  await closePreview()
+  progressJob.value = id
+}
 const previewDownloadIds = ref<string[]>([])
 const delayedMediaLoading = refDebounced(mediaLoading, 300)
 const previewDownload = useAssetBatchDownload(() => selected.value ? [selected.value] : [], previewDownloadIds, () => props.visible !== false && props.canDownload && !!selected.value)
@@ -134,12 +153,23 @@ function downloadPreview() {
   previewDownloadIds.value = [selected.value.id]
   void previewDownload.download()
 }
+const videoMenuOpen = ref(false)
+const videoMenu = useVideoAssetMenu(() => props.projectId, () => videoMenuOpen.value && selected.value?.mediaType === 'video')
 async function usePreview(kind: 'image' | 'video', action?: 'edit' | 'extend') {
   const asset = selected.value
   if (!asset || !props.canGenerate || !props.projectActions?.includes('asset:reference')) return
   if (comments.value && !(await comments.value.confirmLeave())) return
-  if (await closePreview()) return
-  emit('reference', asset, kind, action)
+  if (selected.value !== asset) return
+  try {
+    if (!props.useAsset) throw new Error('创作栏尚未就绪，请稍后再试。')
+    props.useAsset(asset, kind, action, videoMenu.modelFor(action))
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '素材带入失败，请重试。')
+    return
+  }
+  videoMenuOpen.value = false
+  await restorePreviewFullscreen()
+  await closePreview()
 }
 async function deletePreview() {
   if (!selected.value || (comments.value && !(await comments.value.confirmLeave()))) return
@@ -261,7 +291,7 @@ function applyFilters(value: AssetFilterValues) {
   dates.value = value.dates; includeDescendants.value = value.includeDescendants
   filter()
 }
-const layout = ref<'square' | 'masonry'>('square'), cardSize = ref(4), splitByDate = ref(false)
+const layout = ref<'square' | 'masonry'>('square'), cardSize = ref(2), splitByDate = ref(false)
 const viewSettings = computed<LibraryViewSettings>(() => ({ ...props.folderSettings, layout: layout.value, cardSize: cardSize.value, splitByDate: splitByDate.value, fileType: fileType.value || null, activity: activity.value || null, dates: dates.value?.length ? [...dates.value] : null, includeDescendants: includeDescendants.value }))
 const galleryHost = ref<HTMLElement>()
 const galleryWidth = ref(0)
@@ -470,7 +500,7 @@ defineExpose({ includeDescendants })
           <button type="button" class="asset-round-action" aria-label="下载素材" :disabled="!canDownload || mediaLoading || batchBusy" :title="batchDownload.pending.value && batchDownload.currentId.value === entry.asset.id ? '下载中…' : canDownload ? '下载' : '暂无下载权限'" @click="canDownload && batchDownload.downloadOne(entry.asset)"><IconLoader2 v-if="batchDownload.pending.value && batchDownload.currentId.value === entry.asset.id" :size="19" class="animate-spin" /><IconDownload v-else :size="19" /></button>
         </div>
         <span v-if="entry.asset.uploaded" class="asset-upload-origin" title="上传来源" aria-label="上传来源"><IconCloud :size="15" /></span>
-        <strong class="asset-name" :title="entry.name">{{ entry.name }}</strong>
+        <strong class="asset-name" :title="entry.name"><span v-if="stageLabel(entry.asset.videoOrigin)" class="asset-stage">{{ stageLabel(entry.asset.videoOrigin) }}</span>{{ entry.name }}</strong>
         <AssetCardMenu :compact="compact" :name="entry.name">
           <button class="asset-menu-item" @click="openMedia(entry.asset)"><IconMaximize :size="18" />打开</button>
           <button class="asset-menu-item" @click="selection.toggle(entry.asset.id, !selection.selected.value.includes(entry.asset.id))"><IconCheckbox :size="18" />{{ selection.selected.value.includes(entry.asset.id) ? '取消选择' : '选择' }}</button>
@@ -592,7 +622,7 @@ defineExpose({ includeDescendants })
       />
       <video
         v-if="mediaUrl && selected?.mediaType === 'video'"
-        ref="previewPlayer" :key="mediaUrl"
+        ref="previewPlayer" :autoplay="playVersion === selected?.currentVersionId && !!playVersion" :key="mediaUrl"
         @timeupdate="syncPlayback" @loadedmetadata="syncPlayback" @play="syncPlayback" @pause="syncPlayback" @ended="syncPlayback"
         class="asset-media"
         :src="mediaUrl"
@@ -624,6 +654,12 @@ defineExpose({ includeDescendants })
             <button id="asset-preview-comments-tab" role="tab" :aria-selected="previewTab === 'comments'" aria-controls="asset-preview-comments" @click="previewTab = 'comments'"><IconMessageCircle :size="16" />评论</button>
           </div>
           <section v-show="previewTab === 'info'" id="asset-preview-info" class="asset-preview-info" role="tabpanel" aria-labelledby="asset-preview-info-tab">
+            <SampleFinalControls v-if="selected?.generation?.sample" :key="selected.currentVersionId" :sample="selected.generation.sample"
+              :can-generate="!!canGenerate && selected.generation.sample.canGenerate" @play="openVersion($event, true)" @accepted="openProgress" />
+            <div v-else-if="stageLabel(selected?.generation)" class="asset-preview-origin">
+              <strong class="asset-stage">{{ stageLabel(selected?.generation) }}</strong>
+              <Button v-if="selected?.generation?.sourceSampleVersionId" variant="ghost" @click="openVersion(selected.generation.sourceSampleVersionId)">查看来源样片</Button>
+            </div>
             <AssetGenerationInfo v-if="selected?.generation" :key="selected.currentVersionId" :info="selected.generation" :file="selected.file" :can-load="canGenerate" />
             <h3>详细信息</h3>
             <dl v-if="selected">
@@ -662,12 +698,19 @@ defineExpose({ includeDescendants })
           </div>
           <div v-if="selected && previewTab === 'info'" class="asset-preview-actions">
             <p v-if="actionError" role="alert">{{ actionError }}</p>
-            <div class="asset-preview-action-row">
-              <Button :disabled="!canGenerate || !projectActions?.includes('asset:reference') || selected.mediaType === 'document'" :title="selected.mediaType === 'video' ? '将此视频添加为视频参考素材' : '将此图片添加为视频参考素材'" @click="usePreview('video')"><IconMovie :size="18" />用于视频创作</Button>
-              <template v-if="canEditVideo && canGenerate && selected.mediaType === 'video' && projectActions?.includes('asset:reference')">
-                <Button @click="usePreview('video', 'edit')">编辑视频</Button>
-                <Button @click="usePreview('video', 'extend')">延长视频</Button>
-              </template>
+            <div v-if="selected.mediaType === 'video'" class="asset-preview-action-row">
+              <ElPopover v-model:visible="videoMenuOpen" trigger="click" placement="top" :width="180" popper-class="asset-menu-popper">
+                <template #reference><Button variant="outline" :disabled="!canGenerate || !projectActions?.includes('asset:reference')">用此视频创作 ▾</Button></template>
+                <span v-if="videoMenu.loading.value">正在读取视频模型…</span>
+                <span v-else-if="videoMenu.error.value" role="alert">{{ videoMenu.error.value }}</span>
+                <span v-else-if="!videoMenu.modelFor()">暂无可用的视频参考模型</span>
+                <button v-if="videoMenu.modelFor()" class="asset-menu-item" @click="usePreview('video')">作为参考</button>
+                <button v-if="videoMenu.modelFor('edit')" class="asset-menu-item" @click="usePreview('video', 'edit')">编辑此视频</button>
+                <button v-if="videoMenu.modelFor('extend')" class="asset-menu-item" @click="usePreview('video', 'extend')">延长此视频</button>
+              </ElPopover>
+            </div>
+            <div v-if="selected.mediaType === 'image'" class="asset-preview-action-row">
+              <Button :disabled="!canGenerate || !projectActions?.includes('asset:reference')" title="将此图片添加为视频参考素材" @click="usePreview('video')"><IconMovie :size="18" />用于视频创作</Button>
               <Button variant="outline" :disabled="!canGenerate || !projectActions?.includes('asset:reference') || selected.mediaType !== 'image'" title="将此图片添加为图片参考素材" @click="usePreview('image')"><IconPhoto :size="18" />用于图片创作</Button>
             </div>
             <div class="asset-preview-action-row">
@@ -683,6 +726,7 @@ defineExpose({ includeDescendants })
         </aside>
       </div>
     </ElDialog>
+    <GenerationDetail v-model="progressJob" />
   </section>
 </template>
 

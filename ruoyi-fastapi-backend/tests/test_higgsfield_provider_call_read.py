@@ -27,7 +27,7 @@ class ProviderCallReadTests(unittest.IsolatedAsyncioTestCase):
         self.actor.permissions = ['operations:read']
         async with self.engine.begin() as conn:
             await conn.execute(text("UPDATE sys_menu SET perms='operations:read' WHERE menu_id=9001"))
-            for name in ('20261027_06_assets.py', '20261027_29_jobs_outbox.py', '20261027_35_provider_calls.py', '20261028_52_operations_read.py'):
+            for name in ('20261027_06_assets.py', '20261027_29_jobs_outbox.py', '20261027_35_provider_calls.py', '20261204_104_reference_preparation.py', '20261028_52_operations_read.py'):
                 spec = importlib.util.spec_from_file_location('call_read_migration', Path(__file__).resolve().parents[1] / 'alembic/versions' / name)
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)

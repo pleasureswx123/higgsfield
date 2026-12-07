@@ -41,11 +41,36 @@ const waitingMessage = computed(() => {
   return '测试已登记，等待后台执行。'
 })
 const hasResponse = computed(() => !!(detail.value?.submissionResponse || detail.value?.response))
+const responseProgress = computed(() => {
+  const response = detail.value?.latestPoll?.response
+  const status = response?.task?.status ?? response?.status
+  if (['succeeded', 'completed'].includes(status)) {
+    return detail.value.videoArchiveIssue
+      ? '视频已生成，下载保存未完成，后台正在重试归档。'
+      : '视频已生成，正在下载并保存…'
+  }
+  return status === 'running' ? '供应商正在生成视频…' : '已收到响应，正在等待处理结果…'
+})
 watch(hasResponse, value => {
   if (value && !preparing.value && !sections.value.includes('response')) sections.value.push('response')
 })
 watch(testId, value => { if (value) sections.value = ['response'] })
 const json = value => JSON.stringify(value, null, 2)
+const localClock = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+function localTime(value, fallback = '—') {
+  if (!value) return fallback
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) ? localClock.format(date) : fallback
+}
+function elapsedTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—'
+  const minutes = Math.floor(seconds / 60)
+  const remainder = Number((seconds % 60).toFixed(3))
+  return minutes ? `${minutes} 分 ${remainder} 秒` : `${remainder} 秒`
+}
 const poll = computed(() => testId.value ? detail.value?.pollRequest : preview.value?.pollPreview?.request)
 const open = ref(false)
 const unsent = computed(() => detail.value?.storedDiagnostic?.transport === 'not_sent')
@@ -67,16 +92,21 @@ defineExpose({ show, prepare })
     <el-alert v-if="!hideEntry" :title="runtime?.message || '正在确认测试服务状态…'" :type="runtime?.ready ? 'success' : 'info'" :closable="false" show-icon />
     <div v-if="!hideEntry && !runtime?.ready" class="evidence-entry"><el-button text @click="health">刷新服务状态</el-button></div>
     <el-drawer v-model="open" :title="preparing ? '确认测试内容 · 尚未提交' : '测试详情 · 请求与响应'" size="min(860px, 95vw)" append-to-body>
-    <TestProgress v-if="submitting || (waiting && hasResponse && !error)" :message="submitting ? '正在提交测试…' : hasResponse ? '已收到响应，正在等待生成和保存完成…' : '正在等待供应商响应…'" />
+    <el-alert v-if="waiting && detail?.videoArchiveIssue === 'DOWNLOAD_HOST_UNCONFIRMED' && detail.videoArchiveHost"
+      title="视频已生成，待确认下载域名" type="warning" :closable="false" show-icon>
+      <p>下载域名：<code>{{ detail.videoArchiveHost }}</code></p>
+      <p>请向供应商核实此域名，再由运维加入视频下载允许清单并重启测试工作器。后台将继续归档本次视频。</p>
+    </el-alert>
+    <TestProgress v-else-if="submitting || (waiting && hasResponse && !error)" :message="submitting ? '正在提交测试…' : responseProgress" />
     <el-alert v-else-if="testId && detail && !waiting && !error" :title="String(detail.testState) === '1' ? '测试已完成，结果已自动更新' : unsent ? (detail.blockingTestId ? '本次测试已停止排队，未向供应商发送。核查占位测试后可重新预览。' : '测试已结束，未向供应商发送。') : '测试未通过，请查看下方响应和诊断'" :type="String(detail.testState) === '1' ? 'success' : 'warning'" :closable="false" show-icon />
     <el-alert v-if="submissionError" :title="submissionError" type="error" :closable="false" />
     <el-button v-if="detail?.blockingTestId" @click="inspecting = detail.blockingTestId">查看占位测试 #{{ detail.blockingTestId }}</el-button>
     <el-button v-if="inspecting" @click="inspecting = ''">返回测试 #{{ props.testId }}</el-button>
     <el-button v-if="detail?.queueReason && capacity.allowed.value" :loading="cancelling" @click="cancelQueued">撤回排队测试</el-button>
-    <p v-if="detail?.capacityReleasedAt">本地名额已于 {{ new Date(detail.capacityReleasedAt).toLocaleString() }} 释放。原调用结果和费用请以供应商记录为准。</p>
+    <p v-if="detail?.capacityReleasedAt && detail.storedDiagnostic?.acceptance === 'unknown'">本地名额已于 {{ localTime(detail.capacityReleasedAt) }} 释放。原调用结果和费用请以供应商记录为准。</p>
     <section v-if="testId && detail?.capacityReviewRequired && !preparing">
       <el-alert title="供应商结果待核查。保护期内保留本地名额；如已确认供应商结束，可提前释放。" type="warning" :closable="false" />
-      <p v-if="detail.releaseAfter">本地名额最早于 {{ new Date(detail.releaseAfter).toLocaleString() }} 自动回收。供应商结果和费用仍需核查。</p>
+      <p v-if="detail.releaseAfter">本地名额最早于 {{ localTime(detail.releaseAfter) }} 自动回收。供应商结果和费用仍需核查。</p>
       <el-form v-if="capacity.allowed.value" label-position="top" :disabled="capacity.pending.value || capacity.uncertain.value">
         <el-form-item label="核查原因"><el-input v-model="capacity.form.reason" type="textarea" maxlength="4000" /></el-form-item>
         <el-form-item label="证据引用（如 ticket:123）"><el-input v-model="capacity.form.evidenceRef" maxlength="255" /></el-form-item>
@@ -110,13 +140,17 @@ defineExpose({ show, prepare })
       <el-collapse-item v-if="!preparing && kind === 'video'" name="poll" title="3. 查询视频任务 Request / Response（最新一次）">
         <pre v-if="poll">{{ json(poll) }}</pre>
         <p v-if="!testId">创建成功后，用返回的任务 ID 替换 &lt;TASK_ID&gt;；后台自动查询，无需手动执行。</p>
-        <p v-else>最新查询 HTTP：{{ detail?.latestPoll?.httpStatus ?? (detail?.pollRequest ? detail?.httpStatus : null) ?? '尚未记录' }} · 查询耗时：{{ detail?.latestPoll?.elapsedSeconds ?? '—' }} 秒 · 收到响应：{{ detail?.latestPoll?.receivedAt || '—' }}</p>
+        <p v-else>最新查询 HTTP：{{ detail?.latestPoll?.httpStatus ?? (detail?.pollRequest ? detail?.httpStatus : null) ?? '尚未记录' }} · 查询耗时：{{ elapsedTime(detail?.latestPoll?.elapsedSeconds) }} · 收到响应（本地时间）：{{ localTime(detail?.latestPoll?.receivedAt) }}</p>
         <pre>{{ detail?.pollRequest && detail?.response ? json(detail.response) : detail?.latestPoll ? json(detail.latestPoll.response) : '暂无查询响应。' }}</pre>
       </el-collapse-item>
     </el-collapse>
     <p v-if="!preparing" class="evidence-note">响应已脱敏，图片 Base64 和临时签名地址已省略。</p>
     <template v-if="testId && detail">
-      <p>开始：{{ detail.startedAt || (unsent ? '未执行' : '等待执行') }} · 完成：{{ detail.finishedAt || '尚未完成' }} · 总耗时：{{ detail.elapsedSeconds ?? '—' }} 秒</p>
+      <dl class="test-timing" aria-label="测试时间">
+        <div><dt>开始（本地时间）</dt><dd>{{ localTime(detail.startedAt, unsent ? '未执行' : '等待执行') }}</dd></div>
+        <div><dt>完成（本地时间）</dt><dd>{{ localTime(detail.finishedAt, '尚未完成') }}</dd></div>
+        <div><dt>总耗时</dt><dd>{{ elapsedTime(detail.elapsedSeconds) }}</dd></div>
+      </dl>
       <el-alert v-if="!unsent && detail.storedDiagnostic?.issue && detail.storedDiagnostic.issue !== 'NONE'" type="warning" :closable="false" :title="`测试诊断：${detail.storedDiagnostic.issue}`" />
       <h4>生成结果与实际用量</h4><p v-if="waiting">完成后将在这里自动显示生成结果和实际用量。</p><img v-if="detail.preview" :src="detail.preview" alt="本次测试返回的图片" />
       <el-button v-if="detail.hasVideo && !videoUrl" @click="loadVideo">播放已归档的视频</el-button><video v-if="videoUrl" :src="videoUrl" controls />
@@ -135,6 +169,18 @@ defineExpose({ show, prepare })
   </section>
 </template>
 <style scoped>
+.test-timing {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px 20px;
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+}
+.test-timing dt { color: var(--el-text-color-secondary); font-size: 12px; }
+.test-timing dd { margin: 5px 0 0; color: var(--el-text-color-primary); font-size: 14px; font-variant-numeric: tabular-nums; }
 .supplier-confirmation { height:auto; align-items:flex-start; margin:8px 0 12px; }
 .supplier-confirmation :deep(.el-checkbox__label) { white-space:normal; line-height:1.5; }
 .supplier-confirmation :deep(.el-checkbox__input) { margin-top:3px; }

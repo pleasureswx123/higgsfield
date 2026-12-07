@@ -15,7 +15,38 @@ from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.write_service import WriteService
 
 
+from module_higgsfield.dao.provider_dao import ProviderDao
+from module_higgsfield.service.gateway_image_test import BASE
+from module_higgsfield.service.provider_http_service import ProviderHttpService
+
+
 class BillingAdminService:
+    @staticmethod
+    async def team_balance(db, user):
+        """供应商团队余额属于全平台，按当前新网关的有效密钥查询。"""
+        _, roles = await AdminScopeService.context(db, user, 'billing:read')
+        if not any(role['data_scope'] == '1' for role in roles):
+            return {'visible': False}
+        versions = await ProviderDao.active_gateway_versions(db, BASE)
+        if len(versions) != 1:
+            WorkspaceService.conflict('BALANCE_CONNECTION', '请检查 VideoPlus 新网关是否仅有一个已启用连接')
+        version = versions[0]
+        key = await ProviderDao.catalog_key(db, version.connection_id, version.connection_version_id)
+        if key is None or key.state != '1':
+            WorkspaceService.conflict('BALANCE_KEY', '新网关缺少有效的已启用密钥')
+        client = ProviderHttpService.from_versions(version, key)
+        await db.commit()
+        response = await client.team_balance()
+        body = response.body if isinstance(response.body, dict) else {}
+        if response.http_status in (401, 403) or body.get('code') in (401, 403):
+            WorkspaceService.conflict('BALANCE_AUTH', '请检查新网关密钥及绑定的团队')
+        if response.http_status != 200 or body.get('code') != 0:
+            WorkspaceService.conflict('BALANCE_UNAVAILABLE', '新网关余额暂时无法读取，请重试')
+        value = body['data'].get('balance') if isinstance(body.get('data'), dict) else None
+        if type(value) not in (int, float) or not Decimal(str(value)).is_finite():
+            WorkspaceService.conflict('BALANCE_INVALID', '新网关返回的余额格式异常')
+        return {'visible': True, 'amount': str(value), 'currency': 'USD'}
+
     @staticmethod
     async def consumers(db, user, keyword):
         actor, roles = await AdminScopeService.context(db, user, 'billing:read')

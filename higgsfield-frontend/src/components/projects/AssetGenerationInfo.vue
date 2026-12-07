@@ -17,7 +17,7 @@ const quality = computed(() => ({ low: '低', medium: '中', high: '高', auto: 
   <div class="generation-info">
     <div class="prompt-heading">
       <h3 class="generation-heading"><IconSparkles :size="16" />提示词</h3>
-      <Button v-if="info.jobId && canLoad" class="restore-input" variant="outline" :disabled="restore.loading.value" title="恢复提示词、参考素材和生成参数，仅载入，不生成" @click="restore.load()"><IconArrowBackUp :size="15" />{{ restore.loading.value ? '载入中…' : '载入创作参数' }}</Button>
+      <Button v-if="info.jobId && canLoad" class="restore-input" variant="outline" :disabled="restore.loading.value" @click="restore.load()"><IconArrowBackUp :size="15" />{{ restore.loading.value ? '正在复制…' : '复制并编辑' }}</Button>
     </div>
     <p v-if="restore.error.value || restore.copyError.value" role="alert">{{ restore.error.value || restore.copyError.value }}</p>
     <div class="prompt-card">

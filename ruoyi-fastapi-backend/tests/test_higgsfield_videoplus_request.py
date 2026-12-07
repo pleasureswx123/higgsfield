@@ -9,6 +9,77 @@ from tests.test_higgsfield_model_capabilities import capability
 
 
 class VideoPlusRequestTests(unittest.TestCase):
+    def test_eva_sample_poll_from_job_34(self):
+        from datetime import datetime, timedelta, timezone
+        from module_higgsfield.service.sample_video_service import SampleVideoService
+
+        identity = 'cgt-20261207140630-pg4dv'
+        receipt = {'id': identity, 'model': 'eva-video-2.5-t2v-480p-720p', 'draft': True,
+                   'status': 'succeeded', 'resolution': '480p', 'created_at': 1796623590}
+        created = datetime.fromtimestamp(receipt['created_at'], timezone.utc)
+        def parse(body):
+            return SampleVideoService.reference(body, created, expected_task_id=identity)
+        self.assertEqual(parse(receipt), {'id': identity, 'expiresAt': (created + timedelta(days=14)).isoformat()})
+        for change in ({'id': 'other'}, {'draft': False}, {'status': 'running'}, {'resolution': '1080p'},
+                       {'model': 'another-model'}, {'cgtid': 'one', 'draft_task_id': 'two'}):
+            self.assertIsNone(parse(receipt | change))
+
+    def test_nova_sample_poll_from_job_37(self):
+        from datetime import datetime, timedelta, timezone
+        from module_higgsfield.service.sample_video_service import SampleVideoService
+
+        identity = 'cgt-20261207143518-jhae2'
+        receipt = {'id': identity, 'model': 'nova-video-2.5-t2v-480p-720p', 'draft': True,
+                   'status': 'succeeded', 'resolution': '480p', 'created_at': 1796625319}
+        created = datetime.fromtimestamp(receipt['created_at'], timezone.utc)
+        reference = SampleVideoService.reference(receipt, created, expected_task_id=identity)
+        self.assertEqual(reference, {'id': identity, 'expiresAt': (created + timedelta(days=14)).isoformat()})
+        for change in ({'id': 'other'}, {'status': 'running'}, {'draft': False}, {'resolution': '720p'}):
+            self.assertIsNone(SampleVideoService.reference(receipt | change, created, expected_task_id=identity))
+
+    def test_completed_sample_and_historical_exchange(self):
+        import asyncio
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from module_higgsfield.dao.provider_call_dao import ProviderCallDao
+        from module_higgsfield.service.sample_video_service import SampleVideoService
+
+        job = SimpleNamespace(job_id=1, upstream_task_id='example-1', create_time=datetime.now(timezone.utc),
+                              input_snapshot={'videoStage': 'sample'})
+        for family in ('eva', 'nova'):
+            receipt = {'id': job.upstream_task_id, 'model': f'{family}-video-2.5-t2v-480p-720p',
+                       'draft': True, 'resolution': '480p', 'status': 'completed'}
+            exchanges = {
+                'wrong-task': {'httpStatus': 200, 'response': receipt | {'id': 'other', 'cgtid': 'wrong'}},
+                'still-running': {'httpStatus': 200, 'response': receipt | {'status': 'running', 'cgtid': 'wrong'}},
+                'not-sample': {'httpStatus': 200, 'response': receipt | {'draft': False, 'cgtid': 'wrong'}},
+                'failed-http': {'httpStatus': 500, 'response': receipt | {'cgtid': 'wrong'}},
+                'success': {'httpStatus': 201, 'response': receipt},
+            }
+            with patch.object(ProviderCallDao, 'sample_reference', AsyncMock(return_value=None)), patch.object(
+                    ProviderCallDao, 'successful_sample_poll', AsyncMock(return_value=exchanges)):
+                reference = asyncio.run(SampleVideoService.saved_reference(None, job))
+            self.assertEqual(reference['id'], job.upstream_task_id)
+
+    def test_sample_limits_and_reference_evidence(self):
+        from datetime import datetime, timezone
+        from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
+        from module_higgsfield.service.sample_video_service import SampleVideoService
+
+        request = dict(projectId='1', modelVersionId='5', kind='video', prompt={}, references=[])
+        for resolution in ('720p', '1080p', '4k'):
+            with self.assertRaises(ValueError):
+                GenerationInput(**request, videoStage='sample', parameters={'resolution': resolution})
+        for parameters in ({'resolution': '720p'}, {'resolution': '1080p', 'duration': 5}):
+            with self.assertRaises(ValueError):
+                GenerationInput(**request, videoStage='final', sourceJobId='1', parameters=parameters)
+        now = datetime.now(timezone.utc)
+        for response in ({'id': 'query-only'}, {'cgtid': 'one', 'draft_task_id': 'two'}, {'cgtid': 'https://invalid'}):
+            self.assertIsNone(SampleVideoService.reference(response, now))
+        with self.assertRaises(ValueError):
+            VideoPlusRequestService.video('mm-eva-sd-2.5', capability(), {'videoStage': 'sample'}, native=False)
+
     def test_eva_multi_video_methods(self):
         from module_higgsfield.entity.vo.model_capability_vo import ParameterRule, MediaRoleRule
         cap = capability()
@@ -18,13 +89,13 @@ class VideoPlusRequestTests(unittest.TestCase):
         for name, choices in [('omni_reference_task_type', ['edit', 'extend']), ('extend_direction', ['before', 'after'])]:
             cap.parameters_schema.properties[name] = ParameterRule(type='string', enum=choices)
 
-        def compile_video(lengths, **parameters):
+        def compile_video(lengths, *, native=False, alias='mm-eva-sd-2.5', **parameters):
             media = [dict(ordinal=i, mediaRole='reference_video', mediaType='video', seconds=str(length),
                           width=1280, height=720, mimeType='video/mp4', byteSize='4000') for i, length in enumerate(lengths)]
-            return VideoPlusRequestService.video('mm-eva-sd-2.5', cap, {
+            return VideoPlusRequestService.video(alias, cap, {
                 'compiled': {'compilerVersion': 1, 'media': media, 'promptParagraphs': []},
                 'parameters': {'duration': 6, **parameters}
-            }, {i: SecretStr(f'https://example.com/{i}') for i in range(len(media))})
+            }, {i: SecretStr(f'https://example.com/{i}') for i in range(len(media))}, native=native)
 
         self.assertEqual(compile_video([3]*10)['omni_reference_task_type'], 'reference')
         edited = compile_video([4, 5], omni_reference_task_type='edit')
@@ -37,6 +108,14 @@ class VideoPlusRequestTests(unittest.TestCase):
         self.assertNotIn('extend_direction', extended)
         self.assertIn('向前延长', extended['messages'][0]['content'][0]['text'])
         self.assertEqual(extended['duration'], 6)
+        for alias in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5'):
+            for mode, duration in [('edit', -1), ('extend', 6)]:
+                result = compile_video([5], native=True, alias=alias, omni_reference_task_type=mode)
+                self.assertEqual((result['ratio'], result['duration']), ('adaptive', duration))
+                self.assertNotIn('omni_reference_task_type', result)
+                self.assertIn('视频 1', result['content'][0]['text'])
+                self.assertEqual(result['content'][1], {'type': 'video_url', 'role': 'reference_video',
+                                                        'video_url': {'url': 'https://example.com/0'}})
         for lengths, mode in [([3], 'edit'), ([16, 15], 'extend'), ([], 'edit')]:
             with self.assertRaises(ValueError):
                 compile_video(lengths, omni_reference_task_type=mode)

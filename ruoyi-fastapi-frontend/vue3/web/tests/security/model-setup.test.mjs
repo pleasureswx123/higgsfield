@@ -5,7 +5,18 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm'
 import { computed, ref, reactive, watch, effectScope } from 'vue'
 import { randomUUID } from 'node:crypto'
 import { appendSetupRoute, setupPriceItems, sameSetupPrice, activeSetupPrice, setupRows } from '../../src/utils/modelSetup.js'
-import { findVideoModel, sdCapabilities, editedVideoItems } from '../../src/utils/videoModels.js'
+import { findVideoModel, sdCapabilities, editedVideoItems, gatewayVideoPrices } from '../../src/utils/videoModels.js'
+
+test('新版国内和国际标准版允许30张参考图和10段参考视频，首尾帧仍各限1张', () => {
+  for (const alias of ['mm-eva-sd-2.5', 'mm-nova-sd-2.5']) {
+    const { roles, maxTotal } = sdCapabilities(findVideoModel(alias, true), true).referenceRules
+    assert.equal(roles.reference_image.maxCount, 30)
+    assert.equal(roles.reference_video.maxCount, 10)
+    assert.equal(roles.first_frame.maxCount, 1)
+    assert.equal(roles.last_frame.maxCount, 1)
+    assert.equal(maxTotal, 50)
+  }
+})
 
 test('按项目追加开放模型保留其他模型、候选和原优先级，重复执行无新增', () => {
   const before = { revision: '3', routes: [{ modelId: '4', accountId: '5', enabled: false, priority: 8,
@@ -299,4 +310,16 @@ test('已通过模型可手动再测一次，执行中不能重复提交', async
   await h.state.retest()
   assert.equal(h.writes.filter(row => row.name === 'test').length, 1)
   h.close()
+})
+
+test('新版视频使用目录美元总量单价，重复报价无法发布', () => {
+  const rule = { usage_field: 'total_tokens', per: 1000000, unit: 'token', price: '10.7',
+    conditions: { model_family: '2-5-260628', resolution: ['480p', '720p'], has_video_input: false } }
+  const rules = [rule, { ...rule, price: '6.4', conditions: { ...rule.conditions, has_video_input: true } }]
+  const videoPrices = gatewayVideoPrices(rules, ['480p', '720p'])
+  const [item] = editedVideoItems('mm-eva-sd-2.5', { resolution: '720p', has_video_input: true }, { videoPrices }, true)
+  assert.equal(item.unitPrice, '6.4')
+  assert.equal(item.unitQuantity, '1000000')
+  assert.throws(() => gatewayVideoPrices([...rules, rule], ['720p']))
+  assert.throws(() => gatewayVideoPrices(rules, ['1080p']))
 })

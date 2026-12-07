@@ -1,0 +1,98 @@
+"""用本地媒体验证兼容副本、续接方向和总时长，无需调用供应商。"""
+
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+
+from PIL import Image
+
+from module_higgsfield.service import reference_rendition_cache as cache
+from module_higgsfield.service.video_reference_adaptation import prepare_video, video_lengths
+from module_higgsfield.service.video_reference_padding import prepare_image, upload_policy
+
+
+class ReferenceAdaptationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+        self.policy = upload_policy('mm-nova-sd-2.5', 1)
+        self.storage = SimpleNamespace(open_key=lambda key: (self.folder / key).open('rb'),
+                                       policy=SimpleNamespace(ffprobe='ffprobe', max_pixels=20_000_000))
+
+    def test_two_clips_and_minimum(self):
+        media = [dict(mediaRole='reference_video', ordinal=i, seconds='17') for i in range(2)]
+        self.assertEqual(list(video_lengths(media, None).values()), [15, 15])
+        with self.assertRaisesRegex(ValueError, '最多保留 7 段'):
+            video_lengths(media * 4, 'edit')
+
+    def test_large_image_copy_leaves_source_intact(self):
+        path = self.folder / 'image.png'
+        Image.effect_noise((900, 900), 80).convert('RGB').save(path)
+        original = path.read_bytes()
+        limit = 80_000
+        policy = self.policy.model_copy(update={'mime_limits': {'image/jpeg': limit}})
+        item = dict(mediaRole='reference_image', mediaType='image', width=900, height=900, mimeType='image/png',
+                    byteSize=len(original), sha256=hashlib.sha256(original).hexdigest())
+        data, mime, _ = prepare_image(self.storage, path.name, item, policy)
+        self.assertLessEqual(len(data), limit)
+        self.assertEqual(mime, 'image/jpeg')
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_frame_slots_share_a_single_render_under_concurrency(self):
+        path = self.folder / 'frame.png'
+        Image.new('RGB', (150, 150), 'red').save(path)
+        item = dict(assetVersionId='1', mediaType='image', width=150, height=150, mimeType='image/png',
+                    byteSize=path.stat().st_size, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+        def prepare(role):
+            return cache.cached_image(self.storage, path.name, dict(item, mediaRole=role), self.policy,
+                                      inspect_original=role == 'first_frame')
+
+        with patch.object(cache, 'CACHE_ROOT', self.folder / 'cache'), patch.object(
+            cache, 'prepare_image', wraps=prepare_image
+        ) as render, ThreadPoolExecutor(max_workers=2) as pool:
+            first, last = pool.map(prepare, ('first_frame', 'last_frame'))
+            self.assertEqual(first, last)
+            self.assertEqual(render.call_count, 1)
+            first.path.write_bytes(b'bad')
+            self.assertEqual(prepare('first_frame'), first)
+            self.assertEqual(render.call_count, 2)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要本地 FFmpeg')
+    def test_real_video_head_and_tail(self):
+        path = self.folder / 'source.mp4'
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=red:s=320x240:r=15:d=2',
+                        '-f', 'lavfi', '-i', 'color=blue:s=320x240:r=15:d=2', '-filter_complex',
+                        '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'mpeg4', str(path)], check=True)
+        original = path.read_bytes()
+        item = dict(mediaRole='reference_video', mediaType='video', seconds='4', mimeType='video/mp4',
+                    byteSize=len(original), sha256=hashlib.sha256(original).hexdigest(), width=320, height=240)
+        item['assetVersionId'] = '7'
+        for tail in (False, True):
+            with patch.object(cache, 'CACHE_ROOT', self.folder / 'cache'), patch.object(
+                cache, 'prepare_video', wraps=prepare_video
+            ) as render:
+                result = cache.cached_video(self.storage, path.name, item, Decimal(2), tail, self.policy)
+                self.assertEqual(cache.cached_video(self.storage, path.name, item, Decimal(2), tail, self.policy), result)
+                self.assertEqual(render.call_count, 1)
+            data, mime, digest = result.path.read_bytes(), result.mime, result.digest
+            self.assertEqual((mime, digest), ('video/mp4', hashlib.sha256(data).hexdigest()))
+            output = self.folder / 'copy.mp4'
+            output.write_bytes(data)
+            probe = subprocess.check_output(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(output)])
+            stream = json.loads(probe)['streams'][0]
+            self.assertEqual((stream['codec_name'], stream['avg_frame_rate'], Decimal(stream['duration'])),
+                             ('h264', '30/1', Decimal(2)))
+            pixel = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(output), '-frames:v', '1',
+                                             '-vf', 'scale=1:1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+            self.assertGreater(pixel[2 if tail else 0], 200)
+        self.assertEqual(path.read_bytes(), original)

@@ -10,7 +10,13 @@ export interface UploadSession {
   expiresAt: string
 }
 export type AssetWorkStatus = 'none' | 'working' | 'review' | 'approved' | 'rejected'
-export interface AssetGenerationInfo {
+export interface VideoOrigin {
+  videoStage?: 'sample' | 'final' | 'direct' | null
+  resolution: string | null
+}
+export interface AssetGenerationInfo extends VideoOrigin {
+  sample?: import('./generations').SampleFinalSource & { canGenerate: boolean }
+  sourceSampleVersionId?: string | null
   jobId?: string
   prompt: string
   modelName: string | null
@@ -21,6 +27,7 @@ export interface AssetGenerationInfo {
 }
 export interface Asset {
   author?: { displayName: string } | null
+  videoOrigin?: VideoOrigin | null
   generation?: AssetGenerationInfo | null
   commentCount?: number | null
   workStatus?: AssetWorkStatus

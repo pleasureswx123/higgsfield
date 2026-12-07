@@ -1,6 +1,6 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import useUserStore from '@/store/modules/user'
-import { listBillingEvents, listBillingConsumers, getBillingEvent, getBillingSubject, getBillingSummary } from '@/api/studio/billing'
+import { getTeamBalance, listBillingEvents, listBillingConsumers, getBillingEvent, getBillingSubject, getBillingSummary } from '@/api/studio/billing'
 import { billingTimeWindow } from '@/utils/billingQuery'
 
 export function useBillingEvents() {
@@ -160,14 +160,41 @@ export function useBillingEvents() {
       if (detailController === controller) detailLoading.value = false
     }
   }
+  const balance = ref(), balanceError = ref(''), balanceLoading = ref(false)
+  let balanceController
+  async function loadBalance() {
+    if (!active || !allowed.value || balanceLoading.value) return
+    const controller = new AbortController()
+    balanceController = controller
+    balanceLoading.value = true
+    balanceError.value = ''
+    balance.value = undefined
+    try {
+      const result = await getTeamBalance(controller.signal)
+      if (!controller.signal.aborted) balance.value = result.data
+    } catch (cause) {
+      if (!controller.signal.aborted) balanceError.value = cause.response?.data?.msg || cause.message || '读取失败，请重试'
+    } finally {
+      if (balanceController === controller) balanceLoading.value = false
+    }
+  }
+  function clearBalance() {
+    balanceController?.abort()
+    balanceController = undefined
+    balanceLoading.value = false
+    balance.value = undefined
+    balanceError.value = ''
+  }
   function activate() {
     if (!active) {
       active = true
+      void loadBalance()
       void load()
     }
   }
   function deactivate() {
     active = false
+    clearBalance()
     consumersController?.abort()
     consumers.value = []
     clear()
@@ -183,13 +210,15 @@ export function useBillingEvents() {
     consumersController?.abort()
     consumers.value = []
     clear()
-    if (active && allowed.value) void load()
+    clearBalance()
+    if (active && allowed.value) { void loadBalance(); void load() }
   }, { flush: 'sync' })
   onMounted(activate)
   onActivated(activate)
   onDeactivated(deactivate)
   onBeforeUnmount(deactivate)
   return {
+    balance, balanceError, balanceLoading, loadBalance,
     consumers, consumersLoading, consumersError, searchConsumers,
     allowed,
     filters,

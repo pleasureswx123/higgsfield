@@ -257,48 +257,53 @@ class ProviderUploadService:
             ):
                 WorkspaceService.conflict('UPLOAD_RESULT_STALE', '上传响应不属于当前任务租约')
             job, now = await JobLeaseService.guard(db, lease)
-            parsed = None
-            if result.transport == 'response' and type(result.http_status) is int:
-                try:
-                    parsed = ProviderUploadResponseService.parse(
-                        result.http_status,
-                        result.body,
-                        received_at=now,
-                        requested_at=call.started_time,
-                        expected_size=int(call.request_metadata['byteSize']),
-                        expected_mime=call.request_metadata['mimeType'],
-                    )
-                    if call.request_metadata.get('nativeUpload') and parsed.expires_at <= now + timedelta(seconds=call.request_metadata['requiredSeconds']):
-                        parsed = None
-                except ValueError:
-                    pass
-            call.state = '2' if result.transport == 'response' else '3'
-            call.acceptance = 'not_applicable' if parsed else 'unknown'
-            call.http_status, call.finished_time = result.http_status, now
-            call.update_by, call.update_time = lease.worker, now
-            upload.update_by, upload.update_time = lease.worker, now
-            if parsed:
-                upload.state = '1'
-                upload.url_ciphertext = (crypto or ProviderUploadCryptoService()).encrypt(
-                    parsed.source_url.get_secret_value(), upload.provider_upload_id, upload.credential_version_id
-                )
-                upload.expires_time = parsed.expires_at
-                call.response_metadata = parsed.model_dump(mode='json', by_alias=True, exclude={'source_url'})
-            elif call.request_metadata.get('nativeUpload') and result.transport == 'response' and (
-                result.http_status in {400, 401, 403, 404, 413, 415, 422}
-                or isinstance(result.body, dict) and type(result.body.get('code')) is int
-            ):
-                success = (200 <= (result.http_status or 0) < 300 and isinstance(result.body, dict)
-                           and result.body.get('code') == 0)
-                upload.state = '2'
-                call.acceptance = 'not_applicable'
-                call.response_metadata = {'issue': 'UPLOAD_ADDRESS_UNUSABLE' if success else 'UPLOAD_REJECTED'}
-            else:
-                upload.state = '3'
-                call.response_metadata = {'issue': 'UPLOAD_RESULT_UNKNOWN'}
-            issue = call.response_metadata.get('issue') if call.request_metadata.get('nativeUpload') else None
-            await db.commit()
-            return issue
+            return await ProviderUploadService.finish(db, upload, call, now, result, crypto, lease.worker)
         except Exception:
             await db.rollback()
             raise
+
+    @staticmethod
+    async def finish(db, upload, call, now, result, crypto, actor):
+        """调用方锁定并核对意图后，统一校验身份、有效期并保存加密地址。"""
+        parsed = None
+        if result.transport == 'response' and type(result.http_status) is int:
+            try:
+                parsed = ProviderUploadResponseService.parse(
+                    result.http_status,
+                    result.body,
+                    received_at=now,
+                    requested_at=call.started_time,
+                    expected_size=int(call.request_metadata['byteSize']),
+                    expected_mime=call.request_metadata['mimeType'],
+                )
+                if call.request_metadata.get('nativeUpload') and parsed.expires_at <= now + timedelta(seconds=call.request_metadata['requiredSeconds']):
+                    parsed = None
+            except ValueError:
+                pass
+        call.state = '2' if result.transport == 'response' else '3'
+        call.acceptance = 'not_applicable' if parsed else 'unknown'
+        call.http_status, call.finished_time = result.http_status, now
+        call.update_by, call.update_time = actor, now
+        upload.update_by, upload.update_time = actor, now
+        if parsed:
+            upload.state = '1'
+            upload.url_ciphertext = (crypto or ProviderUploadCryptoService()).encrypt(
+                parsed.source_url.get_secret_value(), upload.provider_upload_id, upload.credential_version_id
+            )
+            upload.expires_time = parsed.expires_at
+            call.response_metadata = parsed.model_dump(mode='json', by_alias=True, exclude={'source_url'})
+        elif call.request_metadata.get('nativeUpload') and result.transport == 'response' and (
+            result.http_status in {400, 401, 403, 404, 413, 415, 422}
+            or isinstance(result.body, dict) and type(result.body.get('code')) is int
+        ):
+            success = (200 <= (result.http_status or 0) < 300 and isinstance(result.body, dict)
+                       and result.body.get('code') == 0)
+            upload.state = '2'
+            call.acceptance = 'not_applicable'
+            call.response_metadata = {'issue': 'UPLOAD_ADDRESS_UNUSABLE' if success else 'UPLOAD_REJECTED'}
+        else:
+            upload.state = '3'
+            call.response_metadata = {'issue': 'UPLOAD_RESULT_UNKNOWN'}
+        issue = call.response_metadata.get('issue') if call.request_metadata.get('nativeUpload') else None
+        await db.commit()
+        return issue

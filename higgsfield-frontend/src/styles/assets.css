@@ -394,3 +394,10 @@
 .asset-preview-dialog--expanded .asset-preview-main--image .asset-preview-stage { overflow: hidden; }
 
 .asset-fullscreen-actions button.asset-zoom-ratio { width: 64px; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.asset-stage { display:inline-block; padding:2px 6px; margin-right:6px; border-radius:5px; background:var(--surface-hover); color:var(--foreground); border:1px solid var(--border); font-size:11px; line-height:16px; vertical-align:middle; }
+.asset-preview-origin { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+.asset-preview-origin > .ui-button { font-size:12px; }
+.asset-preview-info > .sample-controls { margin-bottom:14px; }
+.asset-preview-action-row { flex-wrap:wrap; }
+.asset-preview-action-row > .ui-button { flex:1 1 max-content; }

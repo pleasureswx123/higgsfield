@@ -3,7 +3,7 @@
 import hashlib
 from datetime import datetime
 
-from sqlalchemy import select, text, or_
+from sqlalchemy import func, select, text, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_higgsfield.entity.do.provider_upload_do import HfProviderUpload
@@ -38,7 +38,7 @@ class ProviderUploadDao:
     async def unresolved(
         db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int, *, rendition=None, unknown_job_id=None
     ) -> HfProviderUpload | None:
-        return await db.scalar(
+        pending = await db.scalar(
             select(HfProviderUpload).join(HfProviderCall, HfProviderUpload.provider_call_id == HfProviderCall.call_id)
             .where(
                 HfProviderCall.request_metadata['rendition'].astext == rendition,
@@ -53,6 +53,19 @@ class ProviderUploadDao:
             .with_for_update()
             .execution_options(populate_existing=True)
         )
+
+        if pending and pending.state == '0':
+            call = await db.get(HfProviderCall, pending.provider_call_id)
+            deadline = call.request_metadata.get('preparationDeadline')
+            if call.preparation_project_id and deadline:
+                now = await db.scalar(select(func.clock_timestamp()))
+                if now >= datetime.fromisoformat(deadline):
+                    pending.state = call.state = '3'
+                    pending.update_time = call.finished_time = call.update_time = now
+                    call.response_metadata = {'issue': 'PREPARATION_INTERRUPTED'}
+                    await db.flush()
+                    return None
+        return pending
 
     @staticmethod
     async def lock_scope(db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int) -> None:

@@ -9,7 +9,7 @@ from module_higgsfield.entity.do.asset_do import ContentRecord
 class HfProviderCall(ContentRecord):
     __tablename__ = 'hf_provider_call'
     __table_args__ = (
-        CheckConstraint('(job_id IS NOT NULL)<>(cost_center_id IS NOT NULL)', name='ck_hf_call_subject'),
+        CheckConstraint('num_nonnulls(job_id, cost_center_id, preparation_project_id) = 1', name='ck_hf_call_subject'),
         CheckConstraint(
             "state IN ('0','1','2','3') AND acceptance IN ('accepted','rejected','unknown','not_applicable')",
             name='ck_hf_call_state',
@@ -35,6 +35,7 @@ class HfProviderCall(ContentRecord):
     )
     call_id = Column(BigInteger, primary_key=True, autoincrement=True, comment='外部调用ID')
     job_id = Column(BigInteger, comment='生成任务来源，与成本中心恰选其一')
+    preparation_project_id = Column(BigInteger, comment='创作栏提前准备参考素材的项目ID')
     cost_center_id = Column(BigInteger, comment='非项目调用的成本中心ID')
     account_id = Column(BigInteger, nullable=False, comment='本次调用供应商账号ID')
     credential_version_id = Column(BigInteger, nullable=False, comment='本次实际凭据版本ID')

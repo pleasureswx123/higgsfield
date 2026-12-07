@@ -42,6 +42,7 @@ class OutputDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await outputs.GeneratedOutputTests.asyncSetUp(self)
         async with self.engine.begin() as conn:
             await migrate_connection(conn, '20261027_35_provider_calls.py')
+            await migrate_connection(conn, '20261204_104_reference_preparation.py')
             await migrate_connection(conn, '20261027_17_credentials.py')
             await conn.execute(text('''INSERT INTO hf_credential_version(credential_version_id,credential_id,connection_version_id,version_no,
                 secret_ciphertext,nonce,auth_tag,master_key_version,fingerprint,masked_suffix,state,valid_from,create_time,update_time)

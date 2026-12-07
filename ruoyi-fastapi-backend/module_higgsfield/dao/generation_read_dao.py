@@ -11,7 +11,54 @@ from module_higgsfield.entity.do.provider_call_do import HfProviderCall
 from module_higgsfield.entity.do.generated_output_do import HfGeneratedOutput
 
 
+from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion
+
+
 class GenerationReadDao:
+    @staticmethod
+    def video_version(job_id):
+        """定位原始归档的固定版本，避免播放素材后来替换的文件。"""
+        return (select(HfAssetVersion.version_id).select_from(HfGeneratedOutput)
+                .join(HfAssetVersion, HfAssetVersion.source_output_id == HfGeneratedOutput.output_id)
+                .join(HfAsset, HfAsset.asset_id == HfAssetVersion.asset_id)
+                .where(HfGeneratedOutput.job_id == job_id, HfGeneratedOutput.kind == 'video',
+                       HfGeneratedOutput.archive_state == '2', HfGeneratedOutput.del_flag == '0',
+                       HfAsset.del_flag == '0')
+                .order_by(HfGeneratedOutput.ordinal, HfAssetVersion.version_id).limit(1))
+
+    @staticmethod
+    async def asset_stages(db, versions, project_id, actor_id=None):
+        """按页追溯素材版本，只投影当前项目可见的阶段和清晰度。"""
+        if not versions:
+            return {}
+        v = HfAssetVersion
+        chain = select(v.version_id.label('root'), v.source_asset_version_id, v.source_output_id).where(
+            v.version_id.in_(versions)).cte(recursive=True)
+        chain = chain.union(select(chain.c.root, v.source_asset_version_id, v.source_output_id)
+                            .join_from(chain, v, v.version_id == chain.c.source_asset_version_id))
+        snap = HfCreationJob.input_snapshot
+        query = (select(chain.c.root, snap['videoStage'].astext, snap['parameters']['resolution'].astext)
+                 .join_from(chain, HfGeneratedOutput, HfGeneratedOutput.output_id == chain.c.source_output_id)
+                 .join(HfCreationJob, HfCreationJob.job_id == HfGeneratedOutput.job_id)
+                 .where(HfCreationJob.project_id == project_id, snap['videoStage'].astext.in_(('sample', 'final'))))
+        if actor_id is not None:
+            query = query.where(HfCreationJob.actor_id == actor_id)
+        return {root: {'videoStage': stage, 'resolution': quality} for root, stage, quality in await db.execute(query)}
+
+    @staticmethod
+    async def sample_finals(db, job, actor_id):
+        rows = await db.execute(select(
+            HfCreationJob.job_id, HfCreationJob.input_snapshot['parameters']['resolution'].astext,
+            HfCreationJob.upstream_state, GenerationReadDao.category_condition('active'),
+            GenerationReadDao.video_version(HfCreationJob.job_id).correlate(HfCreationJob).scalar_subquery()
+        ).where(HfCreationJob.project_id == job.project_id, HfCreationJob.actor_id == actor_id,
+                HfCreationJob.input_snapshot['videoStage'].astext == 'final',
+                HfCreationJob.input_snapshot['sourceJobId'].astext == str(job.job_id)
+        ).order_by(HfCreationJob.job_id.desc()))
+        return [{'id': str(identity), 'resolution': resolution, 'failed': state == '4',
+                 'inProgress': active, 'assetVersionId': str(version) if version else None}
+                for identity, resolution, state, active, version in rows]
+
     @staticmethod
     def category_condition(category):
         """按任务与输出事实分类，在分页前过滤；异常优先于进行中。"""
