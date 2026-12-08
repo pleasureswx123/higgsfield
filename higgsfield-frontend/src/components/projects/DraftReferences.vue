@@ -6,7 +6,7 @@ import { ElButton, ElMessage, ElDialog, ElPopover, ElTooltip, ElInput, ElOption,
 
 
 import { useIntersectionObserver } from '@vueuse/core'
-import { computed, reactive, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox, IconMusic } from '@tabler/icons-vue'
 import { useAssetPortrait } from '@/composables/useAssetPortrait'
 import type { Asset } from '@/api/assets'
@@ -233,14 +233,29 @@ function move(index: number, offset: number) {
 }
 const anchor = shallowRef<HTMLElement>()
 const popover = shallowRef<InstanceType<typeof ElPopover>>()
-let anchorObserver: ResizeObserver | undefined
-watch(anchor, target => {
-  anchorObserver?.disconnect()
-  if (!target) return
-  anchorObserver = new ResizeObserver(() => popover.value?.popperRef?.popperInstanceRef?.update())
-  anchorObserver.observe(target)
+const availableHeight = ref<number>()
+watch([anchor, open], ([target, visible], _, onCleanup) => {
+  if (!target || !visible) return
+  const update = () => {
+    const rect = target.getBoundingClientRect()
+    // 为弹层与触发点、视口边缘各留出间距。
+    availableHeight.value = Math.max(0, Math.floor(Math.max(rect.top, window.innerHeight - rect.bottom) - 24))
+    void nextTick(() => popover.value?.popperRef?.popperInstanceRef?.update())
+  }
+  update()
+  const observer = new ResizeObserver(update)
+  observer.observe(target)
+  window.addEventListener('resize', update)
+  const onScroll = (event: Event) => {
+    if (event.target instanceof Node && event.target.contains(target)) update()
+  }
+  window.addEventListener('scroll', onScroll, true)
+  onCleanup(() => {
+    observer.disconnect()
+    window.removeEventListener('resize', update)
+    window.removeEventListener('scroll', onScroll, true)
+  })
 }, { flush: 'post' })
-onBeforeUnmount(() => anchorObserver?.disconnect())
 function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame' | 'reference_video' | 'reference_image') {
   if (props.elementMedia) tabKind = 'asset'
   if (target) anchor.value = target
@@ -369,7 +384,7 @@ defineExpose({ show })
     </ul>
     </template>
     <ElPopover ref="popover" :visible="open" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="{ modifiers: [{ name: 'flip', options: { fallbackPlacements: ['bottom-start', 'top-end'] } }] }">
-      <section class="reference-picker-panel" role="dialog" :aria-label="frameRole ? '选择' + labels[frameRole] : '选择参考素材'" @keydown.esc.stop="close">
+      <section class="reference-picker-panel" :style="{ maxHeight: availableHeight === undefined ? undefined : availableHeight + 'px' }" role="dialog" :aria-label="frameRole ? '选择' + labels[frameRole] : '选择参考素材'" @keydown.esc.stop="close">
       <header class="reference-picker-tabs">
         <strong v-if="frameRole">选择{{ labels[frameRole] }}</strong>
         <button type="button" :aria-pressed="kind !== 'element' && source !== 'generated'" @click="switchTab('asset')">项目素材</button>

@@ -1410,7 +1410,7 @@ p {
 .project-studio-page .asset-empty { background:transparent; border:0; min-height:36vh; }
 
 .studio-main:has(.project-studio-page .asset-workspace) > .workspace-header { display:none; }
-.project-studio-page:has(.asset-workspace):not(:has(.creation-workspace-tab)) { padding:8px 16px 180px !important; }
+.project-studio-page:has(.asset-workspace):where(:not(:has(.creation-workspace-tab))) { padding:8px 16px 180px !important; }
 .studio-main:has(.folder-workspace-tab) { overflow:clip; }
 .project-studio-page:has(.folder-workspace-tab) { padding:8px 16px 32px !important; }
 .folder-workspace-tab { min-height:calc(100dvh - 72px); display:flex; flex-direction:column; }
