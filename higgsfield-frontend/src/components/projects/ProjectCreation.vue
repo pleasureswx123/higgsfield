@@ -306,7 +306,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 <template>
   <section class="creation-panel" :class="{ 'creation-dock': dock, 'creation-landing': landing, 'creation-folder-landing': emptyFolder }">
     <header v-if="landing" class="creation-welcome">
-      <span class="creation-eyebrow">{{ projectName }} · 创作空间</span>
+      <span class="creation-eyebrow">创作空间</span>
       <h1>{{ emptyFolder ? '在这里开始新的创作' : '让灵感成为画面' }}</h1>
       <p>描述你的想法，添加参考素材，开始创作图片或视频。</p>
       <div class="creation-guides"><span>输入描述</span><span>添加素材或 @ 元素</span><span>生成并保存到项目</span></div>
