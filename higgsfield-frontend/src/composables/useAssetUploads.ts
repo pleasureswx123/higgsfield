@@ -32,9 +32,9 @@ export function useAssetUploads(projectId: string, changed: (asset?: Asset) => v
   let controller: AbortController | undefined
   function validation(file: File, target?: UploadItem['target']) {
     const mime = assetUploadMime(file)
-    if (!mime || !file.size) return '请选择非空的图片、视频或 PDF、TXT、MD、HTML、DOCX、PPTX 文档'
-    const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'document'
-    return target && kind !== target.mediaType ? '新版本必须保持原素材的图片、视频或文档类别' : ''
+    if (!mime || !file.size) return '请选择非空的图片、视频、MP3、WAV 或 PDF、TXT、MD、HTML、DOCX、PPTX 文档'
+    const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'document'
+    return target && kind !== target.mediaType ? '新版本必须保持原素材的媒体或文档类别' : ''
   }
   function enqueue(files: File[], folderId: string | null, target?: Asset) {
     if (!available()) return

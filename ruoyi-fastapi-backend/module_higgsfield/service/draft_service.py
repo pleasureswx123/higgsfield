@@ -122,6 +122,7 @@ class DraftService:
             project_id,
             ReferenceInput(prompt=body.prompt, references=payload.references),
             roles,
+            image_generation=kind == 'image',
         )
         if capabilities is not None:
             ModelCapabilityService.references(capabilities, compiled, require_complete=False)

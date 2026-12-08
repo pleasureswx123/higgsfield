@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import type { UsePreviewAsset } from '@/composables/useVideoAssetMenu'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { computed, ref, watch } from 'vue'
@@ -142,7 +143,7 @@ const rules: FormRules = {
           <ElSelect v-model="sort" aria-label="目录排序" style="margin-top:10px" @change="filter"><ElOption label="名称 A–Z" value="nameAsc" /><ElOption label="名称 Z–A" value="nameDesc" /><ElOption label="最近修改" value="updatedDesc" /></ElSelect>
         </ElPopover>
       </div>
-      <div v-if="sidebar && search" class="folder-search-results"><button v-for="folder in rows" :key="folder.id" class="folder-tree-label" @click="navigate([folder])"><IconFolder :size="18" />{{ folder.name }}</button><span v-if="!rows.length && !loading">无匹配目录</span><button v-if="total > page * 30" class="folder-text-button" @click="changePage(page + 1)">下一页</button></div>
+      <div v-if="sidebar && search" class="folder-search-results"><button v-for="folder in rows" :key="folder.id" class="folder-tree-label" @click="navigate([folder])"><IconFolder :size="18" />{{ folder.name }}</button><EmptyState v-if="!rows.length && !loading" compact>无匹配目录</EmptyState><button v-if="total > page * 30" class="folder-text-button" @click="changePage(page + 1)">下一页</button></div>
       <button v-if="canWrite" class="folder-tree-label folder-add" :disabled="pending" @click="startCreate(null)"><span class="folder-add-icon" aria-hidden="true"><IconPlus :size="14" /></span>添加文件夹</button>
       <ul class="folder-tree">
         <FolderTreeNode

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PortraitBadge from './PortraitBadge.vue'
+import LoadingState from '@/components/shared/LoadingState.vue'
 import GenerationDetail from './GenerationDetail.vue'
 import SampleFinalControls from './SampleFinalControls.vue'
 import AssetGenerationInfo from './AssetGenerationInfo.vue'
@@ -11,6 +13,7 @@ import { useAssetBatchStatus } from '@/composables/useAssetBatchStatus'
 import { assetStatuses, assetStatus } from '@/utils/assetStatus'
 import AssetHoverVideo from './AssetHoverVideo.vue'
 import ElementEditor from './ElementEditor.vue'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import AssetCardMenu from './AssetCardMenu.vue'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { ref, toRef, watch, computed } from 'vue'
@@ -26,9 +29,10 @@ import {
   ElFormItem,
   ElCheckbox,
 } from 'element-plus'
-import { IconZoomIn, IconZoomOut, IconLoader2, IconInfoCircle, IconMessageCircle, IconMinimize, IconX, IconChevronRight, IconCircleDotted, IconMaximize, IconCheckbox, IconAt, IconPencil, IconFolderSymlink, IconFolderPlus, IconTrash, IconDownload, IconCloud, IconEye, IconPhoto, IconMovie, IconUpload, IconFileText, IconDots, IconSearch } from '@tabler/icons-vue'
+import { IconUser, IconZoomIn, IconZoomOut, IconLoader2, IconInfoCircle, IconMessageCircle, IconMinimize, IconX, IconChevronRight, IconCircleDotted, IconMaximize, IconCheckbox, IconAt, IconPencil, IconFolderSymlink, IconFolderPlus, IconTrash, IconDownload, IconCloud, IconEye, IconPhoto, IconMovie, IconUpload, IconFileText, IconDots, IconSearch } from '@tabler/icons-vue'
 import { assetAccept } from '@/utils/assetFormats'
 import { useVideoAssetMenu, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
+import { useAssetPortrait } from '@/composables/useAssetPortrait'
 import type { Asset, VideoOrigin } from '@/api/assets'
 import Button from '@/components/ui/Button.vue'
 import { useAssetPreviewRoute } from '@/composables/useAssetPreviewRoute'
@@ -316,6 +320,7 @@ watch([loading, error, () => props.folderId], ([busy, failure, folderId]) => {
   if (failure) loadedFolder.value = undefined
   else if (!busy) loadedFolder.value = folderId
 })
+const menuAction = computed(() => props.compact ? 'select' : 'click')
 const emptyForCreation = computed(() => Boolean(props.compact && props.canGenerate && loadedFolder.value === props.folderId && !error.value && total.value === 0 && !rows.value.length && !activeFilters.value.length))
 watch([emptyForCreation, () => props.folderId], ([empty, folderId]) => emit('emptyChange', { folderId, empty }), { immediate: true })
 function restoreView(value: LibraryViewSettings) {
@@ -347,6 +352,19 @@ const {
   closePreview()
   void refreshContents()
 }, () => props.visible !== false)
+const portraitSetting = useAssetPortrait(updated => {
+  rows.value = rows.value.map(entry => entry.asset.id === updated.id
+    ? { ...entry, asset: { ...entry.asset, revision: updated.revision, isFictionalPerson: updated.isFictionalPerson } }
+    : entry)
+})
+async function togglePortrait(asset: Asset) {
+  if (actionsLocked.value) return
+  try {
+    await portraitSetting.save(asset, !asset.isFictionalPerson)
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '标记更新失败，请重试')
+  }
+}
 async function refreshContents() {
   await refresh()
   emit('contentsChanged')
@@ -434,7 +452,7 @@ defineExpose({ includeDescendants })
         @apply="applyFilters" @refresh="refresh" @select-all="selection.selectAll(true)"
       ><template #preference><LibraryViewPreference :key="projectId" :project-id="projectId" :settings="viewSettings" @restore="restoreView" /></template></AssetLibraryControls>
       <button v-if="items.length" type="button" class="folder-text-button" @click="uploadsOpen = !uploadsOpen">上传记录（{{ items.length }}）</button>
-      <Button v-if="canUpload" variant="outline" @click="input?.click()"><IconUpload :size="16" />上传素材</Button>
+      <Button v-if="canUpload" @click="input?.click()"><IconUpload :size="16" />上传素材</Button>
       <input
         ref="input"
         class="asset-file-input"
@@ -470,7 +488,7 @@ defineExpose({ includeDescendants })
     <p v-if="batchDelete.message.value" role="status">{{ batchDelete.message.value }}</p>
     <p v-if="splitByDate" class="muted">按上海日期分组，仅展示当前页素材。</p>
     <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <p v-if="loading" class="muted" role="status">正在加载素材…</p>
+    <LoadingState v-if="loading">正在加载素材…</LoadingState>
     <div v-else ref="galleryHost" :style="{ '--asset-card-width': `${contentCardWidth(cardSize)}px`, '--asset-row-height': `${contentCardWidth(cardSize) + 60}px` }">
     <section v-for="dateGroup in dateGroups" :key="dateGroup.key" class="asset-date-group">
       <h4 v-if="splitByDate">{{ dateGroup.label }} · {{ dateGroup.rows.length }} 项</h4>
@@ -486,8 +504,10 @@ defineExpose({ includeDescendants })
         >
           <AssetHoverVideo v-if="entry.asset.mediaType === 'video'" :ref="el => { if (el) videoCards.set(entry.id, el as InstanceType<typeof AssetHoverVideo>); else videoCards.delete(entry.id) }" :version-id="entry.asset.currentVersionId" :name="entry.name" :enabled="visible !== false && !selected && !selection.selected.value.length" />
           <ReferenceThumbnail v-else-if="entry.asset.mediaType === 'image'" :version-id="entry.asset.currentVersionId" :alt="entry.name" :allow-original="entry.asset.mediaType === 'image' && Number(entry.asset.file.byteSize) <= 20 * 1024 * 1024" fill passive />
+          <span v-else-if="entry.asset.mediaType === 'audio'" aria-label="音频素材">♫ {{ entry.name.split('.').pop()?.toUpperCase() }}</span>
           <template v-else><IconFileText :size="44" /><span>{{ entry.name.split('.').pop()?.toUpperCase() }}</span></template>
           <span class="asset-media-badges">
+            <PortraitBadge v-if="portraitSetting.pending.get(entry.asset.id) ?? entry.asset.isFictionalPerson" />
             <span v-if="entry.asset.commentCount" class="asset-comment-count" :aria-label="`${entry.asset.commentCount} 条评论`" :title="`${entry.asset.commentCount} 条评论`">{{ entry.asset.commentCount }}</span>
         <span class="asset-hover-status" :class="{ 'has-status': assetStatus(entry.asset.workStatus) }" :title="assetStatus(entry.asset.workStatus)?.label || '无状态'">
           <span v-if="assetStatus(entry.asset.workStatus)" class="asset-status-dot" :style="{ background: assetStatus(entry.asset.workStatus)?.color }" /><IconCircleDotted v-else :size="13" />
@@ -502,16 +522,17 @@ defineExpose({ includeDescendants })
         <span v-if="entry.asset.uploaded" class="asset-upload-origin" title="上传来源" aria-label="上传来源"><IconCloud :size="15" /></span>
         <strong class="asset-name" :title="entry.name"><span v-if="stageLabel(entry.asset.videoOrigin)" class="asset-stage">{{ stageLabel(entry.asset.videoOrigin) }}</span>{{ entry.name }}</strong>
         <AssetCardMenu :compact="compact" :name="entry.name">
-          <button class="asset-menu-item" @click="openMedia(entry.asset)"><IconMaximize :size="18" />打开</button>
-          <button class="asset-menu-item" @click="selection.toggle(entry.asset.id, !selection.selected.value.includes(entry.asset.id))"><IconCheckbox :size="18" />{{ selection.selected.value.includes(entry.asset.id) ? '取消选择' : '选择' }}</button>
-          <button class="asset-menu-item" :disabled="!canCreateElement || !['image', 'video'].includes(entry.asset.mediaType)" :title="!['image', 'video'].includes(entry.asset.mediaType) ? '元素支持图片和视频素材' : !canCreateElement ? '暂无创建元素权限' : '从当前素材创建元素'" @click="elementSource = entry.asset"><IconAt :size="18" />创建元素</button>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="openMedia(entry.asset)"><IconMaximize :size="18" />打开</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="selection.toggle(entry.asset.id, !selection.selected.value.includes(entry.asset.id))"><IconCheckbox :size="18" />{{ selection.selected.value.includes(entry.asset.id) ? '取消选择' : '选择' }}</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canCreateElement || !['image', 'video'].includes(entry.asset.mediaType)" :title="!['image', 'video'].includes(entry.asset.mediaType) ? '元素支持图片和视频素材' : !canCreateElement ? '暂无创建元素权限' : '从当前素材创建元素'" @[menuAction]="elementSource = entry.asset"><IconAt :size="18" />创建元素</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" v-if="entry.asset.mediaType === 'image' && entry.asset.allowedActions?.includes('asset:edit')" class="asset-menu-item" :disabled="actionsLocked || portraitSetting.pending.has(entry.asset.id)" @[menuAction]="togglePortrait(entry.asset)"><IconUser :size="18" />{{ entry.asset.isFictionalPerson ? '取消虚拟人物标记' : '标记为虚拟人物' }}</component>
           <span class="asset-menu-divider" />
-          <button class="asset-menu-item" :disabled="actionsLocked || !entry.asset.allowedActions?.includes('asset:edit')" :title="!entry.asset.allowedActions?.includes('asset:edit') ? '暂无重命名权限' : ''" @click="edit(entry.asset)"><IconPencil :size="18" />重命名</button>
-          <button class="asset-menu-item" :disabled="!canDownload || mediaLoading || batchBusy" :title="canDownload ? '' : '暂无下载权限'" @click="canDownload && batchDownload.downloadOne(entry.asset)"><IconDownload :size="18" />下载</button>
-          <button class="asset-menu-item" :disabled="!canMove" :title="canMove ? '' : '暂无移动权限'" @click="mover?.open(entry)"><IconFolderSymlink :size="18" />移动到</button>
-          <button class="asset-menu-item" :disabled="!canCopy" :title="canCopy ? '' : '需要目录写入、素材创建及引用权限'" @click="copier?.open(entry)"><IconFolderPlus :size="18" />复制到</button>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="actionsLocked || !entry.asset.allowedActions?.includes('asset:edit')" :title="!entry.asset.allowedActions?.includes('asset:edit') ? '暂无重命名权限' : ''" @[menuAction]="edit(entry.asset)"><IconPencil :size="18" />重命名</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canDownload || mediaLoading || batchBusy" :title="canDownload ? '' : '暂无下载权限'" @[menuAction]="canDownload && batchDownload.downloadOne(entry.asset)"><IconDownload :size="18" />下载</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canMove" :title="canMove ? '' : '暂无移动权限'" @[menuAction]="mover?.open(entry)"><IconFolderSymlink :size="18" />移动到</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canCopy" :title="canCopy ? '' : '需要目录写入、素材创建及引用权限'" @[menuAction]="copier?.open(entry)"><IconFolderPlus :size="18" />复制到</component>
           <span class="asset-menu-divider" />
-          <button class="asset-menu-item asset-menu-danger" :disabled="actionsLocked || !entry.asset.allowedActions?.includes('asset:remove')" :title="!entry.asset.allowedActions?.includes('asset:remove') ? '暂无删除权限' : '移入回收站'" @click="lifecycle(entry.asset, false)"><IconTrash :size="18" />删除</button>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item asset-menu-danger" :disabled="actionsLocked || !entry.asset.allowedActions?.includes('asset:remove')" :title="!entry.asset.allowedActions?.includes('asset:remove') ? '暂无删除权限' : '移入回收站'" @[menuAction]="lifecycle(entry.asset, false)"><IconTrash :size="18" />删除</component>
         </AssetCardMenu>
       </article>
       </div>
@@ -608,9 +629,7 @@ defineExpose({ includeDescendants })
           <div ref="commentCanvasHost" class="asset-preview-stage" style="position:relative"
             :class="{ 'asset-preview-stage--draggable': previewExpanded && selected?.mediaType === 'image' && fullscreenImageScale > 1, 'is-dragging': imageDragging }"
             @dblclick="toggleImageActualSize" @wheel="wheelImageZoom" @pointermove="moveImageDrag" @pointerup="stopImageDrag" @pointercancel="stopImageDrag" @lostpointercapture="stopImageDrag">
-      <p v-if="mediaLoading && delayedMediaLoading" role="status">
-        正在加载素材…
-      </p>
+      <LoadingState v-if="mediaLoading && delayedMediaLoading" compact>正在加载素材…</LoadingState>
       <p v-if="mediaError" class="project-error" role="alert">{{ mediaError }}</p>
       <img
         v-if="mediaUrl && selected?.mediaType === 'image'"
@@ -628,6 +647,7 @@ defineExpose({ includeDescendants })
         :src="mediaUrl"
         preload="metadata"
       />
+      <audio v-if="mediaUrl && selected?.mediaType === 'audio'" :src="mediaUrl" controls preload="metadata" aria-label="素材音频试听" />
       <AssetPdfPreview v-if="pdfBlob" :source="pdfBlob" />
       <section v-if="documentSections.length" class="asset-document-text" aria-label="文档文本预览">
         <p class="muted">文本预览不保留原件排版；HTML显示源码。</p>

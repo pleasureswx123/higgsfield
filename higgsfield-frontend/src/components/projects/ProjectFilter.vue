@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { ElDialog, ElInput, ElPagination } from 'element-plus'
 import type { Project } from '@/api/projects'
 import { useProjectFilter } from '@/composables/useProjectFilter'
@@ -27,7 +28,7 @@ function choose(project: Project) { selected.value = project; opened.value = fal
       <p v-else-if="error" class="project-error" role="alert">{{ error }} <Button variant="ghost" @click="load">重试</Button></p>
       <div v-else class="project-filter-options">
         <Button v-for="project in rows" :key="project.id" variant="outline" @click="choose(project)">{{ project.name }} · #{{ project.id }}</Button>
-        <p v-if="!rows.length" class="muted">没有匹配的可访问项目。</p>
+        <EmptyState v-if="!rows.length" compact>没有匹配的可访问项目。</EmptyState>
       </div>
       <ElPagination v-if="total > 10" v-model:current-page="page" :total="total" :page-size="10" :disabled="loading" layout="prev, pager, next" />
     </ElDialog>

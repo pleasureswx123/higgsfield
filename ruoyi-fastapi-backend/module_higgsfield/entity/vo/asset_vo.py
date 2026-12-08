@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, Field, field_validator, model_validator
+from pydantic import AwareDatetime, Field, StrictBool, field_validator, model_validator
 
 from module_higgsfield.entity.vo.project_workspace_vo import BigId, WorkspaceInput
 
@@ -11,7 +11,7 @@ class UploadCreate(WorkspaceInput):
     project_id: BigId
     file_name: str = Field(min_length=1, max_length=255)
     byte_size: BigId
-    mime_type: Literal['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm',
+    mime_type: Literal['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav',
                        'text/csv', 'text/plain', 'text/markdown', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                        'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/pdf',
                        'text/html', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']
@@ -59,6 +59,10 @@ class OutputToAsset(WorkspaceInput):
 
 class AssetAction(WorkspaceInput):
     revision: BigId
+
+
+class AssetPortrait(AssetAction):
+    is_fictional_person: StrictBool
 
 
 class AssetPatch(AssetAction):

@@ -101,6 +101,21 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(video.total, 1)
         self.assertEqual(video.rows[0]['allowedMediaRoles'], ['reference_video'])
 
+    async def test_delete_permission_on_visible_candidate_and_detail(self):
+        from module_higgsfield.service.asset_service import AssetService
+
+        async def check(user, expected):
+            async with self.sessions() as db:
+                page = await ReferenceService.search(db, user, ReferenceQuery(projectId=self.project_id, kind='asset'))
+                detail = await AssetService.get(db, user, int(self.asset['id']))
+                for item in (page.rows[0], detail):
+                    self.assertEqual('asset:remove' in item['allowedActions'], expected)
+
+        await check(self.owner, True)
+        await self.use_member()
+        reader = SimpleNamespace(user=self.owner.user, permissions=['generation:create', 'project:read', 'asset:read', 'asset:reference'])
+        await check(reader, False)
+
     async def test_deleted_media_and_revoked_usage_remove_candidates(self):
         await self.use_member()
         async with self.sessions() as db:

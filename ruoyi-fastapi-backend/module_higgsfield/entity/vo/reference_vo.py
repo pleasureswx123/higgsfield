@@ -11,7 +11,7 @@ class ReferenceQuery(WorkspaceInput):
     q: str = Field(default='', max_length=200)
     kind: Literal['asset', 'element'] | None = None
     element_id: BigId | None = None
-    media_type: Literal['image', 'video'] | None = None
+    media_type: Literal['image', 'video', 'audio'] | None = None
     category: Literal['character', 'scene', 'prop', 'other'] | None = None
     source: Literal['uploaded', 'generated'] | None = None
     recent: bool = False

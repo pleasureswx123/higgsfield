@@ -20,9 +20,13 @@ class GeneratedAssetBindingService:
             for paragraph in paragraphs
         ]
         text = re.sub(r'https?://\S+', ' ', '\n'.join(lines))
+        # 引用标签用于选择素材，文件名只保留标签旁的画面描述。
+        text = re.sub(r'(?:以\s*)?@(?:Image|Video|Audio|图像|图片|视频|音频)\s*\d+\s*(?:中的?|里的?)?', '', text, flags=re.I)
         clauses = re.split(r'[，。！？；：\n]|[,;!?]', text)
         parts = []
         for clause in clauses:
+            clause = re.sub(r'为场景\s*$', '', clause)
+            clause = re.sub(r'^\s*拍一段', '', clause)
             clause = re.sub(r'^\s*(?:请(?:帮我)?|帮我)?(?:生成|绘制|制作|创作)(?:一[张幅段个条])?', '', clause)
             clause = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', clause)
             clause = ' '.join(clause.split()).strip(' ._-')

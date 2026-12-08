@@ -77,12 +77,13 @@ export function removePromptReference(
 export function referenceNumberLabels(references: DraftReference[]) {
   const labels = new Map<string, string>()
   let image = 0,
+    audio = 0,
     video = 0
   for (const item of references) {
     if (item.elementRevisionId || labels.has(item.referenceKey)) continue
     labels.set(
       item.referenceKey,
-      item.mediaRole === 'reference_video' ? `Video ${++video}` : `Image ${++image}`,
+      item.mediaRole === 'reference_audio' ? `音频${++audio}` : item.mediaRole === 'reference_video' ? `Video ${++video}` : `Image ${++image}`,
     )
   }
   return labels
@@ -102,8 +103,8 @@ export function bindNumberedMediaReferences(
   const replacements: { from: number; to: number; id: string; label: string }[] = []
   transaction.doc.descendants((node, position) => {
     if (!node.isText || !node.text) return
-    for (const match of node.text.matchAll(/(?<![\w@])@(Image|Video) ([1-9]\d*)(?![\w])/giu)) {
-      const target = targets.get(`${match[1]!.toLowerCase()} ${match[2]}`)
+    for (const match of node.text.matchAll(/(?<![\w@])@((?:Image|Video) [1-9]\d*|音频[1-9]\d*)(?![\w])/giu)) {
+      const target = targets.get(match[1]!.toLowerCase())
       if (target)
         replacements.push({
           from: position + match.index!,

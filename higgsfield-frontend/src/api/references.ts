@@ -1,5 +1,7 @@
 import { request } from './client'
 export interface ReferenceCandidate {
+  revision?: string
+  allowedActions?: string[]
   kind: 'asset' | 'element'
   id: string
   projectId: string
@@ -36,7 +38,7 @@ export const searchReferences = (
     q: string
     kind?: 'asset' | 'element'
     elementId?: string
-    mediaType?: 'image' | 'video'
+    mediaType?: 'image' | 'video' | 'audio'
     category?: 'character' | 'scene' | 'prop' | 'other'
     source?: 'uploaded' | 'generated'
     recent?: boolean

@@ -45,7 +45,7 @@ class ProviderUploadResponseService:
             raise ValueError('上传响应未证明成功')
         kind = expected_mime.split('/', maxsplit=1)[0]
         if (
-            kind not in {'image', 'video'}
+            kind not in {'image', 'video', 'audio'}
             or body.get('asset_type') != kind
             or body.get('content_type') != expected_mime
             or type(body.get('size')) is not int

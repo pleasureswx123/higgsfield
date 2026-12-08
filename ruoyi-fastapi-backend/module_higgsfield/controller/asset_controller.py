@@ -12,6 +12,7 @@ from module_higgsfield.entity.vo.asset_vo import (
     AssetCreate,
     AssetAction,
     AssetPatch,
+    AssetPortrait,
     AssetStatus,
     AssetVersionCreate,
     LibraryMove,
@@ -165,6 +166,12 @@ async def asset_version_detail(request: Request, version_id: ProjectId, db: Db, 
 @asset_controller.get('/assets/{asset_id}', summary='读取授权素材详情')
 async def asset_detail(request: Request, asset_id: ProjectId, db: Db, user: User):
     return ResponseUtil.success(data=await AssetService.get(db, user, asset_id))
+
+
+@asset_controller.patch('/assets/{asset_id}/portrait', summary='设置素材虚拟人物标记')
+@Log(title='设置素材虚拟人物标记', business_type=BusinessType.UPDATE)
+async def mark_portrait(request: Request, asset_id: ProjectId, payload: AssetPortrait, key: Key, db: Db, user: User):
+    return mutation_response(await AssetLifecycleService.mutate(db, user, asset_id, 'portrait', payload, key))
 
 
 @asset_controller.patch('/assets/{asset_id}', summary='重命名素材身份')

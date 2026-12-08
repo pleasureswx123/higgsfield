@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
+import LoadingState from '@/components/shared/LoadingState.vue'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { ElSelect, ElOption, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElAlert, ElTable, ElTableColumn } from 'element-plus'
 import Button from '@/components/ui/Button.vue'
@@ -33,8 +35,9 @@ const { rows, open, editing, loading, saving, uncertain, conflict, error, readEr
     <template v-if="!editing">
       <Button :disabled="locked" @click="edit()">新建集合</Button>
       <Button variant="ghost" :disabled="locked || loading" @click="reload">刷新</Button>
-      <p v-if="loading" role="status">正在加载个人集合…</p>
-      <ElTable v-else-if="!readError" :data="rows" empty-text="暂无个人集合">
+      <LoadingState v-if="loading">正在加载个人集合…</LoadingState>
+      <ElTable v-else-if="!readError" :data="rows">
+        <template #empty><EmptyState>暂无个人集合</EmptyState></template>
         <ElTableColumn prop="name" label="名称" /><ElTableColumn prop="orderNum" label="排序" width="80" />
         <ElTableColumn label="操作" width="150"><template #default="{ row }">
           <Button variant="ghost" :disabled="locked" @click="edit(row as ProjectCollection)">编辑</Button>

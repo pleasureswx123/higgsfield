@@ -9,6 +9,15 @@ from module_higgsfield.service.generated_asset_binding_service import GeneratedA
 
 
 class GeneratedAssetBindingTests(unittest.IsolatedAsyncioTestCase):
+    def test_reference_prompt_names_image_and_video(self):
+        nodes = [{'type': 'text', 'text': '以 @Image 1 '}, {'type': 'mention', 'referenceKey': '2'},
+                 {'type': 'text', 'text': ' 中的剧院外街景为场景，拍一段雨后夜色。'}]
+        job = Row(job_id=41, input_snapshot={'prompt': {'content': [{'content': nodes}]}})
+        for kind, ext in [('image', 'png'), ('video', 'mp4')]:
+            name = GeneratedAssetBindingService.output_name(job, Row(kind=kind, ordinal=0),
+                                                           Row(mime_type=f'{kind}/{ext}'))
+            self.assertEqual(name, f'剧院外街景-雨后夜色-41-1.{ext}')
+
     async def bind(self, kind='video', folder=None, metadata=None):
         job = Row(job_id=7, project_id=2, actor_id=9,
                   input_snapshot={'billingMode': 'actual_usage', 'folderId': '5'})

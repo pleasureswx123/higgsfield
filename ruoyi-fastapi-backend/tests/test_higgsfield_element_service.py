@@ -68,13 +68,16 @@ class ElementServiceTests(unittest.IsolatedAsyncioTestCase):
             return result['data']
 
     async def test_fictional_person_default_toggle_and_fixed_revision(self):
-        created = await self.make_element()
+        ordinary = await self.make_element(alias='ordinary')
+        self.assertFalse(ordinary['currentRevision']['isFictionalPerson'])
+        created = await self.make_element(isFictionalPerson=True)
         first = created['currentRevision']
         self.assertTrue(first['isFictionalPerson'])
         animal = await self.make_element(alias='animal', isFictionalPerson=False)
         self.assertFalse(animal['currentRevision']['isFictionalPerson'])
         scene = await self.make_element(alias='scene', category='scene', isFictionalPerson=True)
-        self.assertFalse(scene['currentRevision']['isFictionalPerson'])
+        self.assertTrue(scene['currentRevision']['isFictionalPerson'])
+        self.assertEqual(scene['element']['category'], 'character')
         async with self.sessions() as db:
             updated, _ = await ElementService.mutate(db, self.owner, int(created['element']['id']), 'save',
                 ElementSave(name='主角', alias='hero', category='character', revision=created['element']['revision'],
@@ -83,7 +86,7 @@ class ElementServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(updated['data']['currentRevision']['id'], first['id'])
             old = await ElementDao.revision(db, int(first['id']))
             self.assertTrue(old.is_fictional_person)
-        character = await self.make_element(alias='to_scene')
+        character = await self.make_element(alias='to_scene', isFictionalPerson=True)
         async with self.sessions() as db:
             await ElementService.mutate(db, self.owner, int(character['element']['id']), 'patch',
                 ElementPatch(category='scene', revision=character['element']['revision']), str(uuid4()))

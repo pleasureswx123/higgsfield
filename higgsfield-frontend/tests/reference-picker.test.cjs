@@ -73,3 +73,26 @@ test('筛选在服务端分页前传递，元素查询不混入素材来源',asy
  await resolve(h,1,[{...row('1','9'),allowedMediaRoles:['reference_image']}]);
  assert.equal(h.state.rows.value[0].projectId,'9');assert.equal(h.state.canSelect(h.state.rows.value[0]),true);assert.equal(h.state.canSelect(row('1','9')),false);h.close()
  })
+
+test('滚动追加保留已显示素材，重复触底只请求一次，失败后从原页重试', async () => {
+  const h = setup()
+  h.state.show('asset')
+  h.calls[0].resolve({ rows: [row('1')], total: 14 })
+  await tick()
+  const first = h.state.rows.value[0]
+  const pending = h.state.loadMore()
+  h.state.loadMore()
+  assert.equal(h.calls.length, 2)
+  assert.equal(h.state.canSelect(first), true)
+  h.calls[1].reject(new Error('网络中断'))
+  await pending
+  assert.equal(h.state.rows.value[0], first)
+  const retry = h.state.loadMore()
+  assert.equal(h.calls[2].args[0].pageNum, 2)
+  h.calls[2].resolve({ rows: [row('1'), row('2')], total: 14 })
+  await retry
+  assert.deepEqual(Array.from(h.state.rows.value, item => item.id), ['1', '2'])
+  h.state.loadMore()
+  assert.equal(h.calls.length, 3)
+  h.close()
+})

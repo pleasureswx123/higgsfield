@@ -212,9 +212,12 @@ class StorageService:
                 raise ServiceWarning(
                     message='图片损坏、格式不支持或超出像素限制', data={'errorCode': 'MEDIA_INVALID'}
                 ) from None
-        if header[4:8] != b'ftyp' and not header.startswith(b'\x1a\x45\xdf\xa3'):
+        audio_header = (header[:4] == b'RIFF' and header[8:12] == b'WAVE') or header.startswith(b'ID3') or (
+            len(header) >= 2 and header[0] == 255 and header[1] & 224 == 224
+        )
+        if not audio_header and header[4:8] != b'ftyp' and not header.startswith(b'\x1a\x45\xdf\xa3'):
             raise ServiceWarning(
-                message='仅支持经过验证的 PNG、JPEG、WebP、MP4、WebM 文件', data={'errorCode': 'MEDIA_INVALID'}
+                message='仅支持经过验证的 PNG、JPEG、WebP、MP4、WebM、MP3、WAV 文件', data={'errorCode': 'MEDIA_INVALID'}
             )
         handle.seek(0)
         name = str(handle.name) if os.name == 'nt' else f'/proc/self/fd/{handle.fileno()}'
@@ -239,10 +242,19 @@ class StorageService:
                 **kwargs,
             )
             metadata = json.loads(completed.stdout)
-            video = next(stream for stream in metadata['streams'] if stream['codec_type'] == 'video')
             from decimal import Decimal
 
             duration = Decimal(metadata['format']['duration'])
+            if audio_header:
+                fmt = metadata['format']['format_name']
+                streams = metadata['streams']
+                if fmt not in ('mp3', 'wav') or len(streams) != 1 or streams[0]['codec_type'] != 'audio':
+                    raise ValueError
+                if not duration.is_finite() or duration <= 0:
+                    raise ValueError
+                return {'mime_type': 'audio/mpeg' if fmt == 'mp3' else 'audio/wav',
+                        'width': None, 'height': None, 'seconds': duration}
+            video = next(stream for stream in metadata['streams'] if stream['codec_type'] == 'video')
             width, height = int(video['width']), int(video['height'])
             if (
                 not duration.is_finite()

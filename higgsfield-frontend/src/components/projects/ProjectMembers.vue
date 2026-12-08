@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import type { Member, ProjectRole } from '@/api/projectWorkspace'
@@ -49,7 +51,7 @@ const rules = {
     <div v-if="error" class="project-error" role="alert">
       {{ error }} <Button variant="ghost" @click="load">重新加载</Button>
     </div>
-    <p v-if="loading" role="status">正在加载成员…</p>
+    <LoadingState v-if="loading">正在加载成员…</LoadingState>
     <div v-else-if="!error" class="member-table-wrap">
       <table class="member-table">
         <thead>
@@ -90,7 +92,7 @@ const rules = {
             </td>
           </tr>
           <tr v-if="!members.length">
-            <td :colspan="canManage ? 4 : 3" class="muted member-empty">暂无当前成员</td>
+            <td :colspan="canManage ? 4 : 3" class="muted member-empty"><EmptyState compact>暂无当前成员</EmptyState></td>
           </tr>
         </tbody>
       </table>

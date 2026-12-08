@@ -18,6 +18,15 @@ from module_higgsfield.entity.do.project_do import HfAssetSpace, HfProject, HfPr
 
 class ElementDao:
     @staticmethod
+    async def current_elements_with_primary_asset(db, asset):
+        return (await db.execute(select(HfElement, HfElementRevision)
+            .join(HfElementRevision, HfElementRevision.revision_id == HfElement.current_revision_id)
+            .join(HfElementRevisionMedia, HfElementRevisionMedia.element_revision_id == HfElementRevision.revision_id)
+            .join(HfAssetVersion, HfAssetVersion.version_id == HfElementRevisionMedia.asset_version_id)
+            .where(HfElement.space_id == asset.space_id, HfElement.del_flag == '0',
+                   HfAssetVersion.asset_id == asset.asset_id, HfElementRevisionMedia.is_primary == 'Y'))).all()
+
+    @staticmethod
     async def recycle(db, element_id):
         return await db.scalar(
             select(HfRecycleEntry)

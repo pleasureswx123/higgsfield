@@ -6,7 +6,7 @@ from pydantic import SecretStr
 
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
 from module_higgsfield.service.video_reference_adaptation import video_lengths
-from module_higgsfield.service.video_reference_padding import SEEDANCE_25, check_image_roles, check_video_inputs
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25, check_audio_inputs, check_image_roles, check_video_inputs
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from utils.output_source_util import validate_output_source
 
@@ -68,6 +68,9 @@ class VideoPlusRequestService:
         ModelCapabilityService.references(capabilities, compiled)
         urls = media_urls or {}
         media = compiled['media']
+        if any(item['mediaType'] == 'audio' for item in media) and (not native or gateway_alias not in SEEDANCE_25):
+            raise ValueError('此线路未开放参考音频')
+        check_audio_inputs(media, task_type)
         check_image_roles(gateway_alias, media, capabilities.reference_rules)
         standard_25 = native or gateway_alias == 'mm-eva-sd-2.5'
         if standard_25 and any(item['mediaRole'] == 'first_frame' for item in media):

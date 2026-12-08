@@ -99,7 +99,7 @@
   html:has(.project-studio-page) {
     scrollbar-gutter: stable;
   }
-  html:has(.project-studio-page) body.el-popup-parent--hidden {
+  html:has(.project-studio-page) body:is(.el-popup-parent--hidden, .el-message-box-parent--hidden) {
     /* 浏览器已保留占位，不再叠加 Element Plus 写入的滚动条宽度补偿。 */
     width: auto !important;
   }
@@ -125,11 +125,22 @@ a {
   color: inherit;
   text-decoration: none;
 }
-button:focus-visible,
-a:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 4px;
+/* 也覆盖挂在 body 上的菜单与弹窗，避免拖动操作时误选界面文字。 */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+input, textarea, [contenteditable]:not([contenteditable="false"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* 局部组件与组件库各自定义了焦点环，制作端统一取消装饰，保留控件自己的阴影。 */
+body :focus,
+body :focus-visible {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
 }
 h1,
 h2,
@@ -280,7 +291,6 @@ p {
 .login-card .el-form-item { margin-bottom: 24px; }
 .login-label { display: block; margin-bottom: 9px; font-size: 13px; font-weight: 500; color: var(--foreground); }
 .login-card input { width: 100%; height: 46px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--background); color: var(--foreground); font-size: 14px; box-shadow: none; }
-.login-card input:focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: 2px; }
 .login-card input[aria-invalid="true"] { border-color: var(--destructive); }
 .login-password { position: relative; width: 100%; }
 .login-password input { padding-right: 46px; }
@@ -1384,6 +1394,11 @@ p {
 .colored-folder-icon { fill:currentColor; stroke-width:1; flex-shrink:0; }
 .folder-add { color:var(--muted-foreground); padding-left:28px; }
 .project-studio-page { padding-bottom:220px !important; }
+.studio-main:has(.creation-workspace-tab) { height:calc(100dvh - 12px); display:flex; flex-direction:column; }
+.studio-main:has(.creation-workspace-tab) > .workspace-header { flex-shrink:0; }
+.project-studio-page:has(.creation-workspace-tab) { flex:1; min-height:0; overflow:auto; padding-block:0 !important; }
+.creation-workspace-tab { min-height:100%; display:flex; flex-direction:column; }
+.project-studio-page .creation-workspace-tab > .creation-landing { flex:1; min-height:auto; padding-block:clamp(16px, 4vh, 48px); }
 .project-studio-page > .project-back, .project-studio-page > .project-detail-header { display:none; }
 .project-studio-page .folder-workspace { background:transparent; border:0; border-radius:0; }
 .folder-filter-details { font-size:12px; color:var(--muted-foreground); margin:8px 0; }
@@ -1395,7 +1410,7 @@ p {
 .project-studio-page .asset-empty { background:transparent; border:0; min-height:36vh; }
 
 .studio-main:has(.project-studio-page .asset-workspace) > .workspace-header { display:none; }
-.project-studio-page:has(.asset-workspace) { padding:8px 16px 180px !important; }
+.project-studio-page:has(.asset-workspace):not(:has(.creation-workspace-tab)) { padding:8px 16px 180px !important; }
 .studio-main:has(.folder-workspace-tab) { overflow:clip; }
 .project-studio-page:has(.folder-workspace-tab) { padding:8px 16px 32px !important; }
 .folder-workspace-tab { min-height:calc(100dvh - 72px); display:flex; flex-direction:column; }

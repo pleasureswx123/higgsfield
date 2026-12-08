@@ -2,6 +2,7 @@
 
 from module_higgsfield.dao.element_dao import ElementDao
 from module_higgsfield.entity.do.element_do import HfElementRevision, HfElementRevisionLabel, HfElementRevisionMedia
+from module_higgsfield.entity.vo.element_vo import RevisionContent
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.write_service import WriteService
 
@@ -98,6 +99,27 @@ class ElementContentService:
         element.current_revision_id = revision.revision_id
         await db.flush()
         return revision
+
+    @classmethod
+    async def sync_primary_portrait(cls, db, user, project_id, asset, now):
+        updated = []
+        for element, revision in await ElementDao.current_elements_with_primary_asset(db, asset):
+            marked = asset.is_fictional_person
+            if revision.is_fictional_person == marked and (not marked or element.category == 'character'):
+                continue
+            await WorkspaceService.authorize(db, user, project_id, 'element:edit', owner_id=element.create_user_id)
+            previous = await cls.result(db, revision)
+            content = RevisionContent(isFictionalPerson=marked, description=revision.description, media=previous['media'])
+            current = await cls.append(db, user, element, content, revision.property_snapshot, previous['label'])
+            previous_category = element.category
+            if marked:
+                element.category = 'character'
+            element.revision += 1
+            element.update_by, element.update_time = user.user.user_name, now
+            updated.append({'id': str(element.element_id), 'revision': str(element.revision),
+                            'category': element.category, 'previousCategory': previous_category, 'currentRevisionId': str(current.revision_id),
+                            'revisionNo': current.revision_no})
+        return updated
 
     @staticmethod
     async def result(db, revision):

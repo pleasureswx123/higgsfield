@@ -35,7 +35,7 @@ class ImageSubmitHandlerTests(unittest.IsolatedAsyncioTestCase):
         await video.VideoPlusSubmitHandlerTests.asyncSetUp(self)
         for name in (
             '20261027_06_assets.py',
-            '20261028_79_asset_status.py',
+            '20261028_79_asset_status.py', '20261208_106_asset_portrait.py',
             '20261027_33_generated_outputs.py',
             '20261027_38_usage_records.py',
         ):

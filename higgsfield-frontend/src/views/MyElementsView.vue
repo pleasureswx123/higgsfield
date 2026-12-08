@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElInput, ElSelect, ElOption, ElPagination, ElCheckbox, ElInputNumber } from 'element-plus'
@@ -170,7 +171,7 @@ function open(element: ElementRecord) {
     <p v-if="generationEntry.error.value" class="project-error" role="alert">
       {{ generationEntry.error.value }}
     </p>
-    <div v-if="!loading && !error && !rows.length" class="muted" role="status">
+    <EmptyState v-if="!loading && !error && !rows.length">
       <p>
         {{
           filteredResult
@@ -178,7 +179,7 @@ function open(element: ElementRecord) {
             : '当前没有可查看的创建元素。可进入有权限的项目创建元素。'
         }}
       </p>
-    </div>
+    </EmptyState>
     <ElementViewCollection
       v-if="!loading && rows.length"
       selectable

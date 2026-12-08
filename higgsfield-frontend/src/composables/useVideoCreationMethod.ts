@@ -14,7 +14,7 @@ export function useVideoCreationMethod(model: Ref<ModelCapability | null>, refer
   const inputModel = computed(() => {
     const current = model.value
     if (!current || !available.value) return current
-    const roles = Object.fromEntries(Object.entries(current.referenceRules.roles).filter(([role]) => isFrame(role) === frames.value))
+    const roles = Object.fromEntries(Object.entries(current.referenceRules.roles).filter(([role]) => isFrame(role) === frames.value && (role !== 'reference_audio' || method.value === 'free')))
     return { ...current, referenceRules: { ...current.referenceRules, roles } }
   })
   const saved = new Map<CreationMethod, { references: DraftReference[]; prompt: PromptDocument }>()

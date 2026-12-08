@@ -1,3 +1,4 @@
+import { publishAssetPortrait } from './useAssetPortrait'
 import {
   computed,
   onActivated,
@@ -32,7 +33,7 @@ export function useElementEditor(
   projectId: string,
   id: string | null,
   actions: Ref<string[]>,
-  completed: () => void,
+  completed: (detail?: ElementDetail) => void,
   visible: () => boolean = () => true,
   initialAsset?: Asset,
   readOnly: () => boolean = () => false,
@@ -74,7 +75,7 @@ export function useElementEditor(
     name: '',
     alias: '',
     category: 'character',
-    isFictionalPerson: true,
+    isFictionalPerson: false,
     workStatus: 'none',
     performerId: null,
     description: '',
@@ -325,6 +326,12 @@ export function useElementEditor(
   watch(pickerPage, () => {
     void loadCandidates()
   })
+  const portraitByVersion = new Map<string, boolean>()
+  function inheritPrimaryPortrait(version?: string) {
+    if (!version || !portraitByVersion.has(version)) return
+    fields.isFictionalPerson = portraitByVersion.get(version) === true
+    if (fields.isFictionalPerson) fields.category = 'character'
+  }
   function addMedia(asset: Asset) {
     if (
       !['image', 'video'].includes(asset.mediaType) ||
@@ -335,6 +342,8 @@ export function useElementEditor(
     )
       return
     previewKind.value = asset.mediaType as 'image' | 'video'
+    portraitByVersion.set(asset.currentVersionId, asset.isFictionalPerson === true)
+    if (!fields.media.length) inheritPrimaryPortrait(asset.currentVersionId)
     fields.media.push({
       assetVersionId: asset.currentVersionId,
       ordinal: fields.media.length,
@@ -345,7 +354,8 @@ export function useElementEditor(
   function primary(version: string) {
     if (!canEdit.value || locked.value) return
     const selected = fields.media.find(item => item.assetVersionId === version)
-    if (!selected) return
+    if (!selected || selected.isPrimary) return
+    inheritPrimaryPortrait(version)
     fields.media = [selected, ...fields.media.filter(item => item.assetVersionId !== version)]
       .map((item, ordinal) => ({ ...item, ordinal, isPrimary: ordinal === 0 }))
   }
@@ -356,6 +366,8 @@ export function useElementEditor(
     previewKind.value = candidateKind
     const fresh = Array.from(new Set(candidate.assetVersionIds)).filter(version => version && !fields.media.some(item => item.assetVersionId === version))
     for (const assetVersionId of fresh) {
+      portraitByVersion.set(assetVersionId, candidate.isFictionalPerson === true)
+      if (!fields.media.length) inheritPrimaryPortrait(assetVersionId)
       fields.media.push({ assetVersionId, ordinal: fields.media.length, isPrimary: fields.media.length === 0 })
     }
     if (fresh.length) selectedVersion.value = fresh[0]!
@@ -365,8 +377,10 @@ export function useElementEditor(
     fields.media = fields.media
       .filter((item) => item.assetVersionId !== version)
       .map((item, index) => ({ ...item, ordinal: index }))
-    if (fields.media.length && !fields.media.some((item) => item.isPrimary))
+    if (fields.media.length && !fields.media.some((item) => item.isPrimary)) {
       fields.media[0]!.isPrimary = true
+      inheritPrimaryPortrait(fields.media[0]!.assetVersionId)
+    } else if (!fields.media.length) fields.isFictionalPerson = false
     if (selectedVersion.value === version)
       selectedVersion.value = fields.media[0]?.assetVersionId || ''
   }
@@ -395,6 +409,7 @@ export function useElementEditor(
     if (!saveIntent) {
       const payload: ElementFields = clone({
         ...fields,
+        isFictionalPerson: fields.category === 'character' && fields.isFictionalPerson,
         propertyValues: properties.value
           .map((item) => ({
             definitionId: item.definition.id,
@@ -409,14 +424,15 @@ export function useElementEditor(
     uncertain.value = true
     error.value = ''
     try {
-      if (id && current.revision)
-        await saveElement(id, current.revision, current.payload, current.key)
-      else await createElement(projectId, current.payload, current.key)
+      const response = id && current.revision
+        ? await saveElement(id, current.revision, current.payload, current.key)
+        : await createElement(projectId, current.payload, current.key)
+      if (response?.data?.primaryAssetPortrait) publishAssetPortrait(response.data.primaryAssetPortrait)
       if (loadController.signal.aborted || ticket !== lifecycle) return
       saveIntent = undefined
       uncertain.value = false
       baseline = snapshot()
-      completed()
+      completed(response?.data)
     } catch (cause) {
       if (ticket !== lifecycle) return
       if (
@@ -555,7 +571,7 @@ export function useElementEditor(
         name: '',
         alias: '',
         category: 'character',
-        isFictionalPerson: true,
+        isFictionalPerson: false,
         workStatus: 'none',
         performerId: null,
         description: '',

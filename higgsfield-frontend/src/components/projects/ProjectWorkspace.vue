@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { useGenerationActivity } from '@/composables/useGenerationActivity'
 import ProjectSwitcher from './ProjectSwitcher.vue'
 import GenerationActivityBadge from './GenerationActivityBadge.vue'
@@ -138,7 +139,7 @@ watch(
     </div>
   </Teleport>
 
-  <Tabs :class="{ 'folder-workspace-tab': tab === 'folders' }" :model-value="tab" @update:model-value="value => { if (value === 'brief' || value === 'members' || value === 'permissions') tab = value }">
+  <Tabs :class="{ 'folder-workspace-tab': tab === 'folders', 'creation-workspace-tab': tab === 'creation' }" :model-value="tab" @update:model-value="value => { if (value === 'brief' || value === 'members' || value === 'permissions') tab = value }">
     <div v-show="['brief', 'members', 'permissions'].includes(tab)" class="project-settings-toolbar">
     <TabsList class="workspace-tabs studio-tabs studio-pill-tabs" aria-label="项目设置子导航">
       <TabsTrigger value="brief">项目说明 <span v-if="dirty">·</span></TabsTrigger>
@@ -157,7 +158,7 @@ watch(
     :refresh-key="activity.count.value"
   />
   <p v-if="useError" class="project-error" role="alert">{{ useError }}</p>
-  <p v-if="loading" role="status">正在加载项目工作区…</p>
+  <LoadingState v-if="loading">正在加载项目工作区…</LoadingState>
   <div v-if="error" class="project-error" role="alert">
     <p>{{ error }}</p>
     <Button variant="outline" :disabled="saving" @click="reload">重新加载</Button>

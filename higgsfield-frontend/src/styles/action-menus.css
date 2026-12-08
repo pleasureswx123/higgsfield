@@ -7,7 +7,6 @@
 .studio-action-menu,
 .asset-menu-popper.el-popover,
 .studio-comment-menu.el-popover,
-.asset-workspace .asset-card-actions .asset-card-action-menu,
 .element-media-menu > div {
   box-sizing: border-box;
   min-width: 160px;

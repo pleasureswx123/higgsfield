@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { IconAlertCircle, IconCircle, IconCircleCheck, IconLoader2 } from '@tabler/icons-vue'
 
-export type StepState = 'pending' | 'active' | 'done' | 'attention'
+export type StepState = 'pending' | 'active' | 'done' | 'attention' | 'recovered'
 defineProps<{ state: StepState }>()
-const labels = { pending: '未开始', active: '处理中', done: '已完成', attention: '需关注' }
-const icons = { pending: IconCircle, active: IconLoader2, done: IconCircleCheck, attention: IconAlertCircle }
+const labels = { pending: '未开始', active: '处理中', done: '已完成', attention: '需关注', recovered: '已恢复' }
+const icons = { pending: IconCircle, active: IconLoader2, done: IconCircleCheck, attention: IconAlertCircle, recovered: IconCircleCheck }
 </script>
 
 <template>

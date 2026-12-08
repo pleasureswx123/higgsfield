@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref } from 'vue'
 const emit = defineEmits<{ select: [emoji: string] }>()
 const query = ref('')
@@ -28,7 +29,7 @@ const filtered = computed(() =>
         {{ item.emoji }}
       </button>
     </div>
-    <p v-if="!filtered.length">没有匹配的表情</p>
+    <EmptyState v-if="!filtered.length" compact>没有匹配的表情</EmptyState>
   </div>
 </template>
 <style scoped>

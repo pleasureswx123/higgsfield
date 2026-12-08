@@ -32,7 +32,7 @@ test('缺少引用授权与文档文件均不上传', async () => {
   h.calls[0]({ data: { allowedActions: ['asset:upload', 'asset:create'] } }); await pending
   assert.equal(h.writes.length, 0); assert.match(h.state.error.value, /权限/)
   await h.state.enqueue([{ type: 'application/pdf' }]); assert.equal(h.calls.length, 1)
-  assert.match(h.state.error.value, /图片或视频/); h.close()
+  assert.match(h.state.error.value, /图片、视频或音频/); h.close()
 })
 test('关闭弹窗或切换账号时迟到授权不能触发上传', async () => {
   for (const change of [h => h.disabled.value = true, h => h.auth.token = 'two']) {

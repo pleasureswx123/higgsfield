@@ -73,6 +73,15 @@ class AssetService:
         except (ValueError, OSError, LookupError, BadZipFile, ParseError):
             cls.fail('DOCUMENT_PREVIEW_UNAVAILABLE', '无法读取文档正文，请下载原文件查看')
 
+    @staticmethod
+    def allowed_actions(project, role, scopes, user, asset):
+        return sorted(
+            code for code in ('asset:edit', 'asset:remove', 'content:review')
+            if project.status == '0'
+            and (scopes.get(code) == 'project' or (scopes.get(code) == 'own' and asset.create_user_id == user.user.user_id))
+            and (role == 'owner' or '*:*:*' in user.permissions or code in user.permissions)
+        )
+
     @classmethod
     async def library(cls, db, user, project_id, query):
         project, role, _ = await WorkspaceService.authorize(db, user, project_id, 'asset:read')
@@ -92,14 +101,7 @@ class AssetService:
             result = await cls.result(db, asset)
             result['videoOrigin'] = stages.get(asset.current_version_id)
             result['commentCount'] = comment_counts.get(asset.current_version_id, 0) if can_read_comments else None
-            result['allowedActions'] = sorted(
-                code
-                for code in ('asset:edit', 'asset:remove', 'content:review')
-                if project.status == '0'
-                and code in scopes
-                and (scopes[code] == 'project' or asset.create_user_id == user.user.user_id)
-                and (role == 'owner' or '*:*:*' in user.permissions or code in user.permissions)
-            )
+            result['allowedActions'] = cls.allowed_actions(project, role, scopes, user, asset)
             items.append(
                 {
                     'id': str(entry.entry_id),
@@ -310,6 +312,7 @@ class AssetService:
             'spaceId': str(asset.space_id),
             'name': asset.asset_name,
             'mediaType': asset.media_type,
+            'isFictionalPerson': asset.is_fictional_person,
             'workStatus': asset.work_status,
             'currentVersionId': str(version.version_id),
             'uploaded': await AssetDao.is_uploaded_version(db, version.version_id),
@@ -334,10 +337,12 @@ class AssetService:
         if project_id is None:
             cls.fail('RESOURCE_NOT_FOUND', '素材不存在或无权访问')
         asset = await AssetDao.asset(db, asset_id)
-        await WorkspaceService.authorize(db, user, project_id, 'asset:read', owner_id=asset.create_user_id)
+        project, role, _ = await WorkspaceService.authorize(db, user, project_id, 'asset:read', owner_id=asset.create_user_id)
         if asset.del_flag != '0':
             cls.fail('RESOURCE_NOT_FOUND', '素材不存在或已删除')
         result = await cls.result(db, asset, user=user)
+        scopes = await WorkspaceDao.permission_scopes(db, role, project_id)
+        result['allowedActions'] = cls.allowed_actions(project, role, scopes, user, asset)
         author = await WorkspaceDao.user(db, asset.create_user_id)
         result['author'] = {
             'displayName': (author['nick_name'] or author['user_name'])

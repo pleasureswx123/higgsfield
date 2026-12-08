@@ -1,21 +1,28 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { assetUploadMime } from '@/utils/assetFormats'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { IconCloudUpload } from '@tabler/icons-vue'
+import { IconCloudUpload, IconPlayerPause } from '@tabler/icons-vue'
 import Button from '@/components/ui/Button.vue'
 import { useReferenceUploads } from '@/composables/useReferenceUploads'
 import type { Asset } from '@/api/assets'
-const props = defineProps<{ projectId: string; folderId: string | null; disabled: boolean; compact?: boolean; useAs?: string; single?: boolean; requiredMediaType?: 'image' | 'video' }>()
+const props = defineProps<{ projectId: string; folderId: string | null; disabled: boolean; compact?: boolean; useAs?: string; single?: boolean; allowAudio?: boolean; requiredMediaType?: 'image' | 'video' | 'audio' }>()
 const emit = defineEmits<{ uploaded: [asset?: Asset] }>()
 const input = ref<HTMLInputElement>()
 const { items, running, checking, error, enqueue, pause, retry } = useReferenceUploads(
   props.projectId, () => props.folderId, () => props.disabled, asset => emit('uploaded', asset),
 )
+const visibleItems = computed(() => props.compact ? items.filter(item => item.stage !== 'done') : items)
 function choose(event: Event) {
   const control = event.target as HTMLInputElement
   const files = Array.from(control.files ?? [])
-  if (props.requiredMediaType && files.some(file => !file.type.startsWith(props.requiredMediaType + '/'))) {
-    ElMessage.warning(props.requiredMediaType === 'image' ? '图片元素只能添加图片' : '视频元素只能添加视频')
+  if (files.some(file => assetUploadMime(file).startsWith('audio/') && (!props.allowAudio || file.size > 15_000_000))) {
+    ElMessage.warning(props.allowAudio ? '每段参考音频最多 15 MB' : '当前模式不支持参考音频')
+    control.value = ''
+    return
+  }
+  if (props.requiredMediaType && files.some(file => !assetUploadMime(file).startsWith(props.requiredMediaType + '/'))) {
+    ElMessage.warning(props.requiredMediaType === 'image' ? '图片元素只能添加图片' : props.requiredMediaType === 'audio' ? '请选择 MP3 或 WAV 音频' : '视频元素只能添加视频')
     control.value = ''
     return
   }
@@ -26,22 +33,25 @@ const stages = { queued: '等待上传', hashing: '计算校验值', uploading: 
 defineExpose({ pause })
 </script>
 <template>
-  <section :class="['reference-upload', { 'reference-upload--compact': compact }]" aria-label="上传参考素材">
+  <section :class="['reference-upload', { 'reference-upload--compact': compact, 'has-status': visibleItems.length || error }]" aria-label="上传参考素材">
     <div class="reference-upload-heading">
-      <Button class="reference-upload-card" variant="outline" :disabled="disabled || checking" :aria-label="useAs || '从电脑上传图片 / 视频'" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : useAs || '上传素材' }}</span></Button>
+      <Button class="reference-upload-card" variant="outline" :disabled="disabled || checking" :aria-label="useAs || '上传素材'" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : useAs || '上传素材' }}</span></Button>
       <span v-if="!compact" class="muted">保存到{{ folderId ? `当前草稿目录 #${folderId}` : '项目根目录' }}</span>
-      <Button v-if="running" variant="ghost" @click="pause">暂停上传</Button>
-      <input ref="input" type="file" :accept="requiredMediaType ? `${requiredMediaType}/*` : 'image/*,video/*'" :multiple="!single" hidden aria-label="上传参考图片或视频" @change="choose" />
+      <Button v-if="running" class="reference-upload-pause" variant="ghost" aria-label="暂停上传" @click="pause"><IconPlayerPause v-if="compact" :size="16" /><template v-else>暂停上传</template></Button>
+      <input ref="input" type="file" :accept="requiredMediaType === 'audio' ? '.mp3,.wav' : requiredMediaType ? `${requiredMediaType}/*` : allowAudio ? 'image/*,video/*,.mp3,.wav' : 'image/*,video/*'" :multiple="!single" hidden aria-label="上传参考素材" @change="choose" />
     </div>
-    <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <ul v-if="items.length" class="reference-upload-list">
-      <li v-for="item in items" :key="item.id">
-        <span>{{ item.name }}</span><span>{{ stages[item.stage] }}</span>
-        <progress :value="item.progress" max="100" :aria-label="`${item.name} 上传进度`" />
-        <Button v-if="['failed','paused'].includes(item.stage)" variant="ghost" :disabled="disabled" @click="retry(item)">继续 / 重试</Button>
-        <p v-if="item.error" class="project-error">{{ item.error }}</p>
-      </li>
-    </ul>
+    <div v-if="error || visibleItems.length" class="reference-upload-status">
+      <p v-if="error" class="project-error" role="alert">{{ error }}</p>
+      <ul v-if="visibleItems.length" class="reference-upload-list">
+        <li v-for="item in visibleItems" :key="item.id">
+          <span class="upload-filename" :title="item.name">{{ item.name }}</span>
+          <span class="upload-stage">{{ stages[item.stage] }}<span v-if="compact && item.stage === 'uploading'">{{ item.progress }}%</span></span>
+          <progress :value="item.progress" max="100" :aria-label="`${item.name} 上传进度`" />
+          <Button v-if="['failed','paused'].includes(item.stage)" variant="ghost" :disabled="disabled" @click="retry(item)">{{ item.stage === 'paused' ? '继续上传' : '重试' }}</Button>
+          <p v-if="item.error" class="project-error">{{ item.error }}</p>
+        </li>
+      </ul>
+    </div>
   </section>
 </template>
 <style scoped>
@@ -56,4 +66,18 @@ defineExpose({ pause })
 .reference-upload--compact .reference-upload-card { gap:12px; border-radius:11px; border-color:var(--picker-line,var(--border)); background:var(--picker-tile,var(--surface-raised)); font-size:12px; font-weight:600; }
 .reference-upload--compact .reference-upload-card :deep(svg) { width:42px; height:42px; padding:11px; border:1px solid color-mix(in srgb,var(--foreground) 24%,transparent); border-radius:50%; background:radial-gradient(circle,color-mix(in srgb,var(--foreground) 14%,transparent),transparent); box-shadow:inset 0 0 4px color-mix(in srgb,var(--foreground) 20%,transparent); }
 .reference-upload--compact .reference-upload-heading { display: block; }
+.reference-upload--compact.has-status { aspect-ratio: 1; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; padding: 6px; border-radius: 11px; background: var(--picker-tile); }
+.reference-upload--compact.has-status .reference-upload-heading { display: flex; flex-wrap: nowrap; justify-content: space-between; }
+.reference-upload--compact.has-status .reference-upload-card,
+.reference-upload--compact .reference-upload-pause { width: 28px; height: 28px; min-height: 0; aspect-ratio: auto; padding: 0; border: 0; }
+.reference-upload--compact.has-status .reference-upload-card :deep(svg) { width: 18px; height: 18px; padding: 0; border: 0; background: none; box-shadow: none; }
+.reference-upload--compact.has-status .reference-upload-card span { display: none; }
+.reference-upload--compact .reference-upload-status { min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; align-self: center; max-height: 100%; width: 100%; }
+.reference-upload--compact .reference-upload-list { margin: 0; }
+.reference-upload--compact .reference-upload-list li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 0; padding: 4px; line-height: 16px; }
+.reference-upload--compact .upload-filename { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.reference-upload--compact .upload-stage { display: flex; justify-content: space-between; color: var(--muted-foreground); }
+.reference-upload--compact progress { width: 100%; height: 4px; appearance: none; border: 0; border-radius: 2px; overflow: hidden; accent-color: var(--primary); }
+.reference-upload--compact progress::-webkit-progress-bar { background: var(--border); }
+.reference-upload--compact progress::-webkit-progress-value { background: var(--primary); }
 </style>

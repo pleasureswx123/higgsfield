@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElInput, ElSelect, ElOption, ElPagination, ElCheckbox } from 'element-plus'
@@ -71,7 +72,7 @@ function created(id: string) {
           <SidebarProjectActions v-if="hidden" :project="project" restore-only />
         </div>
       </div>
-      <div v-if="!rows.length" class="project-empty-note">
+      <EmptyState v-if="!rows.length">
         <h2>{{ hasFilters ? '没有匹配的项目' : '暂无可显示的项目' }}</h2>
         <p>
           {{
@@ -82,7 +83,7 @@ function created(id: string) {
                 : '可勾选“查看已隐藏”找回项目，或联系负责人添加成员权限。'
           }}
         </p>
-      </div>
+      </EmptyState>
       <ElPagination
         v-if="total > 20"
         :current-page="page"

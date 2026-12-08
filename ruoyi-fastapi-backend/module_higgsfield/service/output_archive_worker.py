@@ -1,6 +1,7 @@
 """结果归档调度：短事务占用与续期，事务外下载，版本栅栏登记。"""
 
 import asyncio
+import logging
 from contextlib import suppress
 
 from exceptions.exception import ServiceWarning
@@ -83,7 +84,9 @@ class OutputArchiveWorker:
                 await heartbeat
                 raise RuntimeError('归档续期意外终止')
             return {'outputId': str(identity), 'status': 'archived'}
-        except Exception:
+        except Exception as error:
+            logging.getLogger(__name__).warning('结果归档失败，输出编号 %s，归档版本 %s，异常类型 %s',
+                                                identity, revision, type(error).__name__)
             work.cancel()
             heartbeat.cancel()
             await asyncio.gather(work, heartbeat, return_exceptions=True)

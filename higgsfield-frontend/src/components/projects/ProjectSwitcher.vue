@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { watch, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { IconFolder, IconSelector, IconCheck } from '@tabler/icons-vue'
@@ -41,7 +42,7 @@ async function choose(project: Project) {
           <CommandGroup>
           <CommandItem v-for="item in rows" :key="item.id" :value="item.id" :disabled="switching" class="project-switcher-option" @select="choose(item)"><IconFolder :size="16" /><span>{{ item.name }}</span><IconCheck v-if="item.id === project.id" :size="16" aria-label="当前项目" /></CommandItem>
           </CommandGroup>
-          <p v-if="!rows.length" class="project-switcher-message">没有匹配的可访问项目</p>
+          <EmptyState v-if="!rows.length" compact>没有匹配的可访问项目</EmptyState>
         </CommandList>
       </Command>
       <StudioPagination v-if="total > 10" v-model:current-page="page" :total="total" :page-size="10" />

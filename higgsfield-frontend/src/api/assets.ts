@@ -26,6 +26,7 @@ export interface AssetGenerationInfo extends VideoOrigin {
   createTime: string
 }
 export interface Asset {
+  isFictionalPerson?: boolean
   author?: { displayName: string } | null
   videoOrigin?: VideoOrigin | null
   generation?: AssetGenerationInfo | null
@@ -34,7 +35,7 @@ export interface Asset {
   allowedActions?: string[]
   id: string
   name: string
-  mediaType: 'image' | 'video' | 'document'
+  mediaType: 'image' | 'video' | 'audio' | 'document'
   currentVersionId: string
   uploaded?: boolean
   revision: string
@@ -54,6 +55,13 @@ export interface RecycledAsset {
   restoreUntil: string
   canRestore: boolean
 }
+export const setAssetPortrait = (id: string, revision: string, isFictionalPerson: boolean) =>
+  request<Result<Asset>>({
+    url: `/api/v1/assets/${id}/portrait`,
+    method: 'PATCH',
+    data: { revision, isFictionalPerson },
+    headers: keyHeader(crypto.randomUUID()),
+  })
 export const renameAsset = (asset: Asset, name: string, key: string) =>
   request<Result<Asset>>({
     url: `/api/v1/assets/${asset.id}`,

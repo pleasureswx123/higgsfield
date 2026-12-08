@@ -7,7 +7,7 @@ DOCUMENT_MIME_TYPES = {
     'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 }
-MEDIA_MIME_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm'}
+MEDIA_MIME_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav'}
 
 
 def asset_media_type(mime):

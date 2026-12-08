@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
 import { generationFeedback } from '@/utils/generationFeedback'
 const feedbackNow = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
@@ -89,10 +91,8 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
       <Button variant="ghost" :disabled="loading" @click="refresh">刷新</Button>
     </div>
     <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <p v-else-if="loading" role="status">正在加载生成记录…</p>
-    <div v-else-if="!rows.length" class="generation-empty">
-      当前范围暂无符合筛选条件的生成记录。
-    </div>
+    <LoadingState v-else-if="loading">正在加载生成记录…</LoadingState>
+    <EmptyState v-else-if="!rows.length">当前范围暂无符合筛选条件的生成记录。</EmptyState>
     <div v-else class="generation-table-shell">
       <Table class="generation-table" aria-label="生成记录列表">
         <TableHeader><TableRow>
@@ -179,14 +179,6 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
 .generation-status[data-tone="warning"] > span { color:var(--el-color-warning); }
 .generation-status[data-tone="progress"] > span { color:var(--el-color-primary); }
 .generation-status[data-tone="neutral"], .result-column { color:var(--muted-foreground); }
-.generation-empty {
-  padding: 60px 20px;
-  text-align: center;
-  color: var(--muted-foreground);
-  background: var(--surface);
-  border: 1px dashed var(--border);
-  border-radius: 16px;
-}
 .studio-pagination {
   margin-top: 24px;
 }

@@ -146,11 +146,13 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                     boundary = body.split(b'\r\n', 1)[0]
                     data = body.split(b'\r\n\r\n', 1)[1].removesuffix(b'\r\n' + boundary + b'--\r\n')
                     image = data.startswith(b'\x89PNG')
-                    if not image:
+                    audio = data.startswith(b'RIFF') and data[8:12] == b'WAVE'
+                    if not image and not audio:
                         self.assertEqual(data[4:8], b'ftyp')
-                    response = {'code': 0, 'data': {'fileName': 'input.png' if image else 'input.mp4',
+                    response = {'code': 0, 'data': {'fileName': 'input.wav' if audio else 'input.png' if image else 'input.mp4',
                         'url': 'https://example.com/' + hashlib.sha256(data).hexdigest(), 'expiresIn': 86400,
-                        'assetType': 'image' if image else 'video', 'contentType': 'image/png' if image else 'video/mp4',
+                        'assetType': 'audio' if audio else 'image' if image else 'video',
+                        'contentType': 'audio/wav' if audio else 'image/png' if image else 'video/mp4',
                         'size': str(len(data))}}
                 elif lines[0] == 'POST /v1/contents/generations/tasks HTTP/1.1':
                     self.sample_requests.append(json.loads(body))

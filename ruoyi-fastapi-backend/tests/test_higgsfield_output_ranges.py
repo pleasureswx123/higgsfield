@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import httpx
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from dataclasses import replace
 
 from module_higgsfield.service.output_download_service import OutputDownloadPolicy, OutputDownloadService
@@ -99,6 +99,23 @@ class OutputRangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.progress[-1]['resumeCount'], 1)
         self.assertEqual(len(self.requests), 6)
         self.assertTrue(any('Range: bytes=65536-524287' in r for r in self.requests))
+
+    async def test_range_connect_timeouts_share_one_retry_budget(self):
+        original = httpx.AsyncHTTPTransport.handle_async_request
+        counts = {}
+
+        async def timeout_segments(transport, request):
+            part = request.headers['Range']
+            if part == 'bytes=0-0':
+                return await original(transport, request)
+            counts[part] = counts.get(part, 0) + 1
+            raise httpx.ConnectTimeout('模拟分段连接超时')
+
+        with patch.object(httpx.AsyncHTTPTransport, 'handle_async_request', timeout_segments):
+            with self.assertRaises(httpx.ConnectTimeout):
+                await self.download()
+        self.assertEqual(max(counts.values()), 3)
+        self.assertEqual([p for p in Path(self.temp.name).rglob('*') if p.is_file()], [])
 
     async def test_ignored_range_and_weak_etag_fall_back_to_whole_file(self):
         for mode, count in [('ignore', 1), ('weak', 2)]:

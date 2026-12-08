@@ -85,12 +85,15 @@ const stages = computed(() => {
       const next = events[index + 1]
       const waiting = point.archiveState === 'not_started'
       const saving = point.archiveState === 'archiving'
+      const failureState = output.archiveState === 'archived' ? 'recovered' : 'attention'
+      const failed = (state?: string | null) => state === 'archive_failed' || state === 'source_expired'
       if ((waiting || saving) && next) {
         rows.push({ id: point.id, title: waiting ? '等待保存' + name : '保存' + name,
+          state: failed(next.archiveState) ? failureState : 'done',
           start: point.time, end: next.time, note: point.label + ' → ' + next.label })
       } else {
         rows.push({ id: point.id, title: name + ' · ' + point.label,
-          state: ['archive_failed', 'source_expired'].includes(point.archiveState || '') ? 'attention' :
+          state: failed(point.archiveState) ? failureState :
             !next && (waiting || saving) && output.archiveState === point.archiveState ? 'active' : 'done', start: point.time, note: '' })
       }
     }

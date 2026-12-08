@@ -873,6 +873,18 @@ test('切换模型比较参数与引用，取消无损、确认保留兼容值�
   assert.equal(state.parameters.value.audio, true)
 })
 
+test('视频新草稿优先自动时长，已有时长及仅支持固定时长的模型保留原值', () => {
+  const { modelTransition } = transitionHelpers()
+  for (const name of ['duration', 'duration_seconds']) {
+    const rule = { type: 'integer', enum: [-1, 5, 10] }
+    const model = { kind: 'video', defaultParameters: { [name]: 5 }, parametersSchema: { properties: { [name]: rule } }, referenceRules: { maxTotal: 0, roles: {} } }
+    assert.equal(modelTransition(model, {}, []).parameters[name], -1)
+    assert.equal(modelTransition(model, { [name]: 10 }, []).parameters[name], 10)
+    rule.enum = [5, 10]
+    assert.equal(modelTransition(model, {}, []).parameters[name], 5)
+  }
+})
+
 test('目标参数遵循类型、枚举、数值范围和Unicode长度，不转换真假值或数字字符串', () => {
   const { modelTransition } = transitionHelpers()
   const model = { defaultParameters: { count: 1 }, parametersSchema: { properties: {

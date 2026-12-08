@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { useRouter } from 'vue-router'
 import { ref } from 'vue'
 import { IconFolderPlus, IconChevronRight } from '@tabler/icons-vue'
@@ -22,7 +23,7 @@ function created(id: string) {
     <p v-if="error" class="project-error" role="alert">
       {{ error }} <Button variant="ghost" @click="load">重试</Button>
     </p>
-    <p v-else-if="loading" class="muted" role="status">正在加载项目…</p>
+    <LoadingState v-else-if="loading">正在加载项目…</LoadingState>
     <div v-else-if="!rows.length" class="project-onboarding">
       <div class="onboarding-icon" aria-hidden="true"><IconFolderPlus :size="30" /></div>
       <h2>{{ canCreate ? '从第一个项目开始创作' : '加入项目，开始团队创作' }}</h2>

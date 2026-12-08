@@ -14,13 +14,19 @@ export function useElementLibrary(projectId: string, rows: Ref<ElementRecord[]>,
   const exportController = new AbortController()
   watch([rows, visible], async () => {
     controller?.abort()
-    displayRows.value = rows.value
+    const previous = new Map(displayRows.value.map(row => [row.id, row]))
+    displayRows.value = rows.value.map(row => {
+      const cached = previous.get(row.id)
+      return cached?.currentRevisionId === row.currentRevisionId && cached?.media
+        ? { ...row, media: cached.media } : row
+    })
     if (!visible()) return
     const current = controller = new AbortController()
     // 按当前页读取固定版本媒体，避免预览播放时间引发重复加载。
-    const enriched = [...rows.value]
+    const enriched = [...displayRows.value]
     for (let start = 0; start < enriched.length; start += 4) {
       await Promise.all(enriched.slice(start, start + 4).map(async (row, offset) => {
+        if (row.media) return
         try {
           const result = await readElement(row.id, current.signal)
           enriched[start + offset] = { ...row, media: result.data.currentRevision.media }

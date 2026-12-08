@@ -95,7 +95,7 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
         file_id = await db.scalar(text(
             "INSERT INTO hf_stored_file(storage_key,sha256,byte_size,mime_type,width,height,seconds,state,create_time,update_time) "
             "VALUES(:key,:digest,:size,:mime,:width,:height,:seconds,'1',NOW(),NOW()) RETURNING file_id"
-        ), dict(key=key, digest=digest, size=len(data), mime='video/mp4' if kind == 'video' else 'image/png',
+        ), dict(key=key, digest=digest, size=len(data), mime={'video': 'video/mp4', 'audio': 'audio/wav', 'image': 'image/png'}[kind],
                 width=width, height=height, seconds=seconds))
         asset = await db.scalar(text(
             "INSERT INTO hf_asset(space_id,asset_name,media_type,create_user_id,create_time,update_time) "
@@ -143,9 +143,16 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
             await db.execute(text("UPDATE hf_stored_file SET width=400,height=400 WHERE storage_key=:key"), {'key': self.key})
             tail_version = await self.add_sample_asset(db, 'image', tail.getvalue(), 400, 400)
             video_version = await self.add_sample_asset(db, 'video', video.read_bytes(), 640, 480, 4)
+            audio = Path(self.temporary.name) / 'reference.wav'
+            await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
+                '-i', 'sine=frequency=440:duration=3', str(audio)], check=True, capture_output=True, timeout=30)
+            with audio.open('rb') as handle:
+                facts = self.storage.verify_file(handle, 'audio/wav')
+            self.assertEqual(facts['mime_type'], 'audio/wav')
+            audio_version = await self.add_sample_asset(db, 'audio', audio.read_bytes(), None, None, facts['seconds'])
             cap['referenceRules'] = {'maxTotal': 2, 'roles': {
                 role: {'mediaTypes': [kind], 'maxCount': 1} for role, kind in
-                [('first_frame', 'image'), ('last_frame', 'image'), ('reference_video', 'video')]
+                [('reference_audio', 'audio'), ('first_frame', 'image'), ('last_frame', 'image'), ('reference_video', 'video')]
             }}
             cap['parametersSchema']['properties'].update({
                 'duration': {'type': 'integer', 'enum': [-1, 4]},
@@ -205,6 +212,8 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                     await db.execute(text('UPDATE hf_model_profile_version SET gateway_alias=:alias'), {'alias': alias})
                     await db.commit()
                 for method, direction, inputs, prompt in (
+                    ('audio', None, [('reference_audio', audio_version)], '跟随音乐节奏'),
+                    ('mixed', None, [('reference_video', video_version), ('reference_audio', audio_version)], '跟随音乐节奏'),
                     ('free', None, [], '街灯照亮路面'),
                     ('frames', None, [('first_frame', str(self.asset_version_id)), ('last_frame', tail_version)], '从蓝色过渡到红色'),
                     ('edit', None, [('reference_video', video_version)], '编辑视频 1。'),
@@ -220,7 +229,7 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                         key += '-' + direction
                     sample = GenerationInput(projectId=str(self.project_id), kind='video', modelVersionId=self.model_version_id,
                         videoStage='sample', parameters=params,
-                        prompt={'content': [{'content': [{'type': 'text', 'text': prompt if method in ('free', 'frames') else '画面逐渐变暖'}]}]},
+                        prompt={'content': [{'content': [{'type': 'text', 'text': prompt if method not in ('edit', 'extend') else '画面逐渐变暖'}]}]},
                         references=[dict(referenceKey=str(i + 1), assetVersionId=version, ordinal=i, mediaRole=role)
                                     for i, (role, version) in enumerate(inputs)])
                     source = await complete(sample, key + '-sample')
@@ -250,8 +259,8 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(interrupted['inProgress'])
                         self.assertFalse(interrupted['failed'])
                         self.assertIsNone(interrupted['assetVersionId'])
-        self.assertEqual(len(self.sample_requests), 30)
-        self.assertEqual(len(self.downloads), 30)
+        self.assertEqual(len(self.sample_requests), 42)
+        self.assertEqual(len(self.downloads), 42)
         self.assertEqual(self.errors, [])
 
     async def check_video_flow(self, paths):

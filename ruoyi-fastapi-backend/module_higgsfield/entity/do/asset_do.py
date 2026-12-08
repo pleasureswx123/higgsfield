@@ -1,6 +1,7 @@
 from sqlalchemy import (
     CHAR,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     Index,
@@ -120,6 +121,7 @@ class HfAsset(ContentRecord):
     )
     asset_id = Column(BigInteger, primary_key=True, autoincrement=True, comment='素材ID')
     space_id = Column(BigInteger, nullable=False, comment='归属空间ID')
+    is_fictional_person = Column(Boolean, nullable=False, server_default=text('false'), comment='是否标记为虚拟人物')
     asset_name = Column(String(200), nullable=False, comment='素材名称')
     work_status = Column(String(16), nullable=False, server_default='none', comment='素材工作状态：none无状态、working进行中、review待审核、approved已通过、rejected已驳回')
     media_type = Column(String(32), nullable=False, comment='素材媒体类型')

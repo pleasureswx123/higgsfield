@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from '@/components/ui/table'
 import Button from '@/components/ui/Button.vue'
@@ -20,7 +22,7 @@ const labels = { asset: '素材', element: '元素', folder: '文件夹' }
     <Table><TableHeader><TableRow><TableHead class="selection-column"><Checkbox :model-value="batch.allSelected.value ? true : batch.selected.value.length > 0 ? 'indeterminate' : false" :disabled="loading || batch.pending.value || !rows.some(item => item.canRestore)" aria-label="选择当前列表中可恢复的内容" title="选择当前列表中可恢复的内容" @update:model-value="batch.selectAll($event === true)" /></TableHead><TableHead>名称</TableHead><TableHead>类型</TableHead><TableHead>删除时间</TableHead><TableHead>恢复期限</TableHead><TableHead class="action-column">操作</TableHead></TableRow></TableHeader>
       <TableBody><TableRow v-for="item in rows" :key="item.id"><TableCell><Checkbox :model-value="batch.selected.value.includes(item.id)" :aria-label="`选择 ${item.name}`" :disabled="loading || batch.pending.value || !item.canRestore" @update:model-value="batch.toggle(item.id, $event === true)" /></TableCell><TableCell class="trash-name">{{ item.name }}</TableCell><TableCell>{{ labels[item.kind] }}</TableCell><TableCell>{{ formatProjectDate(item.deletedTime) }}</TableCell><TableCell>{{ formatProjectDate(item.restoreUntil) }}</TableCell><TableCell><Button variant="ghost" :disabled="loading || batch.pending.value || !item.canRestore" @click="restore(item)">{{ item.canRestore ? '恢复' : '不可恢复' }}</Button></TableCell></TableRow></TableBody>
     </Table>
-    <p v-if="loading" role="status">正在加载…</p><p v-else-if="!rows.length && !shownKinds.some(kind => errors[kind])" class="trash-empty">{{ kinds.length ? '暂无已删除的内容' : '暂无查看回收站的权限' }}</p>
+    <LoadingState v-if="loading">正在加载…</LoadingState><EmptyState v-else-if="!rows.length && !shownKinds.some(kind => errors[kind])">{{ kinds.length ? '暂无已删除的内容' : '暂无查看回收站的权限' }}</EmptyState>
     <Button v-if="hasMore" variant="outline" :disabled="loading || batch.pending.value" @click="load(true)">加载更多</Button>
   </section>
 </template>

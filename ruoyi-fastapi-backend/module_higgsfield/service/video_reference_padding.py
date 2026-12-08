@@ -34,9 +34,10 @@ def upload_policy(alias, version_id, configured=None):
     policy = configured.model_versions.get(str(version_id)) if configured else None
     if policy is None and (alias in SD_MODELS or alias == 'mm-h3'):
         policy = DirectUploadPolicy(
-            roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video'],
+            roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video'] + (['reference_audio'] if alias in SEEDANCE_25 else []),
             imageDimensions=SD_DIMENSIONS if alias in SD_MODELS else None,
             mimeLimits={
+                **({'audio/mpeg': 15_000_000, 'audio/wav': 15_000_000} if alias in SEEDANCE_25 else {}),
                 **{mime: 20_000_000 for mime in ('image/png', 'image/jpeg', 'image/webp', 'image/gif')},
                 **{mime: 500_000_000 for mime in ('video/mp4', 'video/quicktime', 'video/webm')},
             },
@@ -78,6 +79,27 @@ def reference_mode_policy(alias, rules):
         video = rules.roles.get('reference_video')
         mode['maxReferenceVideos'] = min(10, video.max_count, rules.max_total) if video else 0
     return mode
+
+
+def check_audio_inputs(media, task_type):
+    clips = [item for item in media if item['mediaRole'] == 'reference_audio']
+    if not clips:
+        return
+    if task_type in ('edit', 'extend') or any(item['mediaRole'] in ('first_frame', 'last_frame') for item in media):
+        raise ValueError('参考音频仅适用于自由创作')
+    total = Decimal(0)
+    for item in clips:
+        try:
+            seconds = Decimal(str(item.get('seconds')))
+        except InvalidOperation:
+            raise ValueError('音频缺少有效时长，请重新上传') from None
+        if not seconds.is_finite() or not 2 <= seconds <= 30:
+            raise ValueError('每段参考音频需要 2～30 秒')
+        if item.get('mimeType') not in ('audio/mpeg', 'audio/wav') or not 0 < int(item['byteSize']) <= 15_000_000:
+            raise ValueError('参考音频须为 MP3 或 WAV，每个文件最多 15 MB')
+        total += seconds
+    if len(clips) > 10 or total > 30:
+        raise ValueError('最多添加 10 段参考音频，总时长不能超过 30 秒')
 
 
 def check_image_roles(alias, media, rules):

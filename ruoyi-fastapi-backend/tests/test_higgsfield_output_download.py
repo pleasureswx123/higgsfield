@@ -4,11 +4,15 @@ import asyncio
 import hashlib
 import io
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 from dataclasses import replace
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
+import httpx
 
 from exceptions.exception import ServiceWarning
 from module_higgsfield.service.output_download_service import OutputDownloadPolicy, OutputDownloadService
@@ -58,6 +62,21 @@ class OutputDownloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actual, self.data)
         self.assertNotIn(b'Authorization:', self.requests[0])
 
+    async def test_connect_timeout_retries_before_failing_archive(self) -> None:
+        send = httpx.AsyncHTTPTransport.handle_async_request
+        attempts = []
+
+        async def intermittent(transport, request):
+            attempts.append(request.url.host)
+            if len(attempts) == 1:
+                raise httpx.ConnectTimeout('模拟首次连接超时')
+            return await send(transport, request)
+
+        with patch.object(httpx.AsyncHTTPTransport, 'handle_async_request', intermittent):
+            result = await self.downloader.download(self.url, kind='image')
+        self.assertEqual(result['sha256'], hashlib.sha256(self.data).hexdigest())
+        self.assertEqual(len(attempts), 2)
+
     async def test_invalid_large_and_redirect_responses_do_not_leave_files(self) -> None:
         for mode in ('invalid', 'redirect', 'large'):
             self.mode = mode
@@ -68,6 +87,54 @@ class OutputDownloadTests(unittest.IsolatedAsyncioTestCase):
         files = await asyncio.to_thread(lambda: list(Path(self.temp.name).rglob('*')))
         self.assertEqual([p for p in files if p.is_file()], [])
         self.assertEqual(len(self.requests), 3)
+
+    async def test_cancel_during_media_check_waits_before_cleanup(self):
+        entered, release = threading.Event(), threading.Event()
+        closed_during_check = []
+        verify = self.storage.verify_media
+
+        def slow_check(handle):
+            entered.set()
+            release.wait(5)
+            closed_during_check.append(handle.closed)
+            return verify(handle)
+
+        with patch.object(self.storage, 'verify_media', slow_check):
+            task = asyncio.create_task(self.downloader.download(self.url, kind='image'))
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+                task.cancel()
+                await asyncio.sleep(0.05)
+                self.assertFalse(task.done())
+            finally:
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+        self.assertEqual(closed_during_check, [False])
+        self.assertFalse(any(path.is_file() for path in Path(self.temp.name).rglob('*')))
+
+    async def test_cancel_while_opening_cleans_exclusively_created_file(self):
+        entered, release = threading.Event(), threading.Event()
+        original = self.storage.open_key
+
+        @contextmanager
+        def delayed_open(key, write):
+            with original(key, write=write) as handle:
+                entered.set()
+                release.wait(5)
+                yield handle
+
+        with patch.object(self.storage, 'open_key', delayed_open):
+            task = asyncio.create_task(self.downloader.download(self.url, kind='image'))
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+                task.cancel()
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+        self.assertFalse(any(path.is_file() for path in Path(self.temp.name).rglob('*')))
 
     async def test_public_mode_rejects_loopback_and_unapproved_hosts(self) -> None:
         downloader = OutputDownloadService(self.storage, replace(self.policy, local_test=False))

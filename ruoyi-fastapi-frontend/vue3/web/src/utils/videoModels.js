@@ -68,6 +68,7 @@ export function sdCapabilities(model, native = false) {
     if (gatewaySeedance25(model.alias)) {
       result.referenceRules.roles.reference_image.maxCount = 30
       result.referenceRules.roles.reference_video.maxCount = 10
+      result.referenceRules.roles.reference_audio = { mediaTypes: ['audio'], maxCount: 10 }
       result.referenceRules.maxTotal = 50
     }
     result.parametersSchema.properties.duration.enum = [-1, ...Array.from({ length: 27 }, (_, i) => i + 4)]

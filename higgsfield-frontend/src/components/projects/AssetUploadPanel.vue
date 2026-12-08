@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { IconCheck, IconChevronUp, IconChevronDown, IconX } from '@tabler/icons-vue'
 import type { UploadItem } from '@/composables/useAssetUploads'
 const props = defineProps<{ items: UploadItem[]; running: boolean; canUpload: boolean }>()
@@ -7,6 +7,12 @@ const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ pause: []; pauseItem: [item: UploadItem]; retry: [item: UploadItem]; clear: [] }>()
 const collapsed = ref(false)
 const completed = computed(() => props.items.filter(item => item.stage === 'done').length)
+const allUploaded = computed(() => props.items.length > 0 && completed.value === props.items.length)
+watch([allUploaded, open], ([done, visible], _, onCleanup) => {
+  if (!done || !visible) return
+  const timer = window.setTimeout(() => { open.value = false }, 2000)
+  onCleanup(() => window.clearTimeout(timer))
+}, { immediate: true })
 const transferred = computed(() => props.items.reduce((sum, item) => sum + item.uploadedBytes, 0))
 const total = computed(() => props.items.reduce((sum, item) => sum + item.file.size, 0))
 const stages = { queued: '等待上传', hashing: '准备中', uploading: '上传中', verifying: '校验并归档', binding: '保存素材', done: '已上传', paused: '已暂停', failed: '上传失败' }

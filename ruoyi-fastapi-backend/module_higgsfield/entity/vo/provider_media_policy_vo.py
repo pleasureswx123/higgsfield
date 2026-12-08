@@ -22,7 +22,7 @@ class ImageDimensions(WorkspaceInput):
 
 class DirectUploadPolicy(WorkspaceInput):
     image_dimensions: ImageDimensions | None = None
-    roles: list[Literal['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video']] = Field(min_length=1)
+    roles: list[Literal['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video', 'reference_audio']] = Field(min_length=1)
     mime_limits: dict[str, StrictInt] = Field(min_length=1)
     required_seconds: StrictInt = Field(ge=1, le=604800)
     evidence_ref: str = Field(min_length=1, max_length=1000)
@@ -30,8 +30,8 @@ class DirectUploadPolicy(WorkspaceInput):
     @field_validator('mime_limits')
     @classmethod
     def valid_limits(cls, values: dict[str, int]) -> dict[str, int]:
-        if any(not mime.startswith(('image/', 'video/')) or limit <= 0 for mime, limit in values.items()):
-            raise ValueError('只允许显式配置图片和视频的正整数字节上限')
+        if any(not mime.startswith(('image/', 'video/', 'audio/')) or limit <= 0 for mime, limit in values.items()):
+            raise ValueError('只允许显式配置图片、视频和音频的正整数字节上限')
         return values
 
 

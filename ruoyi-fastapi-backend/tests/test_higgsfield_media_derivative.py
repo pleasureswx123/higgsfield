@@ -30,7 +30,7 @@ class MediaDerivativeTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await fixture.OutputReadTests.asyncSetUp(self)
-        await apply_migrations(self.engine, '20261028_79_asset_status.py')
+        await apply_migrations(self.engine, '20261028_79_asset_status.py', '20261208_106_asset_portrait.py')
         spec = importlib.util.spec_from_file_location('derivative_migration',
             Path(__file__).resolve().parents[1] / 'alembic/versions/20261028_76_media_derivatives.py')
         self.migration = importlib.util.module_from_spec(spec)

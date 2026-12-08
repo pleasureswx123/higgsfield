@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { generationFeedback, generationSubmissionFeedback } from '@/utils/generationFeedback'
 import GenerationFeedbackCard from './GenerationFeedbackCard.vue'
 import StudioPagination from '@/components/ui/StudioPagination.vue'
@@ -39,6 +40,7 @@ const generationLocationBlock = computed(() => props.currentFolder ? '' : destin
 const draftsOpen = ref(false)
 const referencePicker = ref<InstanceType<typeof DraftReferences>>()
 const pickerOpen = ref(false)
+const promptField = ref<InstanceType<typeof ElFormItem>>()
 const promptEditor = ref<InstanceType<typeof ComposerPrompt>>()
 const {
   body,
@@ -94,7 +96,7 @@ watch(draftsOpen, open => { if (open) void loadDrafts() })
 const { imageRole, imageEdit, switchImageMethod, resetImageMethod } = useImageCreationMethod(selected, references, promptDocument)
 watch([() => props.currentFolder, opening], resetImageMethod)
 const imageReferences = computed(() => {
-  const images = references.value.filter(item => item.mediaRole !== 'reference_video')
+  const images = references.value.filter(item => item.mediaRole !== 'reference_video' && item.mediaRole !== 'reference_audio')
   if (selected.value?.videoReferenceMode?.adaptiveFrameRatio && images.some(item => item.mediaRole === 'first_frame'))
     return images.sort((a, b) => Number(b.mediaRole === 'first_frame') - Number(a.mediaRole === 'first_frame'))
   if (kind.value === 'image') return images
@@ -108,6 +110,7 @@ function switchMethod(next: CreationMethod) {
   if (next !== 'extend') setParameter('extend_direction', undefined)
 }
 const operation = computed(() => hasMethods.value && (method.value === 'edit' || method.value === 'extend'))
+const audios = computed(() => references.value.filter(item => item.mediaRole === 'reference_audio'))
 const videos = computed(() => references.value.filter(item => item.mediaRole === 'reference_video'))
 function moveVideo(index: number, offset: number) {
   const target = videos.value[index + offset]
@@ -125,7 +128,7 @@ const referenceCheck = useVideoReferenceCheck(() => {
     taskType: operation.value ? method.value as 'edit' | 'extend' : undefined,
     extendDirection: method.value === 'extend' ? (body.value.parameters.extend_direction === 'before' ? 'before' : 'after') : undefined }
 })
-const preparingReferences = useReferencePreparation(() => {
+useReferencePreparation(() => {
   if (!selected.value || !references.value.length || opening.value) return
   return { projectId: props.projectId, modelVersionId: selected.value.versionId, references: references.value,
     taskType: operation.value ? method.value as 'edit' | 'extend' : undefined,
@@ -138,6 +141,14 @@ const needsEditInstructions = computed(() => kind.value === 'video' && operation
 const generationBlock = computed(() => promptIssue.value || (imageEdit.value && !references.value.length ? '请选择要编辑的图片' : '') || (frames.value && !frameSlots.value[0]?.item ? '请先选择首帧' : '') || (operation.value && !videos.value.length ? '请添加待处理的视频' : '') || referenceCheck.block.value || generationLocationBlock.value)
 function removeSelected(item: DraftReference) {
   if (draftLocked.value || opening.value || generation.locked.value) return
+  removeReference(item)
+}
+function removeDeletedAsset(versionIds: string[]) {
+  for (const item of references.value) {
+    if (!item.elementRevisionId && versionIds.includes(item.assetVersionId)) removeReference(item)
+  }
+}
+function removeReference(item: DraftReference) {
   const remaining = references.value.filter(value => value.referenceKey !== item.referenceKey).map((value, ordinal) => ({ ...value, ordinal }))
   promptDocument.value = removePromptReference(promptDocument.value, remaining, item.referenceKey)
   references.value = remaining
@@ -237,7 +248,8 @@ const useAsset: UsePreviewAsset = (asset, targetKind, action, fallback) => {
     if (selected.value?.versionId !== previousVersion) resetMethod()
     switchMethod(action ?? 'free')
   } else if (frames.value) switchMethod('free')
-  const role = asset.mediaType === 'video' ? 'reference_video' : 'reference_image'
+  const role = asset.mediaType === 'audio' ? 'reference_audio' : asset.mediaType === 'video' ? 'reference_video' : asset.isFictionalPerson && (targetKind !== 'image' || selected.value?.referenceRules.roles.reference_person?.maxCount) ? 'reference_person' : 'reference_image'
+  if (role === 'reference_person' && !selected.value?.referenceRules.roles.reference_person?.maxCount) throw new Error('当前模型不支持虚拟人物引用')
   const existing = references.value.find(item => item.mediaRole === role && item.assetVersionId === asset.currentVersionId)
   if (!existing) references.value = selectCandidate(references.value, { kind: 'asset', id: asset.id, projectId: props.projectId, displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }, role, selected.value, protectedReferenceKeys.value)
   if (action) {
@@ -328,10 +340,10 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
       :row="latestSubmitted" :awaiting="progress.awaitingAccepted.value" :error="progress.error.value" :loading="progress.loading.value"
       @refresh="progress.reload()" @detail="taskId = $event" />
     <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" @submit.prevent>
-    <ElFormItem prop="prompt">
+    <ElFormItem ref="promptField" prop="prompt" :show-message="false">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
       :needs-source-video="Boolean(operation && !videos.length)" @source-video="anchor => referencePicker?.show('asset', anchor, 'reference_video')"
-      :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+      :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :checking-references="referenceCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
       @kind="changeKind" @model="choose" @parameter="setParameter" @reference="(source, anchor) => referencePicker?.show(source, anchor)"
@@ -340,12 +352,11 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         <ComposerPrompt :video-action="operation ? (method === 'edit' ? 'edit' : body.parameters.extend_direction === 'before' ? 'before' : 'after') : undefined" :image-edit="imageEdit" :key="hasMethods ? method : kind" ref="promptEditor" v-model="promptDocument" :references="references" :project-id="projectId" :model="inputModel"
           :context="[kind, promptSession].join('-')" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
           @apply="value => { promptDocument = value.prompt; references = value.references }" />
-        <p v-if="promptIssue" role="alert">{{ promptIssue }}</p>
       </template>
       <template #history>
         <button type="button" class="creation-history-toggle" title="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen"><IconHistory :size="16" /></button>
       </template>
-      <template v-if="imageEdit || frames || operation || imageReferences.length || videos.length" #images>
+      <template v-if="imageEdit || frames || operation || imageReferences.length || videos.length || audios.length" #images>
         <template v-if="frames">
           <template v-for="({ role, item }, index) in frameSlots" :key="role">
             <span v-if="index" aria-hidden="true" class="frame-direction">→</span>
@@ -361,6 +372,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
           <button v-if="operation && !videos.length" type="button" class="frame-picker-button" :disabled="editingLocked || opening || generation.locked.value || generationBusy" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_video')">
             <span aria-hidden="true">＋</span>{{ method === 'edit' ? '待编辑原片' : '待延长原片' }}
           </button>
+          <SelectedReference v-for="(audio, index) in audios" :key="audio.referenceKey" :item="audio" :project-id="projectId" :label="'音频' + (index + 1)" :disabled="editingLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(audio.referenceKey)" @remove="removeSelected(audio)" />
           <SelectedReference v-for="(video, index) in videos" :key="video.referenceKey" :item="video" :project-id="projectId" video
             :label="(operation && index === 0 ? '原片 · ' : '') + '视频 ' + (index + 1) + (referenceCheck.durations.value[video.assetVersionId] ? ' · ' + Number(referenceCheck.durations.value[video.assetVersionId]) + ' 秒' : '')"
             :video-summary="'已选视频 ' + videos.length + '/' + (selected?.videoReferenceMode?.maxReferenceVideos ?? selected?.referenceRules.roles.reference_video?.maxCount ?? videos.length) + referenceCheck.videoDuration.value"
@@ -369,27 +381,48 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         </template>
       </template>
 
+      <template #notices>
+        <p v-if="promptIssue || promptField?.validateState === 'error'" class="compact-notice project-error" role="alert">{{ promptIssue || promptField?.validateMessage }}</p>
+        <section v-if="(generation.quote.value && !generation.quote.value.valid) || generation.error.value || generation.uncertain.value" class="generation-submit">
+          <p v-if="generation.error.value" class="project-error" role="alert">
+            {{ generation.error.value }}
+          </p>
+          <ul v-if="generation.quote.value && !generation.quote.value.valid">
+            <li v-for="(issue, index) in generation.quote.value.issues" :key="index">
+              {{ issue.message }}
+            </li>
+          </ul>
+          <template v-if="generation.uncertain.value">
+            <p role="alert">上次提交结果尚未确认，请确认原请求结果，不要新建生成。待确认请求仅保留在当前登录会话内；请勿刷新页面或退出登录，强制离开后先到任务列表核查。</p>
+            <Button :disabled="generation.submitting.value" @click="generation.submit">{{
+              generation.submitting.value ? '正在确认…' : '确认原请求结果'
+            }}</Button>
+          </template>
+          <p v-if="generation.acceptedId.value" role="status">
+            任务已受理：{{ generation.acceptedId.value }}，后续结果请查看任务详情。
+          </p>
+          <Button
+            v-if="generation.acceptedId.value"
+            variant="ghost"
+            @click="taskId = generation.acceptedId.value"
+            >查看任务详情</Button
+          >
+        </section>
+        <p v-if="referenceCheck.error.value" class="compact-notice project-error" role="alert">
+          {{ referenceCheck.error.value }} <button type="button" @click="referenceCheck.retry">重新检查</button>
+        </p>
+        <p v-if="autoSaveError" class="compact-notice" role="alert">
+          {{ autoSaveError }}，内容仍保留。
+          <button type="button" :disabled="saving" @click="save(true)">{{ saving ? '正在重试…' : '重试保存' }}</button>
+        </p>
+        <p v-if="!loading && !models.length" class="compact-notice">暂无已授权模型，请由管理员配置；仍可编写描述、添加参考素材并保存创作参数。</p>
+        <p v-if="missingModel" class="compact-notice" role="alert">原模型暂不可用，提示词与参数已保留，请重新选择模型。</p>
+        <p v-if="draftUncertain" class="compact-notice" role="alert">创作参数保存结果待确认，请点击重试保存。</p>
+        <p v-if="error && error !== autoSaveError" class="compact-notice" role="alert">{{ error }}</p>
+      </template>
     </CreationComposer>
     </ElFormItem>
     </ElForm>
-    <div class="composer-notices">
-    <p v-if="preparingReferences && !generationBusy" class="compact-notice" role="status">正在准备参考素材，尺寸或格式会按需适配。你可以继续编辑。</p>
-    <p v-if="referenceCheck.error.value" class="compact-notice project-error" role="alert">
-      {{ referenceCheck.error.value }} <button type="button" @click="referenceCheck.retry">重新检查</button>
-    </p>
-    <p v-else-if="referenceCheck.block.value || referenceCheck.notice.value" class="compact-notice" role="status">
-      {{ referenceCheck.block.value || referenceCheck.notice.value }}
-    </p>
-    <p v-if="autoSaveError" class="compact-notice" role="alert">
-      自动保存失败，内容仍保留
-      <button type="button" :disabled="saving" @click="save(true)">{{ saving ? '正在重试…' : '重试保存' }}</button>
-    </p>
-    <p v-if="!loading && !models.length" class="compact-notice">暂无已授权模型，请由管理员配置；仍可编写描述、添加参考素材并保存创作参数。</p>
-
-    <p v-if="missingModel" class="compact-notice" role="alert">原模型暂不可用，提示词与参数已保留，请重新选择模型。</p>
-    <p v-if="draftUncertain" class="compact-notice" role="alert">创作参数保存结果待确认，请点击重试保存。</p>
-    <p v-if="error" class="compact-notice" role="alert">{{ error }}</p>
-    </div>
     <div v-show="draftsOpen" id="creation-parameter-history" class="creation-expanded">
 
     <Button variant="outline" :disabled="startingFresh || draftLocked || opening || generation.locked.value || generation.generating.value" @click="startCreation">开始新创作</Button>
@@ -432,7 +465,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     </div>
     <section class="creation-drafts" aria-label="已保存的创作参数列表">
       <p v-if="draftsLoading" role="status">读取中…</p>
-      <p v-else-if="!drafts.length" class="muted">当前项目暂无已保存的{{ kind === 'image' ? '图片' : '视频' }}创作参数。</p>
+      <EmptyState v-else-if="!drafts.length">当前项目暂无已保存的{{ kind === 'image' ? '图片' : '视频' }}创作参数。</EmptyState>
       <ul>
         <li v-for="item in drafts" :key="item.id">
           <button
@@ -456,39 +489,15 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         @current-change="loadDrafts"
       />
     </section>
-    <p v-if="opening" role="status">正在载入创作参数…</p>
+    <span v-if="opening" class="sr-only" role="status">正在载入创作参数…</span>
     <p v-if="notice" role="status">{{ notice }}</p>
     </div>
     <DraftReferences :required-media-type="frames || kind === 'image' ? 'image' : undefined" :key="hasMethods ? method : kind" ref="referencePicker" picker-only link-prompt @element-select="(candidate, role) => promptEditor?.insert(candidate, role)" @uploaded="emit('assetsChanged', [body.folderId ?? null])" @picker-open="pickerOpen = $event"
-      :folder-id="body.folderId ?? null" v-model="references" :project-id="projectId"
+      @asset-deleted="removeDeletedAsset" :folder-id="body.folderId ?? null" v-model="references" :project-id="projectId"
       :disabled="draftLocked || opening || generation.locked.value" :protected-keys="protectedReferenceKeys" :model="inputModel" />
 
 
-    <section v-if="(generation.quote.value && !generation.quote.value.valid) || generation.error.value || generation.uncertain.value" class="generation-submit">
-      <p v-if="generation.error.value" class="project-error" role="alert">
-        {{ generation.error.value }}
-      </p>
-      <ul v-if="generation.quote.value && !generation.quote.value.valid">
-        <li v-for="(issue, index) in generation.quote.value.issues" :key="index">
-          {{ issue.message }}
-        </li>
-      </ul>
-      <template v-if="generation.uncertain.value">
-        <p role="alert">上次提交结果尚未确认，请确认原请求结果，不要新建生成。待确认请求仅保留在当前登录会话内；请勿刷新页面或退出登录，强制离开后先到任务列表核查。</p>
-        <Button :disabled="generation.submitting.value" @click="generation.submit">{{
-          generation.submitting.value ? '正在确认…' : '确认原请求结果'
-        }}</Button>
-      </template>
-      <p v-if="generation.acceptedId.value" role="status">
-        任务已受理：{{ generation.acceptedId.value }}，后续结果请查看任务详情。
-      </p>
-      <Button
-        v-if="generation.acceptedId.value"
-        variant="ghost"
-        @click="taskId = generation.acceptedId.value"
-        >查看任务详情</Button
-      >
-    </section>
+
 
     <GenerationDetail v-model="taskId" />
   </section>
@@ -508,11 +517,8 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 .compact-notice { margin:6px 12px; font-size:12px; color:var(--muted-foreground); }
 /* 不使用 transform 居中，避免后代固定弹层被限制在创作栏内。 */
 .creation-dock { position:sticky; z-index:20; bottom:50px; width:min(100%, 1000px); margin:16px auto 0 !important; overflow:visible; }
-/* 提示不参与底部定位计算，避免模型加载或类型切换时整栏上下跳动。 */
-.creation-dock .composer-notices { position:absolute; top:100%; left:0; right:0; overflow:visible; }
 .creation-expanded { max-height:55vh; overflow:auto; padding:12px; margin-bottom:8px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); }
 .creation-dock .creation-expanded { position:absolute; bottom:100%; left:0; right:0; box-shadow:0 -12px 40px #0002; }
-.creation-dock .generation-submit { position:absolute; bottom:100%; left:0; right:0; max-height:50vh; overflow:auto; }
 .creation-dock :deep(.creation-composer-bar) {
   padding:4px;
   background:var(--surface);
@@ -537,8 +543,12 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
   margin-left: 12px;
 }
 .generation-submit {
-  margin-top: 20px;
-  padding: 16px;
+  max-height: 25dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 6px;
+  padding: 8px 12px;
+  font-size: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);

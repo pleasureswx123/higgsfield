@@ -53,6 +53,42 @@ class MediaExpiryTests(unittest.IsolatedAsyncioTestCase):
     def paths(self):
         return [row[0].split(' ')[1] for row in self.requests]
 
+    async def test_parallel_creators_register_once_and_reuse_id(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from module_higgsfield.dao.provider_upload_dao import ProviderUploadDao
+        from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
+
+        await self.person()
+        body = {'Id': 'asset-shared', 'Status': 'Active', 'AssetType': 'Image', 'base_resp': {'status_code': 0}}
+        response = SimpleNamespace(http_status=200, transport='response', body=body)
+        register = AsyncMock(return_value=response)
+        barrier = asyncio.Barrier(2)
+
+        async def prepare(actor):
+            async with self.sessions() as db:
+                identity = await db.scalar(text('SELECT provider_upload_id FROM hf_provider_upload LIMIT 1'))
+                upload = await ProviderUploadDao.get(db, identity)
+                owner = dict(account_id=upload.account_id, credential_version_id=upload.credential_version_id,
+                             preparation_project_id=int(self.project_id), actor_id=actor)
+                async def group(_site):
+                    await barrier.wait()
+                    return 'group-shared'
+                transport = SimpleNamespace(virtual_asset_group=group, register_asset=register,
+                                            get_asset=AsyncMock(return_value=response))
+                await ReferencePreparationService.register_portrait(db, owner, transport, self.upload_crypto,
+                    upload, {'assetVersionId': str(self.asset_version_id)}, 'nova')
+                await db.commit()
+
+        await asyncio.wait_for(asyncio.gather(prepare(1), prepare(2)), timeout=15)
+        register.assert_awaited_once()
+        await self.expire_upload()
+        async with self.sessions() as db:
+            registry = await db.scalar(text("SELECT response_metadata->'assetRegistrations' FROM hf_provider_call WHERE operation='upload'"))
+            self.assertEqual(registry['nova']['id'], 'asset-shared')
+            self.assertNotEqual(registry['eva']['id'], 'asset-shared')
+
     async def test_expired_upload_and_signed_url_do_not_expire_active_id(self):
         await self.person()
         await self.expire_upload()
@@ -176,7 +212,7 @@ class MediaExpiryOrderingTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch(target + 'JobLeaseService.guard', AsyncMock(return_value=(SimpleNamespace(
                 input_snapshot={'compiled': compiled}, model_version_id=1), None))),
-            patch(target + 'ModelDao.version', AsyncMock(return_value=SimpleNamespace(gateway_alias='mm-eva-sd-2.5'))),
+            patch(target + 'ModelDao.version', AsyncMock(return_value=SimpleNamespace(gateway_alias='mm-eva-sd-2.5', capabilities={}))),
             patch(target + 'ProviderUploadService.begin', AsyncMock(side_effect=[
                 UploadPreparation(1, 'ready'), UploadPreparation(2, 'registered')])),
             patch(target + 'ProviderUploadService.ready_url', AsyncMock(side_effect=ready)),

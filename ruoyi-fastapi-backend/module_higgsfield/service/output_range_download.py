@@ -4,6 +4,7 @@ import asyncio
 import re
 
 import httpx
+from module_higgsfield.service.storage_io_service import file_operation
 
 
 def range_facts(response):
@@ -28,15 +29,10 @@ async def write_at(handle, lock, offset, data):
         handle.write(data)
 
     async with lock:
-        task = asyncio.create_task(asyncio.to_thread(write))
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            await task
-            raise
+        await file_operation(write)
 
 
-async def download_ranges(transport, request, handle, total, etag, concurrency, progress, metrics):
+async def download_ranges(send, handle, total, etag, concurrency, progress, metrics):
     lock = asyncio.Lock()
     sizes = [0] * concurrency
     width = (total + concurrency - 1) // concurrency
@@ -49,10 +45,9 @@ async def download_ranges(transport, request, handle, total, etag, concurrency, 
         for attempt in range(3):
             response = None
             try:
-                metrics['requests'] += 1
-                response = await transport.handle_async_request(request({
+                response = await send({
                     'Range': f'bytes={cursor}-{end}', 'If-Range': etag,
-                }))
+                }, attempts=1)
                 if (response.headers.get('content-encoding', 'identity').lower() != 'identity'
                         or strong_etag(response) != etag
                         or range_facts(response) != (cursor, end, total)):
@@ -71,7 +66,7 @@ async def download_ranges(transport, request, handle, total, etag, concurrency, 
                 if cursor != end + 1:
                     raise httpx.RemoteProtocolError('分段下载提前结束')
                 return
-            except httpx.TransportError:
+            except httpx.TransportError as error:
                 # 范围字节已完整落盘时，不再发送 start>end 的无效续传请求。
                 # 文件标识、范围及长度已验证，最终仍须执行整文件媒体校验。
                 if cursor == end + 1:
@@ -79,6 +74,8 @@ async def download_ranges(transport, request, handle, total, etag, concurrency, 
                 if attempt == 2:
                     raise
                 metrics['resumeCount'] += 1
+                if isinstance(error, (httpx.ConnectTimeout, httpx.ConnectError)):
+                    await asyncio.sleep(0.25 * (attempt + 1))
             finally:
                 if response is not None:
                     await response.aclose()

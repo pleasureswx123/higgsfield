@@ -28,6 +28,7 @@ class ReferenceDao:
                 HfAsset.del_flag == '0',
                 HfStoredFile.state == '1',
                 or_(
+                    and_(HfAsset.media_type == 'audio', HfStoredFile.mime_type.in_(('audio/mpeg', 'audio/wav'))),
                     and_(HfAsset.media_type == 'image', HfStoredFile.mime_type.startswith('image/')),
                     and_(HfAsset.media_type == 'video', HfStoredFile.mime_type.startswith('video/')),
                 ),
@@ -42,9 +43,12 @@ class ReferenceDao:
             HfAsset.current_version_id.label('version_id'),
             HfAsset.media_type.label('media_type'),
             HfAsset.create_time.label('created'),
+            cls.owner_condition(scopes, 'asset:remove', HfAsset.create_user_id, user_id).label('can_remove'),
             literal(None).label('alias'),
             literal(None).label('category'),
-            literal(False).label('is_fictional_person'),
+            HfAsset.is_fictional_person,
+            HfAsset.revision.label('revision'),
+            cls.owner_condition(scopes, 'asset:edit', HfAsset.create_user_id, user_id).label('can_edit'),
             select(HfStoredFile.byte_size).join(HfAssetVersion, HfAssetVersion.file_id == HfStoredFile.file_id).where(HfAssetVersion.version_id == HfAsset.current_version_id).scalar_subquery().label('byte_size'),
         ).where(HfAsset.space_id == space_id, HfAsset.current_version_id.in_(media))
         linked = select(HfElementRevisionMedia.media_id).where(
@@ -60,9 +64,12 @@ class ReferenceDao:
             HfElement.current_revision_id.label('version_id'),
             literal('image').label('media_type'),
             HfElement.create_time.label('created'),
+            literal(False).label('can_remove'),
             HfElement.alias.label('alias'),
             HfElement.category.label('category'),
             select(HfElementRevision.is_fictional_person).where(HfElementRevision.revision_id == HfElement.current_revision_id).scalar_subquery().label('is_fictional_person'),
+            literal(None).label('revision'),
+            literal(False).label('can_edit'),
             select(func.max(HfStoredFile.byte_size)).select_from(HfElementRevisionMedia).join(HfAssetVersion, HfAssetVersion.version_id == HfElementRevisionMedia.asset_version_id).join(HfStoredFile, HfStoredFile.file_id == HfAssetVersion.file_id).where(HfElementRevisionMedia.element_revision_id == HfElement.current_revision_id).scalar_subquery().label('byte_size'),
         ).where(
             HfElement.space_id == space_id,
@@ -73,7 +80,7 @@ class ReferenceDao:
         )
         if query.media_type:
             assets = assets.where(HfAsset.media_type == query.media_type)
-            if query.media_type == 'video':
+            if query.media_type != 'image':
                 elements = elements.where(false())
         if query.category:
             elements = elements.where(HfElement.category == query.category)

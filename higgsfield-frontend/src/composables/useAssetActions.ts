@@ -37,7 +37,7 @@ export function useAssetActions(projectId: string, changed: () => void, visible:
   const lifecycleUncertain = ref(false),
     lifecycleLabel = ref('')
   const actionsLocked = computed(() => renameLocked.value || lifecycleUncertain.value)
-  let lifecycleIntent: { id: string; revision: string; restore: boolean; key: string } | undefined
+  let lifecycleIntent: { id: string; revision: string; restore: boolean; key: string; onSuccess?: () => void } | undefined
   let renameIntent: { asset: Asset; name: string; key: string } | undefined
   let controller: AbortController | undefined
   function requestKey(identity: string) {
@@ -145,7 +145,7 @@ export function useAssetActions(projectId: string, changed: () => void, visible:
     if (active.value) changed()
     else refreshOnActivation = true
   }
-  async function lifecycle(item: Asset | RecycledAsset, restore: boolean) {
+  async function lifecycle(item: Asset | RecycledAsset, restore: boolean, onSuccess?: () => void) {
     const ticket = epoch,
       viewTicket = interaction,
       snapshot = { ...item }
@@ -178,6 +178,7 @@ export function useAssetActions(projectId: string, changed: () => void, visible:
         revision: snapshot.revision,
         restore,
         key: requestKey(`${restore}:${id}:${snapshot.revision}`),
+        onSuccess,
       }
       lifecycleLabel.value = `${restore ? '恢复' : '删除'}“${snapshot.name}”`
       await executeLifecycle(ticket)
@@ -197,6 +198,7 @@ export function useAssetActions(projectId: string, changed: () => void, visible:
       lifecycleIntent = undefined
       lifecycleUncertain.value = false
       lifecycleLabel.value = ''
+      request.onSuccess?.()
       notifyChanged()
       if (active.value && trashOpen.value) await refreshTrash()
     } catch (cause) {

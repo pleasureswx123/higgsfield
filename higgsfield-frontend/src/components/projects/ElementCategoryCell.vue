@@ -59,7 +59,6 @@ async function select(value: string) {
 .category-cell-button { position:absolute; inset:0; width:100%; height:100%; display:flex; gap:8px; align-items:flex-start; padding:10px 12px; border:0; background:transparent; color:var(--foreground); text-align:left; cursor:pointer; font:inherit; }
 .category-cell-button:disabled { cursor:default; opacity:1; }
 .category-cell-button:focus,.category-cell-button:focus-visible { outline:none; box-shadow:none; }
-.category-cell-button:focus-visible { background:var(--surface-hover); }
 :global(.studio-action-menu.category-cell-menu) { width:240px; padding:10px; background:var(--surface-raised); }
 .category-menu-label { padding:8px 10px 16px; color:var(--muted-foreground); font-size:12px; }
 :global(.studio-action-menu.category-cell-menu [role=menuitem]) { padding:12px 10px; border-radius:9px; }

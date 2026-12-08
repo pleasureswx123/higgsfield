@@ -68,7 +68,7 @@ class AssetDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.directory.cleanup)
         self.storage = StorageService(StoragePolicy(self.directory.name, 'local-test', '', 4096, 1024, part_size=64))
         async with self.engine.begin() as conn:
-            await migrate_connection(conn, '20261027_04_folders.py', '20261027_06_assets.py', '20261028_79_asset_status.py')
+            await migrate_connection(conn, '20261027_04_folders.py', '20261027_06_assets.py', '20261028_79_asset_status.py', '20261208_106_asset_portrait.py')
             for permission in ('asset:read', 'asset:reference', 'asset:upload', 'asset:create', 'asset:edit', 'folder:write'):
                 await conn.execute(
                     text("""INSERT INTO hf_project_role_permission(role_id,permission_code,data_scope)

@@ -23,8 +23,8 @@ class ProviderUploadStream:
     ) -> None:
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}', file_name):
             raise ValueError('外部上传文件名须使用安全ASCII名称')
-        if not re.fullmatch(r'(image|video)/[a-z0-9.+-]+', mime_type):
-            raise ValueError('上传接口只开放图片和视频MIME')
+        if not re.fullmatch(r'(image|video|audio)/[a-z0-9.+-]+', mime_type):
+            raise ValueError('上传接口只开放图片、视频和音频 MIME')
         if type(max_bytes) is not int or type(byte_size) is not int or not 0 < byte_size <= max_bytes:
             raise ValueError('文件大小超出明确配置的供应商字节上限')
         if not re.fullmatch('[0-9a-f]{64}', sha256):

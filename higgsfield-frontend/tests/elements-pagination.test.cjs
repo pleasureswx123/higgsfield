@@ -90,3 +90,18 @@ test('元素页签首次隐藏不加载，往返保留列表筛选并拒绝迟�
  h.visible.value=false;h.auth.token='';assert.equal(h.state.rows.value.length,0)
  h.close()
 })
+
+test('筛选结果发生变化后后台补位，保留当前行并保持列表可用', async () => {
+  const h = setup()
+  h.reads[0].resolve({ rows: [{ id: 'keep' }], total: 31 })
+  await tick()
+  const refill = h.state.reconcilePage()
+  assert.equal(h.state.loading.value, false)
+  assert.equal(h.state.rows.value[0].id, 'keep')
+  h.reads[1].resolve({ rows: [{ id: 'keep' }, { id: 'next' }], total: 30 })
+  await refill
+  assert.equal(h.state.page.value, 1)
+  assert.equal(h.state.rows.value[1].id, 'next')
+  assert.equal(h.state.total.value, 30)
+  h.close()
+})

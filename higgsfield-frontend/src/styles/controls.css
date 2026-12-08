@@ -53,15 +53,23 @@
   --el-fill-color-blank: var(--surface);
   --el-border-color: var(--border);
   --el-border-color-hover: var(--control-hover-border);
-  --el-input-focus-border-color: var(--focus);
-  --el-select-input-focus-border-color: var(--focus);
+  --el-input-focus-border-color: var(--el-border-color);
+  --el-select-input-focus-border-color: var(--el-border-color);
   --el-text-color-regular: var(--foreground);
   --el-text-color-placeholder: var(--muted-foreground);
   --el-font-size-base: 13px;
 }
 .el-select__wrapper { min-height: var(--control-height); border-radius: var(--control-radius); }
 .el-form-item__label { color: var(--foreground); font-size: 13px; }
-.el-select__wrapper.is-focused { box-shadow: 0 0 0 1px var(--focus) inset; }
+/* 表单边框由组件的常态或校验状态决定。 */
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused,
+.el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--el-border-color) inset !important;
+}
+.el-form-item.is-error :is(.el-input__wrapper.is-focus, .el-select__wrapper.is-focused, .el-textarea__inner:focus) {
+  box-shadow: 0 0 0 1px var(--el-color-danger) inset !important;
+}
 .el-select__popper.el-popper { border-radius: var(--control-radius); overflow: hidden; }
 .el-select-dropdown__item { margin: 2px 6px; border-radius: 5px; }
 

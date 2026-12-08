@@ -134,6 +134,41 @@ class OutputArchiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(output.archive_state, '2')
             self.assertIsNotNone(output.file_id)
 
+    async def test_concurrent_users_keep_their_own_video_files(self):
+        worker, downloader = await self.archive_worker()
+        expected = {}
+        async with self.sessions() as db:
+            for index in range(12):
+                job = self.job(kind='video', actor_id=index + 2, idempotency_key=f'video-{index}',
+                               orchestration_state='5', upstream_state='3')
+                db.add(job)
+                await db.flush()
+                url = f'https://media.example/{job.job_id}'
+                output = self.output(job_id=job.job_id, kind='video',
+                                     source_url_ciphertext=worker.crypto.encrypt(url, job.job_id, 0))
+                db.add(output)
+                await db.flush()
+                expected[output.output_id] = f'media/{job.job_id:032x}'
+            await db.commit()
+
+        async def download(url, *, kind):
+            self.assertEqual(kind, 'video')
+            job_id = int(url.rsplit('/', 1)[1])
+            return dict(storage_key=f'media/{job_id:032x}', sha256='d' * 64, byte_size=72,
+                        mime_type='video/mp4', width=16, height=8, seconds=5)
+
+        downloader.download.side_effect = download
+        competitors = [OutputArchiveWorker(self.sessions, f'archive-{i}', downloader, worker.crypto)
+                       for i in range(2)]
+        results = await asyncio.gather(*(archiver.process(identity, 1)
+                                         for identity in expected for archiver in competitors))
+        self.assertEqual(sum(item['status'] == 'archived' for item in results), len(expected))
+        self.assertEqual(downloader.download.await_count, len(expected))
+        async with self.sessions() as db:
+            rows = await db.execute(text("SELECT output_id,storage_key FROM hf_generated_output "
+                                         "JOIN hf_stored_file USING(file_id) WHERE kind='video' AND archive_state='2'"))
+            self.assertEqual(dict(rows.all()), expected)
+
     async def test_worker_failure_delays_retry_and_recovers_expired_lease(self):
         worker, downloader = await self.archive_worker()
         downloader.download.side_effect = ValueError('模拟无效媒体')

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import type { Asset } from '@/api/assets'
-import type { PropertyDefinition, ElementRecord } from '@/api/elements'
+import type { PropertyDefinition, ElementRecord, ElementDetail } from '@/api/elements'
 import { ref, toRef, defineAsyncComponent, watch } from 'vue'
 import type { DraftReference } from '@/api/creation'
 import {
@@ -44,7 +45,7 @@ const props = defineProps<{
   using?: boolean
   useError?: string
 }>()
-const emit = defineEmits<{ close: []; saved: []; use: [element: ElementRecord] }>()
+const emit = defineEmits<{ close: []; saved: [detail?: ElementDetail]; use: [element: ElementRecord] }>()
 const previewExpanded = ref(false)
 const ElementMediaPicker = defineAsyncComponent(() => import('./DraftReferences.vue'))
 const referencePicker = ref<{ show: (kind: 'asset', anchor: HTMLElement) => void }>()
@@ -111,7 +112,7 @@ const {
   props.projectId,
   props.elementId,
   toRef(props, 'actions'),
-  () => emit('saved'),
+  detail => emit('saved', detail),
   () => props.visible !== false,
   props.initialAsset,
   () => Boolean(props.readOnly),
@@ -294,17 +295,17 @@ async function removeSelectedImage() {
               <Switch
                 v-model="fields.isFictionalPerson"
                 class="element-fictional-switch"
-                aria-label="虚构人物"
+                aria-label="虚拟人物"
                 :disabled="using || locked || !canEdit"
               />
-              <span>{{ fields.isFictionalPerson ? '虚构人物' : '不是虚构人物' }}</span>
+              <span>虚拟人物</span>
               <TooltipProvider
                 ><Tooltip
                   ><TooltipTrigger as-child
                     ><button type="button" class="element-field-help" aria-label="人物性质说明">
                       <IconInfoCircle :size="15" /></button></TooltipTrigger
                   ><TooltipContent class="element-field-tooltip"
-                    >人物角色默认开启；动物等非人物角色请关闭。开启后，支持的模型会自动注册人物素材。</TooltipContent
+                    >默认沿用主图的虚拟人物标记。开启后，支持的模型会按人物素材引用。</TooltipContent
                   ></Tooltip
                 ></TooltipProvider
               >
@@ -429,7 +430,7 @@ async function removeSelectedImage() {
             :disabled="locked || !!using"
             @changed="propertyChanged"
           />
-          <p v-else-if="!properties.length" class="muted">暂无自定义属性</p>
+          <EmptyState v-else-if="!properties.length" compact>暂无自定义属性</EmptyState>
         </ElForm>
       </section>
     </div>

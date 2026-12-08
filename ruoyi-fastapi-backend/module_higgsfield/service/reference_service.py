@@ -37,9 +37,14 @@ class ReferenceService:
                 'allowedMediaRoles': {
                     'image': ['reference_image', 'reference_person', 'first_frame', 'last_frame'],
                     'video': ['reference_video'],
+                    'audio': ['reference_audio'],
                 }.get(row['media_type'], []),
             }
             if row['kind'] == 'asset':
+                item['allowedActions'] = ['asset:remove'] if row['can_remove'] else []
+                if row['can_edit']:
+                    item['allowedActions'].append('asset:edit')
+                item['revision'] = str(row['revision'])
                 item['assetVersionIds'] = [str(row['version_id'])]
             else:
                 selected = grouped.get(row['version_id'], [])

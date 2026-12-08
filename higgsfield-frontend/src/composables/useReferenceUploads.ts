@@ -15,8 +15,8 @@ export function useReferenceUploads(projectId: string, folder: () => string | nu
     if (!alive || disabled() || checking.value || !auth.token || !files.length) return
     const ticket = ++epoch, folderId = folder()
     error.value = ''
-    if (files.some(file => !/^(image|video)\//.test(assetUploadMime(file) || ''))) {
-      error.value = '参考素材只支持图片或视频，请重新选择文件'
+    if (files.some(file => !/^(image|video|audio)\//.test(assetUploadMime(file) || ''))) {
+      error.value = '参考素材支持图片、视频或音频，请重新选择文件'
       return
     }
     checking.value = true

@@ -5,7 +5,7 @@ import { useAssetActions } from './useAssetActions'
 
 /** 删除前重新读取素材权限和修订，复用回收站及幂等重试流程。 */
 export function useReferenceAssetDelete(projectId: string, visible: () => boolean,
-  canSelect: (row: ReferenceCandidate) => boolean, changed: () => void) {
+  canSelect: (row: ReferenceCandidate) => boolean, changed: () => void, deleted: (versionIds: string[]) => void) {
   const checking = ref(false), error = ref('')
   const actions = useAssetActions(projectId, changed, visible, 'reference-delete-confirm')
   let controller: AbortController | undefined
@@ -18,7 +18,7 @@ export function useReferenceAssetDelete(projectId: string, visible: () => boolea
       const result = await readAsset(row.id, reader.signal)
       if (reader.signal.aborted || !canSelect(row)) return
       if (!result.data.allowedActions?.includes('asset:remove')) throw new Error('当前素材没有删除权限')
-      await actions.lifecycle(result.data, false)
+      await actions.lifecycle(result.data, false, () => deleted(row.assetVersionIds))
     } catch (cause) {
       if (!reader.signal.aborted) error.value = cause instanceof Error ? cause.message : '无法读取删除权限'
     } finally { if (!reader.signal.aborted) checking.value = false }

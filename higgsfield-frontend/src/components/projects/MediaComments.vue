@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { groupCommentThreads } from '@/utils/commentThreads'
 import {
   IconDotsVertical,
@@ -320,7 +321,7 @@ async function remove(row: MediaComment) {
           <span class="sidebar-comment-empty-icon"><IconMessageCircle :size="24" /></span
           ><strong>暂无评论</strong>
         </div>
-        <p v-if="overview.rows.value.length && !discussionGroups.length" class="muted">没有匹配的讨论</p>
+        <EmptyState v-if="overview.rows.value.length && !discussionGroups.length">没有匹配的讨论</EmptyState>
         <section v-for="group in discussionGroups" :key="group.id" class="comment-discussion" :class="{ selected: selectedThreadId === group.id || parent?.threadId === group.id }" aria-label="评论讨论">
         <CommentCard :timecode="timecode"
           v-for="row in group.comments"
@@ -470,7 +471,7 @@ async function remove(row: MediaComment) {
       <p v-if="!canRead" class="muted">当前没有评论阅读权限。</p>
       <p v-if="threadLoading" role="status">正在加载讨论主题…</p>
       <p v-else-if="threadError" class="project-error" role="alert">{{ threadError }}</p>
-      <p v-else-if="!threads.length" class="muted">当前页暂无讨论主题。</p>
+      <EmptyState v-else-if="!threads.length">当前页暂无讨论主题。</EmptyState>
       <ElSelect
         :model-value="threadId"
         placeholder="选择讨论主题"
@@ -570,7 +571,7 @@ async function remove(row: MediaComment) {
             >
           </div>
         </article>
-        <p v-if="!loading && !commentsError && !rows.length" class="muted">暂无评论。</p>
+        <EmptyState v-if="!loading && !commentsError && !rows.length">暂无评论。</EmptyState>
         <ElPagination
           v-if="total > 30"
           v-model:current-page="page"

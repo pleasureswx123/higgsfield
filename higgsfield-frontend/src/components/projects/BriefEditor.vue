@@ -74,7 +74,6 @@ function outline() {
 .description-outline { margin-left:auto; }
 .description-writing-hint { color:var(--muted-foreground); font-size:12px; padding:12px 20px 0; margin:0; }
 .description-editor :deep(.tiptap) { min-height:280px; padding:16px 20px 24px; outline:none; line-height:1.85; overflow-wrap:anywhere; white-space:pre-wrap; }
-.description-editor :deep(.tiptap:focus) { box-shadow:inset 0 0 0 2px var(--ring); }
 .description-editor :deep(.tiptap p) { margin:0 0 16px; }
 .description-editor :deep(.tiptap a) { text-decoration:underline; text-underline-offset:3px; }
 .description-link { display:flex; flex-wrap:wrap; gap:8px; padding:12px; border-bottom:1px solid var(--border); }

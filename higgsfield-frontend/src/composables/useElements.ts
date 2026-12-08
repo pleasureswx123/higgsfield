@@ -33,12 +33,14 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
   let controller: AbortController | undefined
   let correctingPage = false
   const keys = new Map<string, string>()
-  async function refresh() {
+  const refresh = () => loadPage(false)
+  const reconcilePage = () => loadPage(true)
+  async function loadPage(quiet: boolean) {
     if (!alive || !active || !auth.token) return
     controller?.abort()
     const current = new AbortController()
     controller = current
-    loading.value = true
+    loading.value = !quiet
     error.value = ''
     const requestedPage = page.value
     async function correctPage(count: number) {
@@ -48,8 +50,9 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
       correctingPage = true
       page.value = lastPage
       correctingPage = false
-      rows.value = []; recycled.value = []; total.value = count
-      if (count > 0) await refresh()
+      total.value = count
+      if (!quiet || !count) { rows.value = []; recycled.value = [] }
+      if (count > 0) await loadPage(quiet)
       return true
     }
     try {
@@ -83,9 +86,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
       }
     } catch (cause) {
       if (!current.signal.aborted) {
-        rows.value = []
-        recycled.value = []
-        total.value = 0
+        if (!quiet) { rows.value = []; recycled.value = []; total.value = 0 }
         error.value = cause instanceof Error ? cause.message : '元素加载失败'
       }
     } finally {
@@ -178,6 +179,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
     editorOpen,
     editingId,
     refresh,
+    reconcilePage,
     filter,
     open,
     restore,

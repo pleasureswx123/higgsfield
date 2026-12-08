@@ -128,6 +128,45 @@ class ReferenceResolveTests(unittest.IsolatedAsyncioTestCase):
         compiled = await self.resolve(value, roles={'reference_image': ['image'], 'reference_person': ['image']})
         self.assertEqual(compiled['media'][0]['mediaRole'], 'reference_image')
 
+    async def test_asset_portrait_persists_across_reference_search_and_generation(self):
+        from module_higgsfield.entity.vo.asset_vo import AssetPortrait
+        from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
+
+        from module_higgsfield.entity.vo.element_vo import ElementCreate
+        from module_higgsfield.service.element_service import ElementService
+
+        version = self.asset['currentVersionId']
+        value = payload([ref(version=version)])
+        roles = {'reference_image': ['image'], 'reference_person': ['image']}
+        revision = self.asset['revision']
+        for marked in (True, False):
+            async with self.sessions() as db:
+                result, _ = await AssetLifecycleService.mutate(db, self.owner, int(self.asset['id']), 'portrait',
+                    AssetPortrait(revision=revision, isFictionalPerson=marked), str(uuid4()))
+                revision = result['data']['revision']
+                if marked:
+                    element, _ = await ElementService.create(db, self.owner, ElementCreate(
+                        projectId=self.project_id, name='人物', alias='linked_portrait', category='prop',
+                        media=[{'assetVersionId': version, 'ordinal': 0, 'isPrimary': True}],
+                    ), str(uuid4()))
+                    element_id = int(element['data']['element']['id'])
+                linked = await ElementService.detail(db, self.owner, element_id)
+                self.assertEqual(linked['currentRevision']['isFictionalPerson'], marked)
+                self.assertEqual(linked['element']['category'], 'character')
+            rows = await references.ReferenceTests.search(self, kind='asset')
+            self.assertEqual(rows.rows[0]['isFictionalPerson'], marked)
+            compiled = await self.resolve(value, roles)
+            self.assertEqual(compiled['media'][0]['mediaRole'], 'reference_person' if marked else 'reference_image')
+            self.assertEqual(compiled['referenceOrdinals'], {'1': [0]})
+            if marked:
+                async with self.sessions() as db:
+                    compiled_image = await ReferenceCompileService.resolve(
+                        db, self.owner, int(self.project_id), value, {'reference_image': ['image']}, image_generation=True,
+                    )
+                    self.assertEqual(compiled_image['media'][0]['mediaRole'], 'reference_image')
+                with self.assertRaises(ServiceWarning):
+                    await self.resolve(value)
+
     async def test_virtual_frame_keeps_role_and_uses_model_registration_capability(self):
         for role in ('first_frame', 'last_frame'):
             value = self.input(mediaRole=role)

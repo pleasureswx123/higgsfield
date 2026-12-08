@@ -41,6 +41,7 @@ class OutputDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await outputs.GeneratedOutputTests.asyncSetUp(self)
         async with self.engine.begin() as conn:
+            await migrate_connection(conn, '20261203_99_generation_circuit.py')
             await migrate_connection(conn, '20261027_35_provider_calls.py')
             await migrate_connection(conn, '20261204_104_reference_preparation.py')
             await migrate_connection(conn, '20261027_17_credentials.py')

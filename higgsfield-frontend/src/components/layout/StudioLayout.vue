@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { ref, useTemplateRef, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet'
@@ -103,7 +104,7 @@ async function signOut() {
           </SidebarMenu>
           <span v-if="sidebarProjects.loading.value && !sidebarProjects.projects.value.length" class="sidebar-project-hint" role="status">加载中…</span>
           <Button v-else-if="sidebarProjects.error.value" variant="ghost" class="sidebar-project-hint" @click="sidebarProjects.load">加载失败，重试</Button>
-          <span v-else-if="!sidebarProjects.projects.value.length" class="sidebar-project-hint">暂无可显示的项目</span>
+          <EmptyState v-else-if="!sidebarProjects.projects.value.length" compact>暂无可显示的项目</EmptyState>
           <span v-if="projectOrder.saving.value" class="sidebar-project-hint" role="status">正在保存顺序…</span>
           <div v-else-if="projectOrder.error.value" class="sidebar-project-hint" role="alert">{{ projectOrder.error.value }}<Button v-if="projectOrder.locked.orderLocked" variant="ghost" @click="projectOrder.save">重试保存顺序</Button></div>
         </nav>

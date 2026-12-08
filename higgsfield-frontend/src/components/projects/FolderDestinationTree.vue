@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, watch, ref, nextTick, onBeforeUnmount } from 'vue'
 import 'element-plus/theme-chalk/el-tree.css'
 import { ElTree, ElInput } from 'element-plus'
@@ -62,7 +63,8 @@ const treeProps = { label: 'name', children: 'children', isLeaf: 'leaf', disable
       <ElTree ref="tree" v-show="!searching" :key="treeKey" :props="treeProps" node-key="id" lazy :load="loadBranch" :default-expanded-keys="expanded" :current-node-key="selected" highlight-current :expand-on-click-node="false" @node-click="selectNode">
         <template #default="{ data }"><span class="destination-node" :class="{ unavailable: data.disabled }"><FolderIcon :size="18" /><span>{{ data.name }}</span><small v-if="data.disabled">不能移入自身或子目录</small></span></template>
       </ElTree>
-      <ElTree ref="searchTree" v-if="searching" :data="results" :props="treeProps" node-key="id" default-expand-all :current-node-key="selected" highlight-current :expand-on-click-node="false" empty-text="没有匹配目录" @node-click="selectNode">
+      <ElTree ref="searchTree" v-if="searching" :data="results" :props="treeProps" node-key="id" default-expand-all :current-node-key="selected" highlight-current :expand-on-click-node="false" @node-click="selectNode">
+        <template #empty><EmptyState compact>没有匹配目录</EmptyState></template>
         <template #default="{ data }"><span class="destination-node" :class="{ unavailable: data.disabled }"><FolderIcon :size="18" /><span>{{ data.name }}</span><small v-if="data.disabled">不可选择</small></span></template>
       </ElTree>
     </div>

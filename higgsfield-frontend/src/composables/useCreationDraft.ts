@@ -435,7 +435,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     }
     if (!intent) {
       if (!hasContent(body.value)) {
-        notice.value = '请先填写提示词，空白提示词不会保存。'
+        if (automatic !== true) notice.value = '请先填写提示词，空白提示词不会保存。'
         return
       }
       if (!(await formRef.value?.validate().catch(() => false))) {
@@ -488,7 +488,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       }
       intent = undefined
       uncertain.value = false
-      notice.value = '创作参数已保存。'
+      if (automatic !== true) notice.value = '创作参数已保存。'
       await loadDrafts()
     } catch (cause) {
       if (alive && session === epoch) {

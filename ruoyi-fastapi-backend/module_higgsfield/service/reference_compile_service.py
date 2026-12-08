@@ -55,11 +55,12 @@ class ReferenceCompileService:
         }
 
     @classmethod
-    async def resolve(cls, db, user, project_id, payload, role_media_types):
+    async def resolve(cls, db, user, project_id, payload, role_media_types, *, image_generation=False):
         """调用方传入已发布模型角色/媒体类型表，并在同一短事务保存快照；本方法不提交事务。"""
         await WorkspaceService.authorize(db, user, project_id, 'generation:create', write=True)
         space = await FolderDao.space(db, project_id)
         snapshots, revisions, fictional = {}, {}, {}
+        portrait_versions = set()
         for item in payload.references:
             if item.asset_version_id not in snapshots:
                 version = await AssetDao.version(db, int(item.asset_version_id))
@@ -77,6 +78,8 @@ class ReferenceCompileService:
                     cls.fail('REFERENCE_UNAVAILABLE', '引用媒体不属于当前项目或已不可用')
                 for permission in ('asset:read', 'asset:reference'):
                     await WorkspaceService.authorize(db, user, project_id, permission, owner_id=asset.create_user_id)
+                if asset.is_fictional_person:
+                    portrait_versions.add(item.asset_version_id)
                 snapshots[item.asset_version_id] = {
                     'assetId': str(asset.asset_id),
                     'fileId': str(file.file_id),
@@ -88,6 +91,10 @@ class ReferenceCompileService:
                     'height': file.height,
                     'seconds': str(file.seconds) if file.seconds is not None else None,
                 }
+            if (not item.element_revision_id and item.asset_version_id in portrait_versions
+                    and 'image' not in role_media_types.get('reference_person', ())
+                    and not (image_generation and item.media_role == 'reference_image')):
+                cls.fail('REFERENCE_ROLE_UNSUPPORTED', '当前模型不支持虚拟人物引用，请切换模型或取消素材的人物标记')
             if snapshots[item.asset_version_id]['mediaType'] not in role_media_types.get(item.media_role, ()):
                 cls.fail('REFERENCE_ROLE_UNSUPPORTED', '模型能力未开放此媒体角色或媒体类型不匹配')
             if item.element_revision_id:
@@ -109,13 +116,14 @@ class ReferenceCompileService:
                     cls.fail('REFERENCE_REVISION_MISMATCH', '所选素材版本不属于指定元素修订')
         # 以固定修订为准，旧客户端和已保存草稿也不能漏掉人物注册；不修改原输入。
         normalized = [item.model_copy(update={'media_role': 'reference_person'})
-            if item.media_role == 'reference_image' and fictional.get(item.element_revision_id)
+            if item.media_role == 'reference_image' and (fictional.get(item.element_revision_id) or (not item.element_revision_id and item.asset_version_id in portrait_versions))
             and 'image' in role_media_types.get('reference_person', ()) else item
             for item in payload.references]
         compiled = cls.compile(payload.model_copy(update={'references': normalized}), snapshots)
         if 'image' in role_media_types.get('reference_person', ()):
             # 首尾帧保留构图用途；从已授权的元素修订单独确定其素材库身份。
             for source in compiled['sources']:
-                if source['mediaRole'] in ('first_frame', 'last_frame') and fictional.get(source.get('elementRevisionId')):
+                if source['mediaRole'] in ('first_frame', 'last_frame') and (fictional.get(source.get('elementRevisionId'))
+                        or (not source.get('elementRevisionId') and source['assetVersionId'] in portrait_versions)):
                     compiled['media'][source['compiledOrdinal']]['virtualPortrait'] = True
         return compiled

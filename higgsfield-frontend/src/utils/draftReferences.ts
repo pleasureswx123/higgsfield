@@ -27,12 +27,15 @@ export function compatibleReferenceRoles(
     first_frame: 'image',
     last_frame: 'image',
     reference_video: 'video',
+    reference_audio: 'audio',
   }
   const roles = candidate.allowedMediaRoles.filter((role) => {
     if (!model) return true
     const rule = model.referenceRules.roles[role]
     return Boolean(rule && rule.maxCount > 0 && rule.mediaTypes.includes(mediaTypes[role] || ''))
   })
+  if (candidate.kind === 'asset' && candidate.isFictionalPerson)
+    return roles.filter(role => role === (model?.kind === 'image' && !roles.includes('reference_person') ? 'reference_image' : 'reference_person'))
   // 人物性质随元素固定修订返回，两个引用入口共用默认选择策略。
   if (
     candidate.kind === 'element' &&

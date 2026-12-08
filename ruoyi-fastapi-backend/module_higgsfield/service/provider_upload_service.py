@@ -96,7 +96,7 @@ class ProviderUploadService:
                 or media.get('sha256') != file.sha256
                 or media.get('byteSize') != str(file.byte_size)
                 or media.get('mimeType') != file.mime_type
-                or media.get('mediaType') not in {'image', 'video'}
+                or media.get('mediaType') not in {'image', 'video', 'audio'}
             ):
                 WorkspaceService.conflict('UPLOAD_SOURCE_INVALID', '上传源不属于固定引用或文件身份已变化')
             job, now, account, version, config = await ProviderJobBindingService.require(db, lease, job)
@@ -107,7 +107,6 @@ class ProviderUploadService:
                     WorkspaceService.conflict('ASSET_RENEWAL_EXHAUSTED', '人物素材刷新后再次明确失效，已停止自动重新注册')
                 registered = await ProviderUploadDao.registration(
                     db, asset_version_id, account.account_id, version.credential_version_id, registration_project,
-                    rendition=padded_upload[0] if padded_upload else None,
                 )
                 if registered:
                     call = await ProviderCallDao.get(db, registered.provider_call_id)

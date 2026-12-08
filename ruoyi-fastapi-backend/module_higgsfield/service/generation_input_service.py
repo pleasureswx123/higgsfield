@@ -129,6 +129,7 @@ class GenerationInputService:
             project_id,
             payload,
             {name: rule.media_types for name, rule in capabilities.reference_rules.roles.items()},
+            image_generation=payload.kind == 'image',
         )
         ModelCapabilityService.references(capabilities, compiled)
         if payload.kind == 'video' and not final:

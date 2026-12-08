@@ -30,7 +30,7 @@ from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.video_reference_adaptation import video_lengths
 from module_higgsfield.service.video_reference_padding import (
-    check_image_roles,
+    check_audio_inputs, check_image_roles,
     requires_copy,
     upload_policy,
 )
@@ -91,6 +91,7 @@ class ReferencePreparationService:
                 project,
                 payload,
                 {name: rule.media_types for name, rule in cap.reference_rules.roles.items()},
+                image_generation=image,
             )
             ModelCapabilityService.references(cap, compiled, require_complete=False)
             media = compiled['media']
@@ -99,11 +100,15 @@ class ReferencePreparationService:
             if image:
                 validate_image_references(media, temporary_upload=True)
             else:
+                check_audio_inputs(media, payload.task_type)
                 check_image_roles(alias, media, cap.reference_rules)
                 if alias == 'mm-eva-sd-2.5' or (
                     alias == 'mm-nova-sd-2.5' and 'last_frame' in cap.reference_rules.roles
                 ):
                     lengths = video_lengths(media, payload.task_type)
+            for item in media:
+                if item['mediaType'] == 'audio':
+                    requires_copy(item, policy)
             keys = {item['fileId']: (await AssetDao.file(db, int(item['fileId']))).storage_key for item in media}
             credential = await CredentialDao.version(db, int(route['credentialVersionId']))
             crypto = CredentialCryptoService()
@@ -131,7 +136,7 @@ class ReferencePreparationService:
                     padded = await asyncio.to_thread(
                         cached_video, storage, key, item, lengths[item['ordinal']], tail, policy
                     )
-                elif (
+                elif item['mediaType'] == 'image' and (
                     requires_copy(item, policy)
                     or policy.image_dimensions
                     and not (item.get('width') and item.get('height'))
@@ -195,7 +200,7 @@ class ReferencePreparationService:
             await ProviderUploadDao.lock_scope(db, *scope)
             now = await JobLeaseDao.now(db)
             if site:
-                old = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
+                old = await ProviderUploadDao.registration(db, *scope, site)
                 if old:
                     call = await ProviderCallDao.get(db, old.provider_call_id)
                     if call.response_metadata['assetRegistrations'][site]['state'] != 'invalid':
@@ -307,6 +312,14 @@ class ReferencePreparationService:
         await db.commit()
         transport.evidence_writer = None
         group = await transport.virtual_asset_group(site)
+        scope = (upload.asset_version_id, owner['account_id'], owner['credential_version_id'])
+        await ProviderUploadDao.lock_scope(db, *scope)
+        prior = await ProviderUploadDao.registration(db, *scope, site)
+        if prior:
+            prior_call = await ProviderCallDao.locked(db, prior.provider_call_id)
+            if prior_call.response_metadata['assetRegistrations'][site]['state'] != 'invalid':
+                await db.commit()
+                return
         call = await ProviderCallDao.locked(db, upload.provider_call_id)
         registry = dict(call.response_metadata.get('assetRegistrations', {}))
         if registry.get(site, {}).get('state') in {'registered', 'registering'}:

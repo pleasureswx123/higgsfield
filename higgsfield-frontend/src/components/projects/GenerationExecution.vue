@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import ReferenceThumbnail from './ReferenceThumbnail.vue'
 import type { GenerationOutput, GenerationSnapshot } from '@/api/generations'
 import { formatProjectDate } from '@/utils/projects'
@@ -83,7 +84,7 @@ function time(value: string | null) {
       </table>
     </details>
     <h3>供应商调用</h3>
-    <p v-if="!execution.calls.length" class="muted">暂无供应商调用，尚无 HTTP 状态和响应内容。</p>
+    <EmptyState v-if="!execution.calls.length" compact>暂无供应商调用，尚无 HTTP 状态和响应内容。</EmptyState>
     <component v-for="(group, groupIndex) in [mainCalls, polls]" :key="groupIndex" :is="groupIndex ? 'details' : 'div'" v-show="group.length" :class="groupIndex ? 'fold polls' : 'calls'">
       <summary v-if="groupIndex">状态查询 <span>{{ execution.pollSummary?.count ?? group.length }} 次<template v-if="execution.pollSummary?.resultWaitMs != null"> · 首次查询至取得结果约 {{ duration(execution.pollSummary.resultWaitMs) }}</template></span></summary>
     <p v-if="groupIndex && execution.pollSummary" class="muted poll-note"><template v-if="execution.pollSummary.firstQueryAt && execution.pollSummary.resultAt">首次查询 {{ time(execution.pollSummary.firstQueryAt) }}，取得结果 {{ time(execution.pollSummary.resultAt) }}，含查询间隔。</template><template v-if="execution.pollSummary.requestMs != null">查询接口累计耗时 {{ duration(execution.pollSummary.requestMs) }}。</template><template v-if="group.length < execution.pollSummary.count">以下展示其中 {{ group.length }} 次调用。</template></p>

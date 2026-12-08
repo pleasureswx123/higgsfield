@@ -13,7 +13,7 @@ from time import perf_counter
 
 import httpx
 
-from module_higgsfield.service.storage_io_service import open_source
+from module_higgsfield.service.storage_io_service import file_operation, open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.output_range_download import download_ranges, range_facts, strong_etag
 
@@ -54,7 +54,7 @@ class OutputDownloadService:
             raise ValueError('回环下载只允许本地测试存储和开发环境')
         self.storage, self.policy = storage, policy
 
-    async def target(self, source_url: str) -> tuple[httpx.URL, str, str]:
+    async def target(self, source_url: str) -> tuple[list[httpx.URL], str, str]:
         parsed = urlsplit(source_url)
         if (
             not parsed.hostname
@@ -78,10 +78,10 @@ class OutputDownloadService:
         if not ips or any(not (ip.is_global or (self.policy.local_test and ip.is_loopback)) for ip in ips):
             raise ValueError('媒体下载DNS解析到了未授权网络')
         # 连接到已经检查的IP，保留Host及TLS主机名校验，防止第二次DNS解析换到内网。
-        address = sorted(ips, key=lambda ip: (ip.version, str(ip)))[0]
-        target = httpx.URL(source_url).copy_with(host=str(address))
+        url = httpx.URL(source_url)
+        targets = [url.copy_with(host=str(ip)) for ip in sorted(ips, key=lambda ip: (ip.version, str(ip)))]
         host = parsed.hostname + (f':{port}' if parsed.port else '')
-        return target, host, parsed.hostname
+        return targets, host, parsed.hostname
 
     async def _download(self, source_url: str, *, kind: str, key: str, created: list[str], progress=None) -> dict:
         if kind not in {'image', 'video'}:
@@ -99,20 +99,35 @@ class OutputDownloadService:
 
         async with asyncio.timeout(self.policy.timeout_seconds):
             await report(0, None, force=True)
-            target, host, tls_name = await self.target(source_url)
+            targets, host, tls_name = await self.target(source_url)
             metrics['dnsSeconds'] = round(perf_counter() - started, 3)
             size, total = 0, None
             maximum = min(self.policy.max_bytes, self.storage.policy.max_bytes)
             # 直接使用传输对象，避免客户端INFO日志打印带签名的请求URL。
             async with httpx.AsyncHTTPTransport(retries=0, trust_env=False) as transport:
-                def request(headers=None):
-                    return httpx.Request('GET', target,
-                        headers={'Host': host, 'Accept-Encoding': 'identity', **(headers or {})},
-                        extensions={'sni_hostname': tls_name,
-                                    'timeout': {'connect': 10, 'read': 30, 'write': 30, 'pool': 10}})
+                preferred = 0
+
+                async def send(headers=None, *, attempts=3):
+                    nonlocal preferred
+                    for attempt in range(attempts):
+                        index = preferred
+                        request = httpx.Request('GET', targets[index],
+                            headers={'Host': host, 'Accept-Encoding': 'identity', **(headers or {})},
+                            extensions={'sni_hostname': tls_name,
+                                        'timeout': {'connect': 10, 'read': 30, 'write': 30, 'pool': 10}})
+                        metrics['requests'] += 1
+                        try:
+                            response = await transport.handle_async_request(request)
+                        except (httpx.ConnectTimeout, httpx.ConnectError):
+                            preferred = (index + 1) % len(targets)
+                            if attempt + 1 == attempts:
+                                raise
+                            await asyncio.sleep(0.25 * (attempt + 1))
+                            continue
+                        preferred = index
+                        return response
                 probe = kind == 'video' and self.policy.range_concurrency > 1
-                metrics['requests'] += 1
-                response = await transport.handle_async_request(request({'Range': 'bytes=0-0'} if probe else None))
+                response = await send({'Range': 'bytes=0-0'} if probe else None)
                 metrics['firstByteSeconds'] = round(perf_counter() - started, 3)
                 try:
                     ranged = False
@@ -124,8 +139,7 @@ class OutputDownloadService:
                         ranged = etag is not None and total >= 1_048_576
                         await response.aclose()
                         if not ranged:
-                            metrics['requests'] += 1
-                            response = await transport.handle_async_request(request())
+                            response = await send()
                     if (
                         (not ranged and response.status_code != HTTP_OK)
                         or response.headers.get('content-encoding', 'identity').lower() != 'identity'
@@ -141,7 +155,7 @@ class OutputDownloadService:
                         await report(0, total, force=True)
                         if ranged:
                             metrics['connections'] = self.policy.range_concurrency
-                            await download_ranges(transport, request, handle, total, etag,
+                            await download_ranges(send, handle, total, etag,
                                                   self.policy.range_concurrency, report, metrics)
                             size = total
                         else:
@@ -149,13 +163,13 @@ class OutputDownloadService:
                                 size += len(chunk)
                                 if size > maximum:
                                     raise ValueError('媒体下载超过允许大小')
-                                await asyncio.to_thread(handle.write, chunk)
+                                await file_operation(handle.write, chunk)
                                 metrics['receivedBytes'] += len(chunk)
                                 await report(size, total)
                             if total is not None and size != total:
                                 raise ValueError('下载文件长度不完整')
-                        await asyncio.to_thread(handle.flush)
-                        await asyncio.to_thread(os.fsync, handle.fileno())
+                        await file_operation(handle.flush)
+                        await file_operation(os.fsync, handle.fileno())
                         await report(size, total, 'verifying', True)
                         def checksum():
                             handle.seek(0)
@@ -163,8 +177,8 @@ class OutputDownloadService:
                             while chunk := handle.read(CHUNK_BYTES):
                                 digest.update(chunk)
                             return digest.hexdigest()
-                        digest = await asyncio.to_thread(checksum)
-                        metadata = await asyncio.to_thread(self.storage.verify_media, handle)
+                        digest = await file_operation(checksum)
+                        metadata = await file_operation(self.storage.verify_media, handle)
                         if not metadata['mime_type'].startswith(kind + '/'):
                             raise ValueError('下载媒体实际类型与输出类型不一致')
                         await report(size, total, 'complete', True)
@@ -184,7 +198,7 @@ class OutputDownloadService:
             return await self._download(source_url, kind=kind, key=key, created=created, progress=record)
         except BaseException as error:
             if latest and progress is not None and isinstance(error, Exception):
-                code = ('timeout' if isinstance(error, TimeoutError) else
+                code = ('timeout' if isinstance(error, (TimeoutError, httpx.TimeoutException)) else
                         'network' if isinstance(error, httpx.TransportError) else
                         'invalid_response' if isinstance(error, ValueError) else 'storage_or_state')
                 try:

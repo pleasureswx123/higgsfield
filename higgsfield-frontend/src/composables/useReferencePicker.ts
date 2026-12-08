@@ -13,7 +13,7 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
     total = ref(0),
     loading = ref(false),
     error = ref('')
-  const mediaType = ref<'' | 'image' | 'video'>('')
+  const mediaType = ref<'' | 'image' | 'video' | 'audio'>('')
   const category = ref<'' | 'character' | 'scene' | 'prop' | 'other'>('')
   const source = ref<'' | 'uploaded' | 'generated'>('')
   const recent = ref(false)
@@ -22,18 +22,29 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
   let sequence = 0,
     alive = true, active = true,
     controller: AbortController | null = null
-  async function load() {
+  function loadMore() {
+    if (!loading.value && page.value * 12 < total.value) return load(true)
+  }
+  async function load(append = false) {
     controller?.abort()
     const ticket = ++sequence
-    rows.value = []; total.value = 0; error.value = ''; loading.value = false
+    if (!append) { rows.value = []; total.value = 0 }
+    error.value = ''; loading.value = false
     if (!alive || !active || !open.value || !auth.token || disabled()) return
     controller = new AbortController()
     const signal = controller.signal
+    const requestedPage = append ? page.value + 1 : page.value
     loading.value = true
     error.value = ''
+    function accept(items: ReferenceCandidate[], count: number) {
+      const previous = new Set(rows.value.map(item => item.kind + ':' + item.id))
+      rows.value = append ? [...rows.value, ...items.filter(item => !previous.has(item.kind + ':' + item.id))] : items
+      page.value = requestedPage
+      total.value = items.length ? count : Math.min(count, requestedPage * 12)
+    }
     try {
       if (kind.value === 'element' && elementScope.value === 'mine') {
-        const result = await listElements(undefined, { scope: 'mine', mineFilter: 'created', q: q.value, category: category.value || undefined, pageNum: page.value, pageSize: 12 }, signal)
+        const result = await listElements(undefined, { scope: 'mine', mineFilter: 'created', q: q.value, category: category.value || undefined, pageNum: requestedPage, pageSize: 12 }, signal)
         const candidates = await Promise.all(result.rows.map(async item => {
           const detail = await readElement(item.id, signal)
           const media = detail.data.currentRevision.media
@@ -48,19 +59,17 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
             allowedMediaRoles: available?.allowedMediaRoles || [], byteSize: available?.byteSize }
         }))
         if (!alive || ticket !== sequence) return
-        rows.value = candidates; total.value = result.total
+        accept(candidates, result.total)
         return
       }
       const result = await searchReferences(
-        { projectId: projectId(), q: q.value, kind: kind.value || undefined, pageNum: page.value, pageSize: 12, mediaType: mediaType.value || undefined, category: kind.value === 'element' ? category.value || undefined : undefined, source: kind.value === 'element' ? undefined : source.value || undefined, recent: recent.value, sort: sort.value, includeEmptyElements: kind.value === 'element', elementScope: elementScope.value === 'folder' ? 'folder' : 'project', folderId: elementScope.value === 'folder' ? folderId() || undefined : undefined },
+        { projectId: projectId(), q: q.value, kind: kind.value || undefined, pageNum: requestedPage, pageSize: 12, mediaType: mediaType.value || undefined, category: kind.value === 'element' ? category.value || undefined : undefined, source: kind.value === 'element' ? undefined : source.value || undefined, recent: recent.value, sort: sort.value, includeEmptyElements: kind.value === 'element', elementScope: elementScope.value === 'folder' ? 'folder' : 'project', folderId: elementScope.value === 'folder' ? folderId() || undefined : undefined },
         controller.signal,
       )
       if (!alive || ticket !== sequence) return
-      rows.value = result.rows
-      total.value = result.total
+      accept(result.rows, result.total)
     } catch (cause) {
       if (alive && ticket === sequence) {
-        rows.value = []
         error.value = cause instanceof Error ? cause.message : '读取素材失败'
       }
     } finally {
@@ -96,8 +105,8 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
   })
   /** 加入操作只接受当前可见查询返回的同一候选对象。 */
   function canSelect(row: ReferenceCandidate) {
-    return alive && active && open.value && !loading.value && !!auth.token && !disabled() &&
+    return alive && active && open.value && !!auth.token && !disabled() &&
       (row.projectId === projectId() || (kind.value === 'element' && elementScope.value === 'mine')) && rows.value.includes(row)
   }
-  return { elementScope, mediaType, category, source, recent, sort, open, q, kind, rows, page, total, loading, error, load, search, show, close, canSelect, contextRevision }
+  return { elementScope, mediaType, category, source, recent, sort, open, q, kind, rows, page, total, loading, error, load, loadMore, search, show, close, canSelect, contextRevision }
 }

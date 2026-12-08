@@ -140,6 +140,14 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                 WorkspaceService.conflict('UPLOAD_STAGE_INVALID', '只能在准备阶段注册或刷新人物素材')
             _, _, _, version, config = await ProviderJobBindingService.require(db, context.lease, job)
             transport = ProviderHttpService.from_versions(config, version, crypto=self.credentials)
+            upload = await ProviderUploadDao.get(db, upload_id)
+            scope = (upload.asset_version_id, upload.account_id, upload.credential_version_id)
+            await ProviderUploadDao.lock_scope(db, *scope)
+            prior = await ProviderUploadDao.registration(db, *scope, project)
+            if prior and prior.provider_upload_id != upload_id:
+                prior_call = await ProviderCallDao.locked(db, prior.provider_call_id)
+                if prior_call.response_metadata['assetRegistrations'][project]['state'] != 'invalid':
+                    upload_id = prior.provider_upload_id
             upload = await ProviderUploadDao.locked(db, upload_id)
             call = await ProviderCallDao.locked(db, upload.provider_call_id)
             registry = dict(call.response_metadata.get('assetRegistrations', {}))

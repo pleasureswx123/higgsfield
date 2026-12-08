@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { ElSelect, ElOption, ElPagination, ElDialog } from 'element-plus'
 import Button from '@/components/ui/Button.vue'
 import { useFavorites } from '@/composables/useFavorites'
@@ -44,9 +45,7 @@ const kinds = { element: '元素', asset: '素材', output: '作品' }
           }}</Button>
         </div>
       </article>
-      <p v-if="!rows.length && !error" class="muted">
-        暂无收藏，可在元素详情、素材卡片或生成作品中添加。
-      </p>
+      <EmptyState v-if="!rows.length && !error">暂无收藏，可在元素详情、素材卡片或生成作品中添加。</EmptyState>
     </div>
     <ElPagination
       v-if="total > 30"

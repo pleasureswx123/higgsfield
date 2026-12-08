@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { onMounted } from 'vue'
 import type { Candidate } from '@/api/projectWorkspace'
 import { ElSelect, ElOption } from 'element-plus'
@@ -24,7 +25,8 @@ function select(id: string) {
       <span v-if="item.alreadyMember" class="person-status">已加入</span>
     </ElOption>
     <template #empty>
-      <p class="person-empty" role="status">{{ loading ? '正在加载人员…' : error || (keyword.trim() ? '没有匹配的人员' : '暂无有效的制作平台使用者') }}</p>
+      <p v-if="loading || error" class="person-empty" role="status">{{ loading ? '正在加载人员…' : error }}</p>
+      <EmptyState v-else compact>{{ keyword.trim() ? '没有匹配的人员' : '暂无有效的制作平台使用者' }}</EmptyState>
     </template>
     <template v-if="hasNext || error" #footer>
       <button type="button" class="person-more" :disabled="loading" @click="load(!error)">{{ error ? '重新加载' : loading ? '加载中…' : '加载更多人员' }}</button>

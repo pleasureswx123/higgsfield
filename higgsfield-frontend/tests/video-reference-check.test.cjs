@@ -36,7 +36,7 @@ test('选择图片立即拦截，切换模型后丢弃旧结果，失败可重�
   checks[2]({ data: { issues: [], adapted: ['分镜.png'] } })
   await tick()
   assert.equal(state.block.value, '')
-  assert.match(state.notice.value, /自动适配的副本，原素材保留/)
+  assert.equal(state.error.value, '')
   input.value = undefined
-  assert.equal(state.notice.value, '')
+  assert.equal(state.checking.value, false)
 })

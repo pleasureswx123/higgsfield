@@ -45,6 +45,8 @@ class ImageResultTests(unittest.IsolatedAsyncioTestCase):
         self.migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.migration)
         await self.migrate('upgrade')
+        from tests.migration_fixture import apply_migrations
+        await apply_migrations(self.engine, '20261208_106_asset_portrait.py')
         async with self.sessions() as db:
             # 公共发送夹具使用视频契约，本组显式建立图片发送事实。
             await db.execute(text("UPDATE hf_creation_job SET kind='image'"))

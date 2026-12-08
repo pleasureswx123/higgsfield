@@ -241,9 +241,29 @@ class ElementService:
             element.work_status = STATUS_CODES[status]
 
     @classmethod
+    async def sync_primary_asset(cls, db, user, project_id, revision):
+        media = await ElementDao.revision_media(db, revision.revision_id)
+        primary = next((item for item in media if item.is_primary == 'Y'), None)
+        if primary is None:
+            return None
+        sources = await ElementDao.media_sources(db, [primary.asset_version_id])
+        if not sources:
+            return None
+        asset = sources[0][1]
+        if asset.media_type != 'image' or asset.del_flag != '0':
+            return None
+        linked = []
+        if asset.is_fictional_person != revision.is_fictional_person:
+            await WorkspaceService.authorize(db, user, project_id, 'asset:edit', owner_id=asset.create_user_id)
+            asset.is_fictional_person = revision.is_fictional_person
+            asset.revision += 1
+            asset.update_by, asset.update_time = user.user.user_name, TimezoneUtil.utc_now()
+            linked = await ElementContentService.sync_primary_portrait(db, user, project_id, asset, asset.update_time)
+        return {'id': str(asset.asset_id), 'revision': str(asset.revision), 'isFictionalPerson': asset.is_fictional_person, 'linkedElements': linked}
+
+    @classmethod
     async def create_in_transaction(cls, db, user, payload):
         """调用方须先授权并持有项目写锁；本方法不提交事务。"""
-        payload = payload.model_copy(update={'is_fictional_person': payload.category == 'character' and payload.is_fictional_person is not False})
         project_id = int(payload.project_id)
         space = await FolderDao.space(db, project_id, lock=True)
         if await ElementDao.alias_exists(db, space.space_id, payload.alias):
@@ -253,6 +273,13 @@ class ElementService:
         )
         await cls.validate_fields(db, user, project_id, payload)
         snapshots = await ElementContentService.validate(db, user, project_id, space.space_id, payload)
+        portrait = payload.is_fictional_person
+        if portrait is None:
+            primary = next((item for item in payload.media if item.is_primary), None)
+            sources = await ElementDao.media_sources(db, [int(primary.asset_version_id)]) if primary else []
+            portrait = bool(sources and sources[0][1].is_fictional_person)
+        if portrait:
+            payload = payload.model_copy(update={'category': 'character', 'is_fictional_person': True})
         element = await ElementDao.add(
             db,
             HfElement,
@@ -268,6 +295,7 @@ class ElementService:
         revision = await ElementContentService.append(db, user, element, payload, snapshots, payload.label)
         await cls.set_status(db, user, element, payload.work_status)
         result = {
+            'primaryAssetPortrait': await cls.sync_primary_asset(db, user, project_id, revision),
             'element': cls.result(element, project_id),
             'currentRevision': await ElementContentService.result(db, revision),
         }
@@ -364,9 +392,10 @@ class ElementService:
             element.revision += 1
             element.update_by, element.update_time = user.user.user_name, TimezoneUtil.utc_now()
             await db.flush()
+            portrait = await cls.sync_primary_asset(db, user, project.project_id, revision) if action in ('save', 'revisions') or (action == 'patch' and 'category' in data) else None
             result = cls.result(element, project.project_id)
             if action == 'save':
-                result = {'element': result, 'currentRevision': await ElementContentService.result(db, revision)}
+                result = {'element': result, 'primaryAssetPortrait': portrait, 'currentRevision': await ElementContentService.result(db, revision)}
             elif action == 'revisions':
                 result = await ElementContentService.result(db, revision)
             return await WriteService.finish(db, user, path, key, data, result, 'element', element_id, method)

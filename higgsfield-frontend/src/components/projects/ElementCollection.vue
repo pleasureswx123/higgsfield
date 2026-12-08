@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import ElementDescriptionCell from './ElementDescriptionCell.vue'
 import ElementAliasCell from './ElementAliasCell.vue'
 import ElementCategoryCell from './ElementCategoryCell.vue'
@@ -107,7 +108,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
               </DropdownMenu>
             </TableCell>
           </TableRow>
-          <TableRow v-if="!rows.length"><TableCell :colspan="textColumns.length + 3" class="element-table-empty">暂无匹配的元素</TableCell></TableRow>
+          <TableRow v-if="!rows.length"><TableCell :colspan="textColumns.length + 3" class="element-table-empty"><EmptyState>暂无匹配的元素</EmptyState></TableCell></TableRow>
         </TableBody>
       </Table>
     </TooltipProvider>
@@ -132,7 +133,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
             >{{ categoryNames[element.category] }} · {{ element.label || '无标签' }}</span
           >
         </button></div>
-        <p v-if="!column.rows.length" class="muted">当前页无此状态元素</p>
+        <EmptyState v-if="!column.rows.length" compact>当前页无此状态元素</EmptyState>
       </section>
     </div></template
   >
@@ -151,7 +152,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
         ><span>{{ statusNames[element.workStatus] }}</span>
       </div>
     </button></div>
-    <p v-if="!rows.length" class="muted">暂无匹配的元素。</p>
+    <EmptyState v-if="!rows.length">暂无匹配的元素。</EmptyState>
   </div>
 </template>
 

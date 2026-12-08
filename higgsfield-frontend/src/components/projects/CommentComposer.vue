@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref, nextTick, onMounted } from 'vue'
 import {
   IconMoodSmile,
@@ -96,7 +97,7 @@ function selectMember(name: string) {
         @click="selectMember(member.displayName)"
       >
         @{{ member.displayName }}</button
-      ><span v-if="!matches.length">没有匹配的项目成员</span>
+      ><EmptyState v-if="!matches.length" compact>没有匹配的项目成员</EmptyState>
     </div>
     <div class="comment-compose-box" :class="{ 'has-mark': markColor, 'has-time': video && timestamp }">
       <div class="compose-input-row">

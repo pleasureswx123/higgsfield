@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { EditorContent } from '@tiptap/vue-3'
 import { ElPopover, ElPagination } from 'element-plus'
@@ -106,8 +107,9 @@ defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
           @mousedown.prevent
           @click="select(index)"
         >
+          <span v-if="row.candidate.allowedMediaRoles.includes('reference_audio')" aria-hidden="true">♫</span>
           <ReferenceThumbnail
-            v-if="row.candidate.assetVersionIds.length"
+            v-else-if="row.candidate.assetVersionIds.length"
             :version-id="row.candidate.primaryAssetVersionId || row.candidate.assetVersionIds[0]!"
             passive
             allow-original
@@ -119,9 +121,7 @@ defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
           <IconCheck v-if="row.selected" :size="16" class="mention-check" aria-label="已在提示词中引用" />
         </button>
       </div>
-      <p v-if="!rows.length && !picker.loading.value && !picker.error.value" role="status">
-        没有匹配的项目元素，可使用下方 @ 浏览或创建。
-      </p>
+      <EmptyState v-if="!rows.length && !picker.loading.value && !picker.error.value" compact>没有匹配的项目元素，可使用下方 @ 浏览或创建。</EmptyState>
       <ElPagination
         v-if="picker.total.value > 12"
         v-model:current-page="picker.page.value"
@@ -143,7 +143,7 @@ defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
       <div @mouseenter="preview.keep" @mouseleave="preview.hide">
         <div class="mention-preview-media">
           <ReferenceThumbnail
-            v-if="preview.reference.value"
+            v-if="preview.reference.value && preview.reference.value.mediaRole !== 'reference_audio'"
             :version-id="preview.reference.value.assetVersionId"
             passive
             allow-original
@@ -153,7 +153,7 @@ defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
           <strong class="mention-preview-label" :title="`@${preview.label.value}`">@{{ preview.label.value }}</strong>
         </div>
         <Button
-          v-if="preview.reference.value && !preview.reference.value.elementRevisionId"
+          v-if="preview.reference.value && !preview.reference.value.elementRevisionId && preview.reference.value.mediaRole !== 'reference_audio'"
           variant="outline"
           class="mention-preview-save"
           :disabled="disabled || preview.creator.loading.value"

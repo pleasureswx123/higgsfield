@@ -11,7 +11,7 @@ class ProviderUploadedMedia(WorkspaceInput):
     source_url: SecretStr = Field(repr=False)
     expires_at: AwareDatetime
     file_name: str = Field(min_length=1, max_length=255)
-    asset_type: Literal['image', 'video']
+    asset_type: Literal['image', 'video', 'audio']
     content_type: str
     byte_size: StrictInt = Field(gt=0)
     issues: list[str] = Field(default_factory=list)

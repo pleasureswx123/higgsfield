@@ -12,7 +12,7 @@ from sqlalchemy import text
 from exceptions.exception import PermissionException, ServiceWarning
 from module_higgsfield.dao.element_dao import ElementDao
 from module_higgsfield.dao.folder_dao import FolderDao
-from module_higgsfield.entity.vo.element_vo import ElementCreate, ElementCopy, PropertyDefinitionCreate
+from module_higgsfield.entity.vo.element_vo import ElementCreate, ElementCopy, ElementSave, PropertyDefinitionCreate
 from module_higgsfield.entity.vo.asset_vo import AssetCreate
 from module_higgsfield.service.asset_service import AssetService
 from module_higgsfield.service.element_service import ElementService
@@ -60,6 +60,7 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
                 ElementCreate(
                     projectId=self.project_id,
                     name='原角色',
+                    isFictionalPerson=True,
                     alias='hero',
                     category='character',
                     media=[{'assetVersionId': self.asset['currentVersionId'], 'ordinal': 0, 'isPrimary': True}],
@@ -67,6 +68,22 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
                 str(uuid4()),
             )
             self.source = element['data']
+            self.asset.update(self.source['primaryAssetPortrait'])
+
+    async def test_primary_asset_tracks_element_save(self):
+        source = self.source
+        self.assertTrue(source['primaryAssetPortrait']['isFictionalPerson'])
+        async with self.sessions() as db:
+            saved, _ = await ElementService.mutate(db, self.owner, int(source['element']['id']), 'save',
+                ElementSave(name='原角色', alias='hero', category='character', revision=source['element']['revision'],
+                            isFictionalPerson=False, media=source['currentRevision']['media']), str(uuid4()))
+            portrait = saved['data']['primaryAssetPortrait']
+            self.assertEqual(portrait['id'], self.asset['id'])
+            self.assertFalse(portrait['isFictionalPerson'])
+            self.assertFalse(await db.scalar(text('SELECT is_fictional_person FROM hf_asset WHERE asset_id=:id'),
+                                            {'id': int(portrait['id'])}))
+            old = await ElementDao.revision(db, int(source['currentRevision']['id']))
+            self.assertTrue(old.is_fictional_person)
 
     def payload(self):
         return ElementCopy(

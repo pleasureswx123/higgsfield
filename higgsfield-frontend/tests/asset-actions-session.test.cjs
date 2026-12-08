@@ -128,8 +128,10 @@ test('明确重命名拒绝解除未知锁定且保留名称，账号变化清�
 test('删除恢复未知结果保留原对象修订和方向，重试无需第二次确认', async () => {
  for (const restore of [false,true]) {
   const h=setup(), item={id:'1',targetId:'9',revision:'2',name:'素材',canRestore:true}
-  const first=h.state.lifecycle(item,restore); h.confirmations[0](); await tick()
+  let confirmed = 0
+  const first=h.state.lifecycle(item,restore, () => confirmed++); h.confirmations[0](); await tick()
   h.calls[0].reject(new Error('响应丢失')); await first
+  assert.equal(confirmed, 0)
   assert.equal(h.state.lifecycleUncertain.value,true); assert.equal(await h.hooks.leave(),false)
   h.state.edit({id:'other',revision:'1',name:'其他'}); assert.equal(h.state.editing.value,null)
   item.revision='8'; await h.state.lifecycle(item,!restore); assert.equal(h.confirmations.length,1)
@@ -137,6 +139,7 @@ test('删除恢复未知结果保留原对象修订和方向，重试无需第�
   const retry=h.state.retryLifecycle(); await tick()
   assert.deepEqual(h.calls[1].args,h.calls[0].args)
   h.calls[1].resolve({}); await retry
+  assert.equal(confirmed, 1)
   assert.equal(h.state.actionsLocked.value,false); assert.equal(h.changed(),1); h.close()
  }
 })

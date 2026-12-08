@@ -9,6 +9,7 @@ from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.entity.do.folder_do import HfRecycleEntry
 from module_higgsfield.service.asset_service import AssetService
+from module_higgsfield.service.element_content_service import ElementContentService
 from module_higgsfield.service.folder_service import FolderService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.write_service import WriteService
@@ -53,8 +54,8 @@ class AssetLifecycleService:
 
     @classmethod
     async def mutate(cls, db, user, asset_id, action, payload, key):
-        path = f'/assets/{asset_id}' + ('/restore' if action == 'restore' else '/status' if action == 'status' else '')
-        method = {'status': 'PATCH', 'rename': 'PATCH', 'delete': 'DELETE', 'restore': 'POST'}[action]
+        path = f'/assets/{asset_id}' + ('/restore' if action == 'restore' else f'/{action}' if action in {'status', 'portrait'} else '')
+        method = {'portrait': 'PATCH', 'status': 'PATCH', 'rename': 'PATCH', 'delete': 'DELETE', 'restore': 'POST'}[action]
         data = payload.model_dump(by_alias=True)
         try:
             await WriteService.lock(db, user, path, key)
@@ -66,12 +67,12 @@ class AssetLifecycleService:
                 db,
                 user,
                 project_id,
-                'content:review' if action == 'status' else 'asset:edit' if action == 'rename' else 'asset:remove',
+                'content:review' if action == 'status' else 'asset:edit' if action in {'rename', 'portrait'} else 'asset:remove',
                 write=True,
                 owner_id=asset.create_user_id,
             )
-            asset = await AssetDao.asset(db, asset_id)
             await FolderDao.space(db, project_id, lock=True)
+            asset = await AssetDao.asset(db, asset_id)
             replay = await WriteService.replay(db, user, path, key, data, method)
             if replay:
                 await db.commit()
@@ -109,6 +110,12 @@ class AssetLifecycleService:
                     cls.fail('RESOURCE_REMOVED', '素材已在回收站中')
                 if action == 'rename':
                     asset.asset_name = payload.name
+                elif action == 'portrait':
+                    if asset.media_type != 'image':
+                        cls.fail('ASSET_TYPE_INVALID', '只有图片可以标记为虚拟人物')
+                    if asset.is_fictional_person != payload.is_fictional_person:
+                        asset.is_fictional_person = payload.is_fictional_person
+                        await ElementContentService.sync_primary_portrait(db, user, project_id, asset, now)
                 elif action == 'status':
                     asset.work_status = payload.work_status
                 else:

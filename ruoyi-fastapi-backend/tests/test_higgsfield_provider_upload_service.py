@@ -29,7 +29,7 @@ class ProviderUploadServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self) -> None:
         await intent.SubmitIntentTests.asyncSetUp(self)
-        for name in ('20261027_06_assets.py', '20261028_79_asset_status.py', '20261027_36_provider_uploads.py'):
+        for name in ('20261027_06_assets.py', '20261028_79_asset_status.py', '20261208_106_asset_portrait.py', '20261027_36_provider_uploads.py'):
             spec = importlib.util.spec_from_file_location('upload_service_setup', intent.pipeline.MIGRATIONS / name)
             self.migration = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(self.migration)

@@ -5,11 +5,13 @@ import hashlib
 import io
 import os
 import ssl
+import subprocess
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from cryptography import x509
@@ -18,6 +20,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from PIL import Image
 from sqlalchemy import text
+from exceptions.exception import ServiceWarning
+from module_higgsfield.entity.vo.project_vo import ProjectCreate
+from module_higgsfield.service.project_service import ProjectService
+from module_higgsfield.service.output_read_service import OutputReadService
 
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.service.credential_crypto_service import CredentialKeyring
@@ -75,6 +81,7 @@ class ArchiveHttpsTests(unittest.IsolatedAsyncioTestCase):
         self.sni, self.requests = [], []
         server_context.set_servername_callback(lambda sock, name, context: self.sni.append(name))
         self.delay = 0
+        self.media = {}
         buffer = io.BytesIO()
         Image.new('RGB', (24, 12), 'green').save(buffer, format='PNG')
         self.data = buffer.getvalue()
@@ -112,10 +119,13 @@ class ArchiveHttpsTests(unittest.IsolatedAsyncioTestCase):
 
     async def respond(self, reader, writer):
         try:
-            self.requests.append(await reader.readuntil(b'\r\n\r\n'))
+            request = await reader.readuntil(b'\r\n\r\n')
+            self.requests.append(request)
+            path = request.split(b' ', 2)[1].decode().split('?', 1)[0]
+            data = self.media[path] if self.media else self.data
             await asyncio.sleep(self.delay)
             writer.write(
-                f'HTTP/1.1 200 OK\r\nContent-Length: {len(self.data)}\r\nConnection: close\r\n\r\n'.encode() + self.data
+                f'HTTP/1.1 200 OK\r\nContent-Length: {len(data)}\r\nConnection: close\r\n\r\n'.encode() + data
             )
             await writer.drain()
         finally:
@@ -167,3 +177,45 @@ class ArchiveHttpsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(output.archive_state, '3')
             self.assertIsNone(output.file_id)
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_stored_file')), 1)
+
+    async def test_concurrent_creators_download_their_own_images_and_videos(self):
+        expected = []
+        for creator, color in ((self.owner, 'red'), (self.other, 'blue')):
+            async with self.sessions() as db:
+                project, _ = await ProjectService.create_project(db, creator, ProjectCreate(name=color), str(uuid4()))
+                project_id = int(project['data']['id'])
+                image = io.BytesIO()
+                Image.new('RGB', (32, 16), color).save(image, format='PNG')
+                clip = Path(self.temp.name) / f'{color}.mp4'
+                await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
+                    '-i', f'color=c={color}:s=32x16:r=1', '-t', '1', '-c:v', 'libx264',
+                    '-pix_fmt', 'yuv420p', str(clip)], check=True, capture_output=True, timeout=30)
+                for kind, data in (('image', image.getvalue()), ('video', clip.read_bytes())):
+                    job = self.job(project_id=project_id, actor_id=creator.user.user_id, kind=kind,
+                                   idempotency_key=f'{color}-{kind}', orchestration_state='5', upstream_state='3')
+                    db.add(job)
+                    await db.flush()
+                    path = f'/{color}-{kind}'
+                    self.media[path] = data
+                    url = f'https://localhost:{self.port}{path}'
+                    output = self.output(job_id=job.job_id, kind=kind,
+                                         source_url_ciphertext=self.crypto.encrypt(url, job.job_id, 0))
+                    db.add(output)
+                    await db.flush()
+                    expected.append((creator, output.output_id, data))
+                await db.commit()
+
+        with self.trusted_transport():
+            results = await asyncio.gather(*(self.worker.process(identity, 1) for _, identity, _ in expected))
+        self.assertTrue(all(row['status'] == 'archived' for row in results), results)
+
+        async def verify(creator, identity, data):
+            async with self.sessions() as db:
+                stream, _, _, status = await OutputReadService.media(db, creator, identity, download=True, storage=self.storage)
+                self.assertEqual(status, 200)
+                self.assertEqual(b''.join([part async for part in stream]), data)
+                outsider = self.other if creator == self.owner else self.owner
+                with self.assertRaises(ServiceWarning):
+                    await OutputReadService.media(db, outsider, identity, download=True, storage=self.storage)
+
+        await asyncio.gather(*(verify(*item) for item in expected))

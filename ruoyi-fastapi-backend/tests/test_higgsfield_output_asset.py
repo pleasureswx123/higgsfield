@@ -27,7 +27,7 @@ class OutputAssetTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await output_read.OutputReadTests.asyncSetUp(self)
-        await apply_migrations(self.engine, '20261028_79_asset_status.py')
+        await apply_migrations(self.engine, '20261028_79_asset_status.py', '20261208_106_asset_portrait.py')
         for name in ('20261027_04_folders.py', '20261027_16_audit.py'):
             spec = importlib.util.spec_from_file_location('output_asset_migration',
                 Path(__file__).resolve().parents[1] / 'alembic/versions' / name)

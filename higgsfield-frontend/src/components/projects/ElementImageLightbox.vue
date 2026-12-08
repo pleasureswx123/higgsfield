@@ -88,7 +88,8 @@ function move(event: PointerEvent) {
 </template>
 
 <style>
-html:has(.element-image-lightbox) { scrollbar-gutter: auto; }
+.el-overlay:has(.element-image-lightbox),
+.el-overlay-dialog:has(> .element-image-lightbox) { width: 100vw; }
 .el-dialog.element-image-lightbox.is-fullscreen { width: 100vw; height: 100dvh; max-width: none; margin: 0; padding: 0; background: rgb(0 0 0 / 94%); backdrop-filter: blur(8px); overflow: hidden; }
 .element-image-lightbox .el-dialog__header { position: absolute; width: 1px; height: 1px; overflow: hidden; padding: 0; clip-path: inset(50%); }
 .element-image-lightbox .el-dialog__body { height: 100%; padding: 0; }

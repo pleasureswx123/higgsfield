@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { IconChevronDown, IconInfoCircle } from '@tabler/icons-vue'
 import StudioSelect from '@/components/ui/StudioSelect.vue'
@@ -37,7 +38,7 @@ const { matrix, draft, groups, dirty, loading, saving, error, notice, load, rese
       </CollapsibleContent>
     </Collapsible>
     <p v-if="error" class="project-error" role="alert">{{ error }} <Button variant="ghost" :disabled="saving" @click="load">重新加载</Button></p>
-    <p v-if="loading">正在加载权限…</p>
+    <LoadingState v-if="loading">正在加载权限…</LoadingState>
     <template v-if="matrix">
       <section v-for="group in groups" :key="group" class="permission-group">
         <h3>{{ group }}</h3>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingState from '@/components/shared/LoadingState.vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { Switch } from '@/components/ui/switch'
 import { Slider } from '@/components/ui/slider'
@@ -12,7 +13,7 @@ import { ElCheckbox, ElSelect, ElOption, ElInput } from 'element-plus'
 import { IconRefresh, IconAdjustmentsHorizontal, IconPlus, IconSearch, IconFilter, IconLayoutGrid, IconTable, IconLayoutColumns, IconUpload } from '@tabler/icons-vue'
 import DirectoryMoveDialog from './DirectoryMoveDialog.vue'
 import ElementBatchCopyDialog from './ElementBatchCopyDialog.vue'
-import type { ElementRecord } from '@/api/elements'
+import type { ElementDetail, ElementRecord } from '@/api/elements'
 import { useElementDownload } from '@/composables/useElementDownload'
 import { useContentSelection } from '@/composables/useContentSelection'
 import ElementViewCollection from './ElementViewCollection.vue'
@@ -64,6 +65,7 @@ const {
   editorOpen,
   editingId,
   refresh,
+  reconcilePage,
   filter,
   open,
 } = useElements(props.projectId, () => props.visible !== false)
@@ -224,20 +226,49 @@ watch(
   },
   { immediate: true },
 )
-function updateCategoryRow(updated: import('@/api/elements').ElementRecord) {
+function applyEditedRow(updated: ElementRecord) {
+  if (!rows.value.some(row => row.id === updated.id)) return false
+  const term = search.value.trim().toLowerCase()
   const remove = Boolean(
+    (term && ![updated.name, updated.alias].some(value => value.toLowerCase().includes(term))) ||
     (category.value && category.value !== updated.category) ||
     (workStatus.value && workStatus.value !== updated.workStatus) ||
     (group.value === 'active' && updated.workStatus !== 'approved') ||
     (group.value === 'drafts' && !['none', 'working', 'review'].includes(updated.workStatus)),
   )
   library.updateRow(updated, remove)
-  if (remove) total.value = Math.max(0, total.value - 1)
+  if (remove) {
+    total.value = Math.max(0, total.value - 1)
+    selection.selected.value = selection.selected.value.filter(id => id !== updated.id)
+  }
+  return remove
 }
-
-function saved() {
+function needsPageFill() {
+  return page.value > 1 || total.value > rows.value.length
+}
+function updateCategoryRow(updated: ElementRecord) {
+  if (applyEditedRow(updated) && needsPageFill()) void reconcilePage()
+}
+function saved(detail?: ElementDetail) {
   editorOpen.value = false
-  void refresh()
+  if (!detail || !editingId.value) {
+    void refresh()
+    return
+  }
+  const { element, currentRevision, primaryAssetPortrait } = detail
+  const onPage = rows.value.some(row => row.id === element.id)
+  const removed = applyEditedRow({ ...element, media: currentRevision.media, description: currentRevision.description,
+    label: currentRevision.label, revisionNo: currentRevision.revisionNo })
+  let refill = !onPage || (removed && needsPageFill())
+  for (const patch of primaryAssetPortrait?.linkedElements ?? []) {
+    const row = rows.value.find(item => item.id === patch.id)
+    if (row) {
+      if (applyEditedRow({ ...row, ...patch }) && needsPageFill()) refill = true
+    } else if (category.value && patch.category === category.value && patch.previousCategory !== patch.category) {
+      refill = true
+    }
+  }
+  if (refill) void reconcilePage()
 }
 </script>
 <template>
@@ -293,8 +324,9 @@ function saved() {
     </div>
     <p v-if="library.error.value" class="project-error" role="alert">{{ library.error.value }}</p>
     <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <p v-if="loading" class="element-list-loading" role="status">正在加载元素…</p>
-    <div class="element-library-results">
+    <LoadingState v-if="loading && !library.displayRows.value.length">正在加载元素…</LoadingState>
+    <p v-else-if="loading" class="element-list-loading" role="status">正在加载元素…</p>
+    <div v-if="!loading || library.displayRows.value.length" class="element-library-results">
       <div v-if="selection.selected.value.length" class="element-toolbar element-batch-toolbar">
         <ElCheckbox
           :model-value="selection.allSelected.value"

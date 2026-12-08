@@ -1,8 +1,14 @@
 <script setup lang="ts">
-import { ElButton, ElDialog, ElPopover, ElInput, ElOption, ElPagination, ElSelect, ElMessageBox } from 'element-plus'
+import EmptyState from '@/components/shared/EmptyState.vue'
+import PortraitBadge from './PortraitBadge.vue'
+import LoadingState from '@/components/shared/LoadingState.vue'
+import { ElButton, ElMessage, ElDialog, ElPopover, ElTooltip, ElInput, ElOption, ElSelect, ElMessageBox } from 'element-plus'
 
+
+import { useIntersectionObserver } from '@vueuse/core'
 import { computed, reactive, shallowRef, watch, onBeforeUnmount } from 'vue'
-import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox } from '@tabler/icons-vue'
+import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox, IconMusic } from '@tabler/icons-vue'
+import { useAssetPortrait } from '@/composables/useAssetPortrait'
 import type { Asset } from '@/api/assets'
 import type { DraftReference, ModelCapability } from '@/api/creation'
 import type { ReferenceCandidate } from '@/api/references'
@@ -33,7 +39,7 @@ const props = defineProps<{
   protectedKeys: string[]
   model?: ModelCapability | null
 }>()
-const emit = defineEmits<{ uploaded: []; pickerOpen: [value: boolean]; elementSelect: [candidate: ReferenceCandidate, role: string]; mediaSelect: [candidate: ReferenceCandidate]; mediaDeselect: [versionIds: string[]] }>()
+const emit = defineEmits<{ uploaded: []; assetDeleted: [versionIds: string[]]; pickerOpen: [value: boolean]; elementSelect: [candidate: ReferenceCandidate, role: string]; mediaSelect: [candidate: ReferenceCandidate]; mediaDeselect: [versionIds: string[]] }>()
 const references = defineModel<DraftReference[]>({ required: true })
 const revisionUpdates = useReferenceUpdates(() => props.projectId, references, () => props.disabled, () => props.model)
 const firstForKey = (index: number) => references.value.findIndex(item => item.referenceKey === references.value[index]?.referenceKey) === index
@@ -42,8 +48,36 @@ function upgrade(key: string) {
     confirmButtonText: '替换为新修订图片', cancelButtonText: '保留原引用', type: 'warning',
   }).then(() => true).catch(() => false))
 }
-const { elementScope, mediaType, category, source, recent, sort, open, q, kind, rows, page, total, loading, error, load, search, show: openPicker, close, canSelect, contextRevision } =
+const { elementScope, mediaType, category, source, recent, sort, open, q, kind, rows, page, total, loading, error, loadMore, search: searchRows, show: openPicker, close, canSelect, contextRevision } =
   useReferencePicker(() => props.projectId, () => props.disabled, () => props.folderId ?? null)
+const scrollArea = shallowRef<HTMLElement>()
+let savedScroll = 0
+let restoreScroll = 0
+let lastEntry: string | undefined
+watch(open, visible => {
+  if (!visible) {
+    savedScroll = scrollArea.value?.scrollTop ?? 0
+    restoreScroll = 0
+  }
+}, { flush: 'sync' })
+watch(loading, busy => {
+  const area = scrollArea.value
+  if (busy || !open.value || !restoreScroll || !area || error.value) return
+  area.scrollTop = restoreScroll
+  if (area.scrollTop + 1 < restoreScroll && page.value * 12 < total.value) void loadMore()
+  else restoreScroll = 0
+}, { flush: 'post' })
+function search() {
+  restoreScroll = 0
+  searchRows()
+}
+const nextPageMarker = shallowRef<HTMLElement>()
+useIntersectionObserver(nextPageMarker, ([entry]) => {
+  if (entry?.isIntersecting && open.value && !error.value) void loadMore()
+}, { root: scrollArea, rootMargin: '0px 0px 100px 0px' })
+watch(rows, value => {
+  if (!value.length && scrollArea.value) scrollArea.value.scrollTop = 0
+}, { flush: 'sync' })
 watch(() => props.requiredMediaType, value => {
   mediaType.value = value || ''
   if (open.value) search()
@@ -56,7 +90,10 @@ function changeScope(value: 'mine' | 'project') { elementScope.value = value; se
 const newElement = useReferenceElementCreate(() => props.projectId, () => open.value && !props.disabled)
 watch(open, value => emit('pickerOpen', value), { flush: 'sync' })
 const preview = useReferencePreview(() => open.value && !props.disabled)
-const deletion = useReferenceAssetDelete(props.projectId, () => open.value && !props.disabled, canSelect, () => { preview.close(); search(); emit('uploaded') })
+const audioPreview = computed(() => preview.candidate.value?.allowedMediaRoles.includes('reference_audio'))
+const deletion = useReferenceAssetDelete(props.projectId, () => open.value && !props.disabled, canSelect,
+  () => { preview.close(); search(); emit('uploaded') },
+  versionIds => emit('assetDeleted', versionIds))
 const deleteNoticeOpen = shallowRef(false)
 watch([deletion.error, deletion.actions.error, deletion.actions.pending, deletion.actions.lifecycleUncertain, open], ([permissionError, actionError, pending, uncertain, visible]) => {
   if (!visible) { deleteNoticeOpen.value = false; return }
@@ -70,7 +107,7 @@ function closeDeleteNotice() {
 }
 const cropSource = shallowRef<ReferenceCandidate | null>(null)
 function showCrop(row: ReferenceCandidate) {
-  if (canSelect(row) && row.kind === 'asset' && !row.allowedMediaRoles.includes('reference_video')) cropSource.value = row
+  if (canSelect(row) && row.kind === 'asset' && row.allowedMediaRoles.includes('reference_image')) cropSource.value = row
 }
 function cropped() {
   cropSource.value = null
@@ -97,11 +134,17 @@ const labels: Record<string, string> = {
   first_frame: '首帧',
   last_frame: '尾帧',
   reference_video: '参考视频',
+  reference_audio: '参考音频',
+}
+const roleHints: Record<string, string> = {
+  reference_image: '借鉴画面中的构图、色彩或服装。',
+  reference_person: '让图中的虚构角色出镜。首次使用时会先在供应商人物库注册。',
 }
 const identity = (row: ReferenceCandidate) => `${row.kind}:${row.id}`
 const frameRole = shallowRef<'first_frame' | 'last_frame' | 'reference_video' | 'reference_image'>()
 const pickerMediaType = computed(() => frameRole.value === 'reference_video' ? 'video' : frameRole.value ? 'image' : props.requiredMediaType)
 const options = (row: ReferenceCandidate) => compatibleReferenceRoles(row, props.model).filter(role =>
+  (!props.elementMedia || role !== 'reference_audio') &&
   (!frameRole.value || role === frameRole.value) &&
   (role !== 'last_frame' || !props.model?.videoReferenceMode?.adaptiveFrameRatio || references.value.some(item => item.mediaRole === 'first_frame')))
 
@@ -109,11 +152,38 @@ function selectedRole(row: ReferenceCandidate) {
   const available = options(row)
   return available.includes(roles[identity(row)] || '') ? roles[identity(row)] : available[0]
 }
+function portraitShortcut(row: ReferenceCandidate) {
+  return row.kind === 'asset' && !props.elementMedia && row.allowedMediaRoles.includes('reference_person')
+}
+const portraitSetting = useAssetPortrait(updated => {
+  rows.value = rows.value.map(item => item.kind === 'asset' && item.id === updated.id
+    ? { ...item, isFictionalPerson: updated.isFictionalPerson, revision: updated.revision } : item)
+})
+async function applyImagePurpose(row: ReferenceCandidate, portrait: boolean) {
+  if (!canSelect(row)) return
+  const project = props.projectId
+  try {
+    const data = await portraitSetting.save(row, portrait)
+    if (!data || props.projectId !== project) return
+    delete copiedCandidates[mediaIdentity(row)]
+    const role = portrait && (props.model?.kind !== 'image' || options({ ...row, isFictionalPerson: true }).includes('reference_person')) ? 'reference_person' : 'reference_image'
+    const existing = references.value.find(item => !item.elementRevisionId && row.assetVersionIds.includes(item.assetVersionId)
+      && ['reference_image', 'reference_person'].includes(item.mediaRole))
+    if (existing && existing.mediaRole !== role) {
+      selectCandidate(references.value.filter(item => item !== existing), { ...row, isFictionalPerson: portrait }, role, props.model)
+      references.value = references.value.map(item => item === existing ? { ...item, mediaRole: role } : item)
+    }
+    error.value = ''
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '设置虚拟人物失败')
+
+  }
+}
 function uploaded(asset?: Asset) {
   emit('uploaded')
   if (!open.value || props.disabled) return
   if (asset?.currentVersionId && props.linkPrompt && !props.elementMedia && props.model && asset.mediaType !== 'document') {
-    const role = frameRole.value || (asset.mediaType === 'video' ? 'reference_video' : 'reference_image')
+    const role = frameRole.value || (asset.mediaType === 'audio' ? 'reference_audio' : asset.mediaType === 'video' ? 'reference_video' : 'reference_image')
     const candidate: ReferenceCandidate = { kind: 'asset', projectId: props.projectId, id: asset.id,
       displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }
     try {
@@ -130,20 +200,20 @@ function uploaded(asset?: Asset) {
 }
 async function add(row: ReferenceCandidate) {
   if (!canSelect(row) || elementCopy.pending.value) return
-  if (props.requiredMediaType && (row.allowedMediaRoles.includes('reference_video') ? 'video' : 'image') !== props.requiredMediaType) return
+  if (props.requiredMediaType && !row.allowedMediaRoles.includes('reference_' + props.requiredMediaType)) return
   const role = selectedRole(row)
   if (!role || !options(row).includes(role)) return
   try {
     const snapshot = JSON.stringify(references.value), revision = contextRevision.value
-    const resolved = copiedCandidates[mediaIdentity(row)] || await elementCopy.resolve(row)
+    const resolved = row.kind === 'asset' ? row : copiedCandidates[mediaIdentity(row)] || await elementCopy.resolve(row)
     if (!resolved || !canSelect(row) || contextRevision.value !== revision || JSON.stringify(references.value) !== snapshot) return
     copiedCandidates[mediaIdentity(row)] = resolved
     const media = selectedMedia(row).map(id => resolved.assetVersionIds[row.assetVersionIds.indexOf(id)]).filter((id): id is string => !!id)
     const candidate = ['reference_image', 'reference_person'].includes(role) ? selectReferenceMedia(resolved, media) : resolved
     if (props.elementMedia) emit('mediaSelect', candidate)
-    else if (props.linkPrompt && candidate.kind === 'element') { emit('elementSelect', candidate, role); close() }
     else {
-      references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
+      if (props.linkPrompt && candidate.kind === 'element') emit('elementSelect', candidate, role)
+      else references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
       if (frameRole.value) close()
     }
     error.value = ''
@@ -175,7 +245,16 @@ function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'firs
   if (props.elementMedia) tabKind = 'asset'
   if (target) anchor.value = target
   if (open.value && kind.value === tabKind && frameRole.value === frame) { close(); return }
+  const entry = JSON.stringify([contextRevision.value, props.folderId, props.model?.versionId, props.requiredMediaType, tabKind, frame])
+  const resume = !open.value && entry === lastEntry
+  lastEntry = entry
   frameRole.value = frame
+  if (resume) {
+    restoreScroll = savedScroll
+    openPicker()
+    return
+  }
+  restoreScroll = 0
   mediaType.value = pickerMediaType.value || ''; recent.value = false
   if (tabKind === 'asset') source.value = ''
   openPicker(tabKind)
@@ -187,7 +266,7 @@ function switchTab(tab: 'asset' | 'element' | 'generated') {
   mediaType.value = pickerMediaType.value || ''; recent.value = false
   search()
 }
-function filterMedia(value: '' | 'image' | 'video' | 'recent') {
+function filterMedia(value: '' | 'image' | 'video' | 'audio' | 'recent') {
   recent.value = value === 'recent'
   mediaType.value = pickerMediaType.value || (value === 'recent' ? '' : value)
   search()
@@ -199,7 +278,7 @@ function isSelected(row: ReferenceCandidate) {
 }
 function toggleCandidate(row: ReferenceCandidate) {
   if (!canSelect(row) || elementCopy.pending.value) return
-  if (props.requiredMediaType && (row.allowedMediaRoles.includes('reference_video') ? 'video' : 'image') !== props.requiredMediaType) return
+  if (props.requiredMediaType && !row.allowedMediaRoles.includes('reference_' + props.requiredMediaType)) return
   if (props.elementMedia) {
     if (isSelected(row)) {
       const resolved = copiedCandidates[mediaIdentity(row)] || row
@@ -242,9 +321,8 @@ defineExpose({ show })
     <p v-if="!references.length" class="muted">
       可选择项目内有引用权限的素材或元素；保存后固定为当前版本。
     </p>
-    <p v-if="revisionUpdates.loading.value" class="muted">正在检查元素修订，当前引用保持不变…</p>
     <p v-if="revisionUpdates.error.value" role="alert">{{ revisionUpdates.error.value }}</p>
-    <Button v-if="references.some(item => item.elementRevisionId)" variant="ghost" :disabled="disabled || revisionUpdates.loading.value" @click="revisionUpdates.check">检查元素更新</Button>
+    <Button v-if="references.some(item => item.elementRevisionId)" variant="ghost" :aria-busy="revisionUpdates.loading.value" :disabled="disabled || revisionUpdates.loading.value" @click="revisionUpdates.check">{{ revisionUpdates.loading.value ? '正在检查更新' : '检查元素更新' }}</Button>
     <ul>
       <li
         v-for="(item, index) in references"
@@ -306,70 +384,92 @@ defineExpose({ show })
             <button v-if="!pickerMediaType" :aria-pressed="!recent && !mediaType" @click="filterMedia('')">全部</button>
             <button v-if="pickerMediaType !== 'video'" :aria-pressed="mediaType === 'image'" @click="filterMedia('image')">图片</button>
             <button v-if="pickerMediaType !== 'image'" :aria-pressed="mediaType === 'video'" @click="filterMedia('video')">视频</button>
+            <button v-if="source !== 'generated' && !pickerMediaType && model?.referenceRules.roles.reference_audio" :aria-pressed="mediaType === 'audio'" @click="filterMedia('audio')">音频</button>
           </template>
           <ElPopover v-else trigger="click" placement="bottom-start" :width="260">
             <template #reference><button class="reference-scope-trigger" aria-label="选择元素范围"><IconAt v-if="elementScope === 'mine'" :size="20" /><IconFolder v-else :size="20" /><span>{{ elementScope === 'mine' ? '我的元素' : scopeLabel.projectName.value }}</span><IconChevronDown :size="12" /></button></template>
             <div class="reference-scope-menu"><button :aria-pressed="elementScope === 'mine'" @click="changeScope('mine')"><IconAt :size="20" />我的元素</button><button :aria-pressed="elementScope === 'project'" @click="changeScope('project')"><IconFolder :size="20" />{{ scopeLabel.projectName.value }}</button></div>
           </ElPopover>
-          <ElPopover trigger="click" placement="bottom-end" :width="260">
+          <ElPopover trigger="click" placement="bottom-end" :width="224" popper-class="reference-query-popover">
             <template #reference><button class="reference-sort-trigger" type="button" aria-label="排序与搜索"><IconSortDescending :size="16" />{{ kind === 'element' ? '筛选' : '排序' }}</button></template>
             <div class="reference-sort-menu">
-              <ElSelect v-if="elementScope !== 'mine' || kind !== 'element'" v-model="sort" aria-label="素材排序" @change="search"><ElOption label="最新优先" value="newest" /><ElOption label="最早优先" value="oldest" /><ElOption label="名称排序" value="name" /></ElSelect>
-              <ElInput v-model="q" placeholder="搜索名称" aria-label="搜索素材或元素名称" clearable @keyup.enter="search" @clear="search" />
+              <ElSelect v-if="elementScope !== 'mine' || kind !== 'element'" v-model="sort" size="small" popper-class="reference-sort-options" aria-label="素材排序" @change="search"><ElOption label="最新优先" value="newest" /><ElOption label="最早优先" value="oldest" /><ElOption label="名称排序" value="name" /></ElSelect>
+              <ElInput size="small" v-model="q" placeholder="搜索名称" aria-label="搜索素材或元素名称" clearable @keyup.enter="search" @clear="search" />
               <Button variant="ghost" :disabled="loading" @click="search">搜索</Button>
             </div>
           </ElPopover>
-          <ElPopover v-if="kind === 'element'" trigger="click" placement="bottom-end" :width="260"><template #reference><button aria-label="搜索元素"><IconSearch :size="17" /></button></template><ElInput v-model="q" placeholder="搜索元素名称" clearable @keyup.enter="search" @clear="search" /></ElPopover>
+          <ElPopover v-if="kind === 'element'" trigger="click" placement="bottom-end" :width="224" popper-class="reference-query-popover"><template #reference><button aria-label="搜索元素"><IconSearch :size="17" /></button></template><ElInput size="small" v-model="q" placeholder="搜索元素名称" clearable @keyup.enter="search" @clear="search" /></ElPopover>
         </div>
         <div class="reference-picker-body" :class="{ 'has-categories': kind === 'element' }">
           <nav v-if="kind === 'element'" class="reference-categories" aria-label="元素分类">
             <button v-for="item in categories" :key="item.value" :aria-pressed="category === item.value" @click="category = item.value; search()"><component :is="item.icon" :size="17" />{{ item.label }}</button>
           </nav>
-      <div class="reference-picker-content">
-      <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-      <p v-if="elementCopy.pending.value" role="status">正在复制元素到当前项目…</p><p v-if="elementCopy.error.value" class="project-error" role="alert">{{ elementCopy.error.value }}</p>
-      <p v-if="loading" role="status">正在读取可引用内容…</p>
+      <div ref="scrollArea" class="reference-picker-content" :class="{ 'is-empty': !loading && !error && !rows.length }" tabindex="0" aria-label="参考素材列表">
+      <p v-if="error && !rows.length" class="project-error" role="alert">{{ error }} <button type="button" @click="search()">重试</button></p>
+      <span v-if="elementCopy.pending.value" class="sr-only" role="status">正在复制元素到当前项目…</span>
+      <p v-if="elementCopy.error.value" class="project-error" role="alert">{{ elementCopy.error.value }}</p>
+      <LoadingState v-if="loading && !rows.length" compact>正在读取可引用内容…</LoadingState>
       <p v-if="newElement.error.value" class="project-error" role="alert">{{ newElement.error.value }}</p>
-      <ul class="reference-candidates">
+      <ul class="reference-candidates" :aria-busy="loading || elementCopy.pending.value">
         <li v-if="kind === 'element'"><button class="reference-new-element" :disabled="disabled || newElement.loading.value" @click="newElement.show"><span class="reference-new-element-icon"><IconPlus :size="24" /></span>新建元素</button></li>
-        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :key="[projectId, folderId, model?.versionId, frameRole, contextRevision].join(':')" :single="!!frameRole" :use-as="linkPrompt ? ('上传并用作' + (labels[frameRole || ''] || '参考')) : undefined" :required-media-type="pickerMediaType" :project-id="projectId" :folder-id="folderId ?? null" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
+        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :key="[projectId, folderId, model?.versionId, frameRole, contextRevision].join(':')" :single="!!frameRole" :use-as="linkPrompt ? ('上传并用作' + (labels[frameRole || ''] || '参考')) : undefined" :allow-audio="!!model?.referenceRules.roles.reference_audio && !pickerMediaType" :required-media-type="mediaType === 'audio' ? 'audio' : pickerMediaType" :project-id="projectId" :folder-id="folderId ?? null" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
         <li v-for="row in rows" :key="identity(row)" class="reference-candidate" :class="{ selected: isSelected(row), 'empty-element': !row.assetVersionIds.length }">
           <div class="reference-candidate-media">
-            <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || (!isSelected(row) && !options(row).length)" @click="toggleCandidate(row)">
-              <ReferenceThumbnail v-if="row.primaryAssetVersionId || row.assetVersionIds[0]" :version-id="row.primaryAssetVersionId || row.assetVersionIds[0]!" :alt="row.displayName" :allow-original="!row.allowedMediaRoles.includes('reference_video') && Number(row.byteSize || 0) > 0 && Number(row.byteSize) <= 20 * 1024 * 1024" fill passive />
+            <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || (!isSelected(row) && !options(row).length)" :title="row.isFictionalPerson && !options(row).length ? '当前模式不支持虚拟人物引用' : undefined" @click="toggleCandidate(row)">
+              <span v-if="row.allowedMediaRoles.includes('reference_audio')" class="reference-audio-label">
+                <IconMusic :size="22" aria-hidden="true" />
+                <span class="reference-audio-name" :title="row.displayName">{{ row.displayName }}</span>
+              </span>
+              <ReferenceThumbnail v-else-if="row.primaryAssetVersionId || row.assetVersionIds[0]" :version-id="row.primaryAssetVersionId || row.assetVersionIds[0]!" :alt="row.displayName" :allow-original="row.allowedMediaRoles.includes('reference_image') && Number(row.byteSize || 0) > 0 && Number(row.byteSize) <= 20 * 1024 * 1024" fill passive />
               <span v-if="!row.assetVersionIds.length" class="reference-no-image">暂无元素图片</span>
               <IconPlayerPlay v-if="row.allowedMediaRoles.includes('reference_video')" class="reference-video-mark" :size="28" />
+              <PortraitBadge v-if="row.kind === 'asset' ? (portraitSetting.pending.get(row.id) ?? row.isFictionalPerson) : row.isFictionalPerson" />
               <span class="reference-candidate-check"><IconCheck v-if="isSelected(row)" :size="16" /></span>
             </button>
             <div v-if="row.assetVersionIds.length" class="reference-candidate-tools">
               <button type="button" :aria-label="`预览 ${row.displayName}`" title="预览" @click="preview.show(row)"><IconMaximize :size="16" /></button>
-              <button v-if="row.kind === 'asset' && !row.allowedMediaRoles.includes('reference_video')" type="button" :aria-label="`裁剪 ${row.displayName}`" title="裁剪后新增素材" :disabled="disabled" @click="showCrop(row)"><IconCrop :size="16" /></button>
-              <ElPopover v-if="row.kind === 'element' || (model && options(row).length > 1)" trigger="click" placement="right" :width="260" :show-arrow="false">
-                <template #reference><button type="button" :aria-label="`引用设置 ${row.displayName}`" title="选择引用角色与元素图片"><IconAdjustments :size="16" /></button></template>
-                <strong>{{ categories.find(item => item.value === row.category)?.label || '元素' }} · {{ row.displayName }}</strong>
-          <span v-if="row.kind === 'element'" class="reference-candidate-alias" :title="row.alias || ''">@{{ row.alias }}</span>
-                <ElSelect :model-value="selectedRole(row)" :disabled="!options(row).length" aria-label="引用角色" @update:model-value="(value: string) => (roles[identity(row)] = value)"><ElOption v-for="role in options(row)" :key="role" :label="labels[role] || role" :value="role" /></ElSelect>
+              <button v-if="row.kind === 'asset' && row.allowedMediaRoles.includes('reference_image')" type="button" :aria-label="`裁剪 ${row.displayName}`" title="裁剪后新增素材" :disabled="disabled" @click="showCrop(row)"><IconCrop :size="16" /></button>
+              <button v-if="portraitShortcut(row)" type="button" class="portrait-toggle"
+                :aria-label="`虚拟人物 ${row.displayName}`" :aria-pressed="!!row.isFictionalPerson"
+                :title="row.isFictionalPerson ? '取消虚拟人物标记' : '标记为虚拟人物'"
+                :disabled="disabled || !row.allowedActions?.includes('asset:edit') || portraitSetting.pending.has(row.id)"
+                @click="applyImagePurpose(row, !row.isFictionalPerson)"><IconUser :size="16" /></button>
+              <ElPopover v-else-if="row.kind === 'element' || (!elementMedia && model && options(row).length > 1)" trigger="click" placement="right" :width="260" :show-arrow="false">
+                <template #reference><button type="button" :aria-label="`引用设置 ${row.displayName}`" title="选择引用用途"><IconAdjustments :size="16" /></button></template>
+                <div class="reference-purpose">
+                <strong class="reference-purpose-title" :title="row.displayName">{{ row.displayName }}</strong>
+                <span v-if="row.kind === 'element'" class="reference-candidate-alias" :title="row.alias || ''">@{{ row.alias }}</span>
+                <fieldset>
+                  <legend>引用用途</legend>
+                  <label v-for="role in options(row)" :key="role">
+                    <input type="radio" :name="`purpose-${identity(row)}`" :checked="selectedRole(row) === role" :disabled="disabled" @change="roles[identity(row)] = role" />
+                    <span>{{ labels[role] || role }}<small v-if="roleHints[role]">{{ roleHints[role] }}</small></span>
+                  </label>
+                </fieldset>
                 <div v-if="row.kind === 'element' && ['reference_image', 'reference_person'].includes(selectedRole(row))" class="reference-media-options">
                   <label v-for="id in row.assetVersionIds" :key="id"><input type="checkbox" :checked="selectedMedia(row).includes(id)" :disabled="disabled" :aria-label="`选择素材版本 ${id}`" @change="toggleMedia(row, id, ($event.target as HTMLInputElement).checked)" /><ReferenceThumbnail :version-id="id" /><span>{{ id === row.primaryAssetVersionId ? '主图' : '附图' }}</span></label>
                 </div>
                 <Button :disabled="disabled || !options(row).length" @click="add(row)">加入引用</Button>
+                </div>
               </ElPopover>
-              <button v-if="row.kind === 'asset'" type="button" :aria-label="`删除素材 ${row.displayName}`" title="将原素材移入回收站" :disabled="disabled || deletion.checking.value || deletion.actions.actionsLocked.value" @click="deletion.remove(row)"><IconTrash :size="16" /></button>
+              <button v-if="row.kind === 'asset' && row.allowedActions?.includes('asset:remove')" type="button" :aria-label="`删除素材 ${row.displayName}`" title="将原素材移入回收站" :disabled="disabled || deletion.checking.value || deletion.actions.actionsLocked.value" @click="deletion.remove(row)"><IconTrash :size="16" /></button>
             </div>
           </div>
-          <strong v-if="row.kind === 'element'" class="reference-candidate-name" :title="row.displayName">{{ categories.find(item => item.value === row.category)?.label || '元素' }} · {{ row.displayName }}</strong>
-          <span v-if="row.kind === 'element'" class="reference-candidate-alias" :title="row.alias || ''">@{{ row.alias }}</span>
+          <ElTooltip v-if="row.kind === 'element'" placement="top" trigger="focus">
+            <template #content>
+              <div class="reference-element-details">
+                <span>{{ categories.find(item => item.value === row.category)?.label || '元素' }} · {{ row.displayName }}</span>
+                <span v-if="row.alias">@{{ row.alias }}</span>
+              </div>
+            </template>
+            <span class="reference-candidate-name" tabindex="0">{{ row.displayName }}</span>
+          </ElTooltip>
         </li>
       </ul>
-      <p v-if="!loading && !rows.length" class="muted reference-picker-empty">暂无可引用的匹配内容。</p>
-      <el-pagination
-        v-if="total > 12"
-        v-model:current-page="page"
-        :page-size="12"
-        :total="total"
-        layout="prev,pager,next"
-        @current-change="load"
-      />
+      <EmptyState v-if="!loading && !error && !rows.length" compact>暂无可引用的匹配内容。</EmptyState>
+      <span v-if="loading && rows.length" class="sr-only" role="status">正在加载更多素材…</span>
+      <p v-else-if="error && rows.length" class="project-error" role="alert">{{ error }} <button type="button" @click="loadMore()">重试</button></p>
+      <div v-else-if="open && page * 12 < total" ref="nextPageMarker" class="next-page-marker" aria-hidden="true" />
       </div>
         </div>
       </div>
@@ -384,16 +484,21 @@ defineExpose({ show })
     </ElDialog>
     <ReferenceCropDialog v-if="cropSource" :candidate="cropSource" :project-id="projectId" :folder-id="folderId ?? null" :visible="open && !disabled" @close="cropSource = null" @saved="cropped" />
     <Teleport to="body"><ElementEditor v-if="newElement.open.value" :project-id="projectId" :element-id="null" :actions="newElement.actions.value" :visible="open" @close="newElement.open.value = false" @saved="newElement.open.value = false; search(); emit('uploaded')" /></Teleport>
-    <ElDialog :model-value="Boolean(preview.candidate.value)" width="min(1000px, 94vw)" append-to-body :before-close="preview.close" :close-on-click-modal="false">
-      <template #header="{ titleId, titleClass }"><DialogHeading :title-id="titleId" :title-class="titleClass" :title="preview.candidate.value?.displayName || '参考素材预览'" /></template>
+    <ElDialog :model-value="Boolean(preview.candidate.value)" :width="audioPreview ? 'min(360px, 94vw)' : 'min(1000px, 94vw)'" append-to-body :before-close="preview.close" :close-on-click-modal="false">
+      <template #header="{ titleId, titleClass }"><DialogHeading class="reference-preview-heading" :title-id="titleId" :title-class="titleClass" :title="preview.candidate.value?.displayName || '参考素材预览'" /></template>
       <p v-if="preview.loading.value" role="status">正在读取预览…</p>
       <p v-if="preview.error.value" class="project-error" role="alert">{{ preview.error.value }}</p>
-      <video v-if="preview.url.value && preview.candidate.value?.allowedMediaRoles.includes('reference_video')" :src="preview.url.value" controls class="reference-full-preview" />
+      <audio v-if="preview.url.value && audioPreview" class="reference-audio-player" :src="preview.url.value" controls />
+      <video v-else-if="preview.url.value && preview.candidate.value?.allowedMediaRoles.includes('reference_video')" :src="preview.url.value" controls class="reference-full-preview" />
       <img v-else-if="preview.url.value" :src="preview.url.value" :alt="preview.candidate.value?.displayName" class="reference-full-preview" />
     </ElDialog>
   </section>
 </template>
 <style>
+.reference-query-popover.el-popover.el-popper { padding:8px; font-size:12px; }
+.reference-query-popover :is(.el-input__wrapper, .el-select__wrapper, .ui-button) { height:28px; min-height:28px; padding:0 8px; font-size:12px; }
+.reference-query-popover :is(.el-input__inner, .el-select__placeholder) { font-size:12px; }
+.reference-sort-options .el-select-dropdown__item { height:28px; line-height:28px; font-size:12px; }
 .reference-delete-confirm.el-message-box, .reference-delete-notice.el-dialog { padding: 20px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); color: var(--foreground); }
 .reference-delete-confirm .el-message-box__title, .reference-delete-notice .el-dialog__title { color: var(--foreground); font-size: 18px; font-weight: 600; }
 .reference-delete-confirm .el-message-box__message, .reference-delete-notice p { color: var(--muted-foreground); font-size: 14px; line-height: 1.6; }
@@ -405,6 +510,16 @@ defineExpose({ show })
 .dark .creation-reference-popover.el-popover { --picker-shell:#1d1f20; --picker-surface:#262829; --picker-tile:#303233; --picker-line:#363839; --picker-muted:#909192; }
 </style>
 <style scoped>
+.reference-purpose { display: grid; gap: 8px; font-size: 12px; }
+.reference-purpose-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.reference-purpose fieldset { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.reference-purpose legend, .reference-purpose small { color: var(--muted-foreground); font-size: 12px; }
+.reference-purpose label { display: flex; align-items: baseline; gap: 8px; padding: 6px; border-radius: 6px; cursor: pointer; }
+.reference-purpose label:hover, .reference-purpose label:focus-within { background: var(--surface-hover); }
+.reference-purpose input[type=radio] { accent-color: var(--primary); }
+.reference-purpose small { display: block; line-height: 1.5; }
+.reference-preview-heading :deep(h2) { font-size:13px; }
+.reference-audio-player { display:block; width:100%; }
 .reference-new-element { font-weight:600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 100%; aspect-ratio: 1; border: 1px dashed var(--border); border-radius: 12px; color: var(--foreground); background: var(--picker-tile); cursor: pointer; }
 .reference-new-element-icon { display:grid; place-items:center; width:44px; height:44px; border-radius:50%; border:1px solid var(--picker-muted); background:radial-gradient(circle at 50% 25%, var(--picker-muted), var(--picker-tile)); box-shadow:inset 0 0 5px #fff3; }
 .reference-scope-trigger { display:flex; align-items:center; gap:8px; max-width:70%; }
@@ -414,9 +529,11 @@ defineExpose({ show })
 .reference-scope-menu button:hover, .reference-scope-menu button[aria-pressed="true"] { background:var(--muted); }
 .reference-candidate-alias { display:block; margin:4px 8px 0; font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .reference-no-image { color:var(--picker-muted); font-size:12px; }
+.reference-audio-label { display: grid; justify-items: center; gap: 6px; padding: 0 12px; color: var(--picker-muted); }
+.reference-audio-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-height: 2.8em; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; color: var(--foreground); font-size: 12px; line-height: 1.4; }
 .empty-element .reference-candidate-name, .empty-element .reference-candidate-alias { opacity:.4; }
 .reference-full-preview { display: block; width: 100%; height: 65vh; object-fit: contain; }
-.reference-picker-panel { height: min(598px, 70dvh); display: flex; flex-direction: column; font-size:12px; }
+.reference-picker-panel { overflow: auto; overscroll-behavior: contain; height: min(598px, 70dvh); display: flex; flex-direction: column; font-size:12px; }
 .reference-picker-tabs { display: flex; align-items: center; gap: 4px; padding: 12px; flex-shrink: 0; }
 .reference-picker-tabs button { height:32px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent; color: var(--picker-muted); cursor: pointer; font-size:12px; font-weight: 600; }
 .reference-picker-tabs button[aria-pressed="true"] { color: var(--background); background: var(--foreground); }
@@ -425,8 +542,8 @@ defineExpose({ show })
 .reference-picker-filters { display: flex; align-items: center; gap: 4px; height:49px; padding: 8px 10px; border-bottom: 1px solid var(--picker-shell); flex-shrink: 0; }
 .reference-picker-filters > button { height:32px; border: 0; border-radius: 999px; padding: 7px 12px; background: transparent; color: var(--picker-muted); cursor: pointer; font-size:12px; font-weight:600; }
 .reference-picker-filters > button[aria-pressed="true"] { background: var(--picker-tile); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--picker-line); }
-.reference-picker-filters .reference-sort-trigger { margin-left:auto; display:flex; align-items:center; gap:7px; font-size:14px; }
-.reference-sort-menu { display:grid; gap:10px; }
+.reference-picker-filters .reference-sort-trigger { margin-left:auto; display:flex; align-items:center; gap:7px; font-size:12px; }
+.reference-sort-menu { display:grid; gap:6px; }
 .reference-sort { width: 120px; margin-left: auto; }
 .reference-query { width: 140px; }
 .reference-picker-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; flex: 1; }
@@ -434,7 +551,8 @@ defineExpose({ show })
 .reference-categories { padding: 12px 8px; }
 .reference-categories button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 7px 8px; border: 0; border-radius: 8px; color: var(--foreground); background: transparent; cursor: pointer; text-align: left; }
 .reference-categories button[aria-pressed="true"] { background: var(--picker-tile); }
-.reference-picker-content { overflow: auto; padding: 14px; min-height: 0; }
+.next-page-marker { height: 1px; }
+.reference-picker-content { overflow: auto; overscroll-behavior: contain; padding: 14px; min-height: 0; }
 .reference-candidates { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px 12px; margin: 0; }
 .has-categories .reference-candidates { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .reference-candidates li { display: block; min-width: 0; padding: 0; border: 0; }
@@ -448,11 +566,14 @@ defineExpose({ show })
 .reference-candidate:hover .reference-candidate-check, .reference-candidate:focus-within .reference-candidate-check { opacity: 1; }
 .reference-candidate-tools { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 4px; opacity: 0; }
 .reference-candidate:hover .reference-candidate-tools, .reference-candidate:focus-within .reference-candidate-tools { opacity: 1; }
-.reference-candidate-tools button { display: grid; place-items: center; width: 24px; height: 24px; border:0; border-radius: 50%; background: var(--picker-surface); color: var(--foreground); cursor: pointer; }
-.reference-candidate-name { display: block; margin: 8px 8px 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.reference-candidate-tools > button.portrait-toggle[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
+.reference-candidate-tools > :deep(button) { display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: var(--picker-surface); color: var(--foreground); cursor: pointer; }
+.reference-element-details { display:grid; gap:2px; max-width:min(260px, 80vw); overflow-wrap:anywhere; }
+.reference-candidate-name:focus-visible { outline:2px solid var(--primary); outline-offset:1px; border-radius:3px; }
+.reference-candidate-name { display: block; margin: 4px 6px 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .reference-video-mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: white; filter: drop-shadow(0 1px 3px #000); pointer-events: none; }
 .reference-picker-content > .project-error { padding: 8px; margin: 0 0 8px; }
-.reference-picker-empty { padding: 16px 0; }
+.reference-picker-content.is-empty { display: flex; flex-direction: column; }
 .reference-picker-panel button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .reference-picker-panel button:disabled { cursor: not-allowed; opacity: .45; }
 @media (max-width: 640px) {

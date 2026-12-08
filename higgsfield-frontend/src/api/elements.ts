@@ -60,6 +60,8 @@ export interface ElementRevision {
   propertySnapshot: PropertySnapshot[]
 }
 export interface ElementDetail {
+  primaryAssetPortrait?: { id: string; revision: string; isFictionalPerson: boolean
+    linkedElements?: (Pick<ElementRecord, 'id' | 'currentRevisionId' | 'category' | 'revision' | 'revisionNo'> & { previousCategory: ElementCategory })[] } | null
   element: ElementRecord
   currentRevision: ElementRevision
 }

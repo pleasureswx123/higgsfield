@@ -35,6 +35,18 @@ const detail = {
 }
 const render = detail => renderToString(vue.createSSRApp(timing, { detail, now: Date.parse(time) + 5000 }))
 
+test('归档失败按各自输出判断是否已恢复', async () => {
+  const outputs = ['archived', 'archive_failed'].map((archiveState, ordinal) => ({
+    id: String(ordinal), kind: 'video', ordinal, archiveState,
+  }))
+  const events = outputs.flatMap(output => ['archiving', 'archive_failed'].map((archiveState, index) => ({
+    ...event(archiveState, '0' + index), outputId: output.id, archiveState,
+  })))
+  const html = await render({ ...detail, outputs, execution: { ...detail.execution, events } })
+  assert.match(html, /已恢复<\/span><strong>视频 1 · archive_failed/)
+  assert.match(html, /需关注<\/span><strong>视频 2 · archive_failed/)
+})
+
 test('等待视频时标记查询进行中、显示待保存阶段，后续轮询不覆盖当前步骤', async () => {
   const html = await render(detail)
   assert.match(html, /aria-current="step"/)

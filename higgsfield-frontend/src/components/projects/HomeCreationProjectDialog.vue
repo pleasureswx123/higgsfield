@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { ElDialog, ElInput, ElPagination } from 'element-plus'
 import Button from '@/components/ui/Button.vue'
@@ -52,7 +53,7 @@ const emit = defineEmits<{ close: []; search: []; load: []; choose: [project: Pr
         @click="emit('choose', project)"
         >{{ project.name }}</Button
       >
-      <p v-if="!projects.length" class="muted">没有可选择的项目，请先创建项目或加入项目。</p>
+      <EmptyState v-if="!projects.length" compact>没有可选择的项目，请先创建项目或加入项目。</EmptyState>
     </div>
     <ElPagination
       v-if="total > 10"

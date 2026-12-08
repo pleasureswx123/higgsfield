@@ -14,9 +14,9 @@ const stage = computed(() => props.row ? generationStage(props.row) : 0)
 const steps = ['任务已提交', '准备素材', '生成', '保存结果']
 const completed = computed(() => feedback.value?.tone === 'success')
 const collapsed = ref(false)
-watch([() => props.row?.id, completed, () => props.error], ([id, success, error], _, onCleanup) => {
+watch([() => props.row?.id, () => feedback.value?.tone, () => props.error], ([id, tone, error], _, onCleanup) => {
   collapsed.value = false
-  if (!id || !success || error) return
+  if (!id || error || (tone !== 'success' && tone !== 'danger')) return
   const timer = window.setTimeout(() => { collapsed.value = true }, 6000)
   onCleanup(() => window.clearTimeout(timer))
 }, { immediate: true })

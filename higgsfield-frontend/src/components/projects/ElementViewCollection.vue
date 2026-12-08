@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed } from 'vue'
 import type { ElementRecord } from '@/api/elements'
 import { groupContentByDate, contentCardWidth } from '@/utils/contentView'
@@ -10,7 +11,7 @@ const groups = computed(() => groupContentByDate(props.rows, props.splitByDate))
 <template>
   <div :style="{ '--element-card-width': `${contentCardWidth(cardSize)}px` }">
     <p v-if="splitByDate" class="muted">按上海日期分组，仅展示当前页元素。</p>
-    <p v-if="splitByDate && !rows.length" class="muted">暂无匹配的元素。</p>
+    <EmptyState v-if="splitByDate && !rows.length">暂无匹配的元素。</EmptyState>
     <section v-for="group in groups" :key="group.key" class="element-date-group">
       <h3 v-if="splitByDate">{{ group.label }} <small class="muted">{{ group.rows.length }} 项</small></h3>
       <ElementCollection :can-remove="canRemove" @view="emit('view', $event)" @remove="emit('remove', $event)" :can-review="canReview" :can-edit="canEdit" @saved="emit('saved', $event)" @preview="emit('preview', $event)" :rows="group.rows" :selectable="selectable" :selected="selected" :selection-disabled="selectionDisabled" @select="(id, checked) => emit('select', id, checked)" :layout="layout" :show-project="showProject" @open="emit('open', $event)" />
