@@ -112,9 +112,9 @@ class ProviderHttpService:
         content = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
         return await self._request('POST', image_path(payload), content)
 
-    async def poll(self, task_id: str) -> ProviderHttpResult:
+    async def poll(self, task_id: str, *, model: str | None = None) -> ProviderHttpResult:
         identity = TypeAdapter(SafeIdentifier).validate_python(task_id)
-        return await self._request('GET', poll_path(self.connection, quote(identity, safe='')), None)
+        return await self._request('GET', poll_path(self.connection, quote(identity, safe=''), model), None)
 
     async def team_balance(self) -> ProviderHttpResult:
         try:

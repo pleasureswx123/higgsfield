@@ -1,6 +1,7 @@
 <script setup>
 import { computed, watch, ref } from 'vue'
-import { gatewaySeedance25 } from '@/utils/videoModels'
+import H3Pricing from './H3Pricing.vue'
+import { supportsGatewayModel } from '@/utils/videoModels'
 import TestEvidence from './TestEvidence.vue'
 import TestProgress from './TestProgress.vue'
 import { modelPriceSources } from '@/utils/modelPriceSources'
@@ -33,7 +34,7 @@ const probeFields = computed(() => {
   { key: 'format', label: '测试图片格式', options: fields.output_format?.enum ?? ['png', 'jpeg', 'webp'] },
   ].filter(field => field.key !== 'resolution' || !['Auto', 'Custom'].includes(form.imageTest.ratio))
 })
-const readyToEnable = computed(() => (!nativeGateway.value || modelName.value === 'mm-imagen2' || gatewaySeedance25(modelName.value)) && (enabled.value || (test.value?.state === 'passed' && test.value?.result?.modelVerified)))
+const readyToEnable = computed(() => (!nativeGateway.value || supportsGatewayModel(modelName.value)) && (enabled.value || (test.value?.state === 'passed' && test.value?.result?.modelVerified)))
 const availableSources = computed(() => modelPriceSources(sources.value, modelVersion.value?.gatewayAlias || modelName.value))
 const source = computed(() => availableSources.value.find(row => row.id === selection.source))
 const videoPrices = computed(() => form.videoPrices)
@@ -119,14 +120,14 @@ const confirmRetest = () => prepareTest(true)
         </template>
 
         <template v-else-if="step === 1">
-          <div class="setup-model"><strong>{{ modelName }}</strong><span>{{ modelName === 'mm-h3' ? '视频生成 · 支持首尾帧或参考素材模式' : nativeGateway && isVideo ? (videoPreset.market === 'nova' ? 'M-Seedance 国内站 · 视频生成' : 'M-Seedance 国际站 · 视频生成') : isVideo ? '视频生成 · 支持普通参考图、虚拟人物与参考视频' : '图片生成与编辑 · 底层 gpt-image-2' }}</span></div>
+          <div class="setup-model"><strong>{{ modelName === 'mm-h3' ? videoPreset.name : modelName }}</strong><span>{{ modelName === 'mm-h3' ? '文生视频 · 首尾帧生视频 · 参考生成' : nativeGateway && isVideo ? (videoPreset.market === 'nova' ? 'M-Seedance 国内站 · 视频生成' : 'M-Seedance 国际站 · 视频生成') : isVideo ? '视频生成 · 支持普通参考图、虚拟人物与参考视频' : '图片生成与编辑 · 底层 gpt-image-2' }}</span></div>
           <p v-if="!modelVersions.length" class="setup-note">确认价格后自动保存模型参数配置，无需填写版本号。</p>
           <el-form-item v-else label="模型能力版本">
             <el-select v-model="selection.version" @change="changePriceVersion" placeholder="选择现有版本">
               <el-option v-for="row in modelVersions" :key="row.id" :value="row.id" :label="`第 ${row.versionNo} 版 · ${row.region} · ${row.status === 'published' ? '已发布' : row.status === 'verified' ? '已验证' : '待验证'}`" />
             </el-select>
           </el-form-item>
-          <p class="setup-note">{{ modelName === 'mm-h3' ? '支持 2K、4～15 秒，每次生成一个视频，按实际秒数与输入图片数量结算。' : nativeGateway && isVideo ? '火山方舟 Seedance 2.5 标准版支持 480p、720p、1080p、4K，时长可选自动或 4～30 秒。按实际总 Token 及供应商美元报价结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '员工可按当前版本选择比例、分辨率、画质、生成张数和文件格式。添加参考图后进入图片编辑。' }}</p>
+          <p class="setup-note">{{ modelName === 'mm-h3' ? '输出分辨率支持 768P 和 2K，每次生成 1 个视频，时长可选 4～15 秒（整数）。' : nativeGateway && isVideo ? '火山方舟 Seedance 2.5 标准版支持 480p、720p、1080p、4K，时长可选自动或 4～30 秒。按实际总 Token 及供应商美元报价结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '员工可按当前版本选择比例、分辨率、画质、生成张数和文件格式。添加参考图后进入图片编辑。' }}</p>
           <p v-if="!isVideo && modelVersion?.capabilities" class="setup-hint">
             当前版本每次最多生成 {{ modelVersion.capabilities.parametersSchema.properties.n?.maximum ?? 1 }} 张，
             最多使用 {{ modelVersion.capabilities.referenceRules.maxTotal }} 张参考图。
@@ -146,10 +147,7 @@ const confirmRetest = () => prepareTest(true)
             <el-table-column :label="nativeGateway ? '含参考视频（USD）' : '含参考视频（CNY / 百万输出 Token）'"><template #default="{ row }"><span v-if="nativeGateway">{{ row.withVideo }}</span><el-input v-else v-model="row.withVideo" inputmode="decimal" :aria-label="`${row.resolution} 含参考视频价格`" /></template></el-table-column>
             <el-table-column :label="nativeGateway ? '无参考视频（USD）' : '无参考视频（CNY / 百万输出 Token）'"><template #default="{ row }"><span v-if="nativeGateway">{{ row.withoutVideo }}</span><el-input v-else v-model="row.withoutVideo" inputmode="decimal" :aria-label="`${row.resolution} 无参考视频价格`" /></template></el-table-column>
           </el-table>
-          <div v-if="modelName === 'mm-h3'" class="setup-grid">
-            <el-form-item label="视频合计单价（USD / 秒）"><el-input v-model="form.secondPrice" inputmode="decimal" /></el-form-item>
-            <el-form-item label="超过前 5 张的图片单价（USD / 张）"><el-input v-model="form.extraImagePrice" inputmode="decimal" /></el-form-item>
-          </div>
+          <H3Pricing v-if="modelName === 'mm-h3'" />
           <div v-if="!isVideo" class="setup-grid">
             <el-form-item label="输入单价（USD / 百万 Token）"><el-input v-model="form.inputPrice" /></el-form-item>
             <el-form-item label="输出单价（USD / 百万 Token）"><el-input v-model="form.outputPrice" /></el-form-item>
@@ -168,14 +166,14 @@ const confirmRetest = () => prepareTest(true)
         <template v-else-if="currentStep === 2">
           <div class="test-overview">
             <div><span class="test-eyebrow">{{ isVideo ? '视频模型' : '图片模型' }}</span><h2>{{ modelName }}</h2><p>{{ account?.accountCode }} · USD 按实际用量计费</p></div>
-            <el-tag :type="platformEnabled || enabled ? 'success' : 'info'" effect="plain">{{ platformEnabled ? '全平台已启用' : enabled ? '模型已就绪' : '待验证' }}</el-tag>
+            <el-tag :type="readyToEnable ? 'success' : 'info'" effect="plain">{{ platformEnabled ? '全平台已启用' : enabled ? '模型已就绪' : readyToEnable ? '测试已通过' : '待验证' }}</el-tag>
           </div>
           <TestEvidence ref="testEvidence" hide-entry :submission-error="error" :submitting="pending" :submission-uncertain="uncertain" @start="submitPreparedTest" :test-id="test?.id || ''" :kind="isVideo ? 'video' : 'image'"
             :credential-version-id="credentialVersion?.id || ''" :model-version-id="modelVersion?.id || ''"
             :image-test="nativeGateway && !isVideo ? form.imageTest : undefined" :cost-center-id="selection.center" @ready="testRuntimeReady = $event" />
           <section class="test-workspace">
             <div class="test-section-heading"><h4>生成测试 <span v-if="enabled" class="optional-label">可选</span></h4><span class="service-status" :class="{ ready: testRuntimeReady }"><i></i>{{ testRuntimeReady ? '测试服务就绪' : '测试服务暂未就绪' }}</span></div>
-            <p class="test-description">{{ enabled ? '需要验证生成效果或费用记录时，可发起一次新测试。' : '先完成一次生成测试，再启用模型。' }}点击后先预览请求。</p>
+            <p class="test-description">{{ enabled ? '需要验证生成效果或费用记录时，可发起一次新测试。' : '先完成一次生成测试，再启用模型。' }}{{ isVideo ? '可先预览创建和查询请求。开始测试后，后台创建一次任务，再自动轮询结果。' : '点击后先预览请求。' }}</p>
             <div v-if="test && test.state !== 'pending'" class="last-test"><span>最近一次测试</span><el-tag size="small" :type="test.state === 'passed' ? 'success' : 'warning'" effect="plain">{{ test.state === 'passed' ? '通过' : '未通过' }}</el-tag><span v-if="test.state === 'failed'">请从模型列表的“测试记录”查看原因。</span></div>
             <TestProgress v-if="test?.state === 'pending'" :message="test.progress?.message || (test.providerCallId ? '后台已开始执行测试…' : '测试已登记，等待后台执行…')" />
             <div class="test-controls">

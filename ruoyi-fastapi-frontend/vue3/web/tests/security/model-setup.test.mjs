@@ -290,14 +290,21 @@ test('非法汇率或价格在任何写入之前提示，不创建价格和付�
   h.close()
 })
 
-test('SD 换算不先舍入美元单价，H3 独立更新秒价和图片价', () => {
+test('SD 换算不先舍入美元单价，H3 两档始终按官方秒价和图片阶梯配置', () => {
   const sd = editedVideoItems('mm-eva-sd-2.5', { resolution: '720p', has_video_input: true }, {
     exchangeRate: '6.69', videoPrices: [{ resolution: '720p', withVideo: '42', withoutVideo: '70' }] })
   assert.equal(sd[0].unitQuantity, '6690000')
   assert.equal(sd[0].unitPrice, '42')
-  const h3 = editedVideoItems('mm-h3', {}, { secondPrice: '0.15', extraImagePrice: '0.06' })
-  assert.equal(h3.find(row => row.itemCode === 'output_seconds').unitPrice, '0.15')
-  assert.equal(h3.find(row => row.itemCode === 'input_images' && row.quantityFrom === '5').unitPrice, '0.06')
+  const cap = sdCapabilities(findVideoModel('mm-h3', true), true)
+  assert.deepEqual(cap.variantDimensions.resolution.enum, ['768P', '2K'])
+  assert.equal(cap.referenceRules.maxTotal, 12)
+  for (const [resolution, price] of [['768P', '0.08'], ['2K', '0.13']]) {
+    const items = editedVideoItems('mm-h3', { resolution }, { secondPrice: '99' }, true)
+    assert.equal(items[0].unitPrice, price)
+    assert.equal(items[1].quantityTo, '5')
+    assert.equal(items[2].unitPrice, '0.04')
+  }
+  assert.throws(() => editedVideoItems('mm-h3', { resolution: '4K' }, {}, true))
 })
 
 test('已通过模型可手动再测一次，执行中不能重复提交', async () => {

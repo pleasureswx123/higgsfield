@@ -1,5 +1,5 @@
 /** 列表仅陈述已保存状态；不把发布或路由配置等同于供应商实时可用。 */
-import { findVideoModel, gatewaySeedance25 } from './videoModels.js'
+import { findVideoModel, supportsGatewayModel } from './videoModels.js'
 export function usesGatewayCatalog(connection) {
   return connection?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw'
 }
@@ -13,7 +13,7 @@ export function catalogChoice(alias, existing) {
 }
 
 export function modelHubState(model, versions, routes, liveCatalog = false) {
-  const supported = (model.code === 'mm-imagen2' && model.kind === 'image') || (model.kind === 'video' && !!findVideoModel(model.code) && (!liveCatalog || gatewaySeedance25(findVideoModel(model.code)?.alias)))
+  const supported = (model.code === 'mm-imagen2' && model.kind === 'image') || (model.kind === 'video' && !!findVideoModel(model.code) && (!liveCatalog || supportsGatewayModel(findVideoModel(model.code)?.alias)))
   const published = versions.filter(row => row.status === 'published')
   const enabled = published.length > 0 && routes?.some(row => row.modelId === model.id && row.enabled && row.credentials.length)
   if (enabled) return { label: '已配置全平台使用', tone: 'success', supported, next: '可前往制作端验证生成，也可查看当前配置。' }

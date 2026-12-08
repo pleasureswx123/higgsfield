@@ -14,7 +14,8 @@ def video_download_policy():
         config = json.loads(os.environ.get('HF_OUTPUT_DOWNLOAD_POLICY', json.dumps({
             'allowed_hosts': ['ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com',
                               'ark-acg.tos-cn-beijing.volces.com',
-                              'ark-acg-cn-beijing.tos-cn-beijing.volces.com'],
+                              'ark-acg-cn-beijing.tos-cn-beijing.volces.com',
+                              'video-product.cdn.minimax.io'],
             # 跨境媒体下载可能持续数分钟；保留读取停滞超时和字节上限，避免正常传输被过早中断。
             'max_bytes': 1_000_000_000, 'timeout_seconds': 900})))
         if not isinstance(config, dict) or set(config) - {'allowed_hosts', 'max_bytes', 'timeout_seconds', 'range_concurrency'}:

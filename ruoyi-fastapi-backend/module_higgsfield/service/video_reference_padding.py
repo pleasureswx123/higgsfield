@@ -32,7 +32,17 @@ def upload_policy(alias, version_id, configured=None):
         except ValueError:
             WorkspaceService.conflict('PROVIDER_MEDIA_POLICY_INVALID', '此模型的素材上传配置有误，请联系管理员')
     policy = configured.model_versions.get(str(version_id)) if configured else None
-    if policy is None and (alias in SD_MODELS or alias == 'mm-h3'):
+    if policy is None and alias == 'mm-h3':
+        policy = DirectUploadPolicy(
+            roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video', 'reference_audio'],
+            mimeLimits={
+                **{mime: 30_000_000 for mime in ('image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif')},
+                **{mime: 50_000_000 for mime in ('video/mp4', 'video/quicktime')},
+                'audio/mpeg': 15_000_000, 'audio/wav': 15_000_000,
+            },
+            requiredSeconds=3600, evidenceRef='MiniMax H3 视频生成指南：参考素材输入规格',
+        )
+    if policy is None and alias in SD_MODELS:
         policy = DirectUploadPolicy(
             roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video'] + (['reference_audio'] if alias in SEEDANCE_25 else []),
             imageDimensions=SD_DIMENSIONS if alias in SD_MODELS else None,
@@ -100,6 +110,28 @@ def check_audio_inputs(media, task_type):
         total += seconds
     if len(clips) > 10 or total > 30:
         raise ValueError('最多添加 10 段参考音频，总时长不能超过 30 秒')
+
+
+def check_h3_inputs(media):
+    totals = {'audio': Decimal(0), 'video': Decimal(0)}
+    for item in media:
+        kind = item['mediaType']
+        if kind in totals:
+            try:
+                seconds = Decimal(str(item.get('seconds')))
+            except InvalidOperation:
+                raise ValueError('参考片段缺少有效时长') from None
+            if not seconds.is_finite() or not 2 <= seconds <= 15:
+                raise ValueError('H3 每段参考视频或音频须为 2～15 秒')
+            totals[kind] += seconds
+        if kind in ('image', 'video'):
+            w, h = item.get('width') or 0, item.get('height') or 0
+            if not (256 <= min(w, h) and max(w, h) <= 5760):
+                raise ValueError('H3 输入图像与视频的宽、高须在 256～5760 像素之间')
+            if item['mediaRole'] != 'reference_image' and not 0.4 <= w / h <= 2.5:
+                raise ValueError('H3 首尾帧和参考视频的宽高比须在 2:5～5:2 之间')
+    if any(total > 15 for total in totals.values()):
+        raise ValueError('H3 参考视频、参考音频的总时长分别最多为 15 秒')
 
 
 def check_image_roles(alias, media, rules):

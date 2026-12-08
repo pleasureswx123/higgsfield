@@ -48,6 +48,13 @@ class VideoPlusResponseTests(unittest.TestCase):
         # JSONB 元数据必须可序列化，不能把 Decimal 直接交给数据库。
         json.dumps(fact.model_dump(mode='json', exclude={'outputs'}))
 
+    def test_h3_official_image_count_precedes_local_count(self):
+        fact = Parser.polling(200, {'task': {'id': 'h3', 'status': 'running',
+            'usage': {'total_seconds': 15, 'input_seconds': 5, 'output_seconds': 10,
+                      'input_image_count': 7}}}, expected_task_id='h3', input_image_count=0)
+        self.assertEqual(fact.usage_fact.output_seconds, Decimal('15'))
+        self.assertEqual(fact.usage_fact.image_count, 7)
+
     def test_poll_business_error_never_becomes_success(self) -> None:
         for base in ({'status_code': 1}, {'status_code': False}, {}, None):
             fact = Parser.polling(200, {

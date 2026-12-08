@@ -11,6 +11,8 @@ IMAGE_PATH = 'v1/content/models/image/generations'
 
 
 VIDEO_PATH = 'v1/contents/generations/tasks'
+H3_PATH = 'v2/video_generation'
+H3_QUERY = 'v2/query/video_generation/'
 VIDEO_QUERY = 'v1/contents/generations/get/tasks/'
 
 
@@ -18,7 +20,9 @@ def native_gateway(config):
     return getattr(config, 'base_url', '').rstrip('/') == BASE
 
 
-def poll_path(config, identity):
+def poll_path(config, identity, model=None):
+    if native_gateway(config) and model == 'mm-h3':
+        return H3_QUERY + identity
     prefix = VIDEO_QUERY if native_gateway(config) else 'v1/video/tasks/'
     return prefix + identity
 
@@ -31,7 +35,7 @@ def native_upload(base_url, path):
 
 
 def needs_biz_id(base_url, path):
-    if base_url.rstrip('/') == BASE and (path in {VIDEO_PATH, 'v1/asset-groups', 'v1/asset-groups/page', 'v1/register/assets', 'v1/assets/get'} or path.startswith(VIDEO_QUERY)):
+    if base_url.rstrip('/') == BASE and (path in {VIDEO_PATH, H3_PATH, 'v1/asset-groups', 'v1/asset-groups/page', 'v1/register/assets', 'v1/assets/get'} or path.startswith((VIDEO_QUERY, H3_QUERY))):
         return False
     return path not in {'v1/models', IMAGE_PATH, EDIT_PATH} and not native_upload(base_url, path)
 
@@ -44,7 +48,7 @@ def probe_path(config, payload=None):
     if not native_gateway(config):
         return 'v1/chat/completions'
     if payload and 'content' in payload:
-        return VIDEO_PATH
+        return H3_PATH if payload.get('model') == 'mm-h3' else VIDEO_PATH
     return image_path(payload or {})
 
 

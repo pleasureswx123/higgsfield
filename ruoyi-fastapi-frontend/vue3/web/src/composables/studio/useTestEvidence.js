@@ -28,7 +28,7 @@ export function useTestEvidence(props, emit) {
     catch { if (alive && ticket === epoch) error.value = '读取测试视频失败，请重试；不会再次生成。' }
   }
   async function copy(curl) {
-    try { await navigator.clipboard.writeText(curl); copied.value = true }
+    try { await navigator.clipboard.writeText(curl); copied.value = curl }
     catch { error.value = '复制未成功，可选中 cURL 文本手动复制。' }
   }
   watch(() => [props.testId, props.credentialVersionId, props.modelVersionId, props.costCenterId, JSON.stringify(props.imageTest)], () => {

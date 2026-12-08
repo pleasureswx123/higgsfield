@@ -72,6 +72,7 @@ function elapsedTime(seconds) {
   return minutes ? `${minutes} 分 ${remainder} 秒` : `${remainder} 秒`
 }
 const poll = computed(() => testId.value ? detail.value?.pollRequest : preview.value?.pollPreview?.request)
+const pollCurl = computed(() => testId.value ? detail.value?.pollCurl : preview.value?.pollPreview?.curl)
 const open = ref(false)
 const unsent = computed(() => detail.value?.storedDiagnostic?.transport === 'not_sent')
 async function cancelQueued() {
@@ -82,7 +83,7 @@ async function cancelQueued() {
   finally { cancelling.value = false }
 }
 function show() { inspecting.value = ''; preparing.value = false; open.value = true; refresh() }
-function prepare() { preparing.value = true; sections.value = ['request']; open.value = true; refresh() }
+function prepare() { preparing.value = true; sections.value = props.kind === 'video' ? ['request', 'poll'] : ['request']; open.value = true; refresh() }
 const canStart = computed(() => preparing.value && runtime.value?.ready && preview.value?.request && !loading.value && !error.value && !props.submitting && !props.submissionUncertain)
 function start() { if (canStart.value) emit('start') }
 defineExpose({ show, prepare })
@@ -120,11 +121,11 @@ defineExpose({ show, prepare })
     <p v-if="!testId && !costCenterId">请先选择下方的测试费用归属，即可查看待发送请求。</p>
     <p v-if="imageSummary">{{ imageSummary }}</p>
     <el-collapse v-model="sections">
-      <el-collapse-item name="request" :title="testId ? '1. 实际发送的请求 Request' : '1. 待发送的请求 Request（尚未调用供应商）'">
+      <el-collapse-item name="request" :title="preparing && kind === 'video' ? '1. 创建视频任务（POST）' : testId ? '1. 实际发送的请求 Request' : '1. 待发送的请求 Request（尚未调用供应商）'">
 
         <p v-if="testId">{{ detail?.requestSource === 'saved' ? '发送前保存的实际请求快照。' : detail?.requestSource === 'reconstructed_hash_verified' ? '历史请求重建后已核对摘要一致。' : detail?.queueReason ? '测试尚未发送，开始执行后将在这里显示请求。' : '暂无已保存的请求快照。' }}</p>
         <pre v-if="evidence?.request">{{ json(evidence.request) }}</pre>
-        <details v-if="evidence?.curl"><summary>查看 / 复制 cURL</summary><el-button @click="copy(evidence.curl)">{{ copied ? '已复制' : '复制 cURL' }}</el-button>
+        <details v-if="evidence?.curl"><summary>查看 / 复制 cURL</summary><el-button @click="copy(evidence.curl)">{{ copied === evidence.curl ? '已复制' : '复制 cURL' }}</el-button>
           <p>密钥为占位符。查看和复制不收费；替换密钥后自行执行会再次生成并可能收费。</p><pre>{{ evidence.curl }}</pre>
         </details>
       </el-collapse-item>
@@ -137,11 +138,14 @@ defineExpose({ show, prepare })
           <pre v-if="hasResponse || !waiting">{{ detail?.submissionResponse ? json(detail.submissionResponse) : detail?.response && !detail?.pollRequest ? json(detail.response) : unsent ? '未发送，无供应商响应。' : '尚无已保存的供应商响应。' }}</pre>
         </template>
       </el-collapse-item>
-      <el-collapse-item v-if="!preparing && kind === 'video'" name="poll" title="3. 查询视频任务 Request / Response（最新一次）">
+      <el-collapse-item v-if="kind === 'video'" name="poll" :title="preparing ? '2. 轮询视频任务（GET）' : '3. 查询视频任务 Request / Response（最新一次）'">
         <pre v-if="poll">{{ json(poll) }}</pre>
+        <details v-if="pollCurl"><summary>查看 / 复制 cURL</summary><el-button @click="copy(pollCurl)">{{ copied === pollCurl ? '已复制' : '复制 cURL' }}</el-button>
+          <p>将密钥占位符替换为供应商 API Key，即可查询任务状态。</p><pre>{{ pollCurl }}</pre>
+        </details>
         <p v-if="!testId">创建成功后，用返回的任务 ID 替换 &lt;TASK_ID&gt;；后台自动查询，无需手动执行。</p>
         <p v-else>最新查询 HTTP：{{ detail?.latestPoll?.httpStatus ?? (detail?.pollRequest ? detail?.httpStatus : null) ?? '尚未记录' }} · 查询耗时：{{ elapsedTime(detail?.latestPoll?.elapsedSeconds) }} · 收到响应（本地时间）：{{ localTime(detail?.latestPoll?.receivedAt) }}</p>
-        <pre>{{ detail?.pollRequest && detail?.response ? json(detail.response) : detail?.latestPoll ? json(detail.latestPoll.response) : '暂无查询响应。' }}</pre>
+        <pre v-if="!preparing">{{ detail?.pollRequest && detail?.response ? json(detail.response) : detail?.latestPoll ? json(detail.latestPoll.response) : '暂无查询响应。' }}</pre>
       </el-collapse-item>
     </el-collapse>
     <p v-if="!preparing" class="evidence-note">响应已脱敏，图片 Base64 和临时签名地址已省略。</p>

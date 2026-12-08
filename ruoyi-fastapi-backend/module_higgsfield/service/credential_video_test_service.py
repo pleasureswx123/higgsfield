@@ -1,6 +1,6 @@
 """视频测试持久化任务编号后轮询，进程恢复也不重复提交付费生成。"""
 
-from module_higgsfield.service.gateway_image_test import native_gateway, BASE, VIDEO_PATH
+from module_higgsfield.service.gateway_image_test import native_gateway, BASE, H3_PATH, VIDEO_PATH
 from datetime import datetime, timedelta
 
 from module_higgsfield.dao.credential_test_dao import CredentialTestDao
@@ -22,7 +22,8 @@ from module_higgsfield.service.production_policy_service import ProductionPolicy
 class CredentialVideoTestService:
     @staticmethod
     async def submitted(executor, test_id, intent, response):
-        fact = VideoPlusResponseService.submission(response.http_status or 0, response.body, native=native_gateway(intent.binding.config))
+        fact = VideoPlusResponseService.submission(response.http_status or 0, response.body, native=native_gateway(intent.binding.config),
+            h3=intent.payload.get('model') == 'mm-h3')
         if fact.acceptance == 'accepted':
             submission_evidence = await executor.evidence_storage.save(response.body, intent.call_id, test_id)
             async with executor.sessions() as db:
@@ -74,6 +75,7 @@ class CredentialVideoTestService:
             transport = executor.transport_factory(binding) if executor.transport_factory else ProviderHttpService.from_versions(
                 binding.config, binding.version, crypto=executor.credentials)
             native = native_gateway(binding.config)
+            h3 = native and binding.model_version.gateway_alias == 'mm-h3'
             call_id = call.call_id
             recovered_submission = call.request_metadata.get('videoRecoveredSubmission')
             call.request_metadata = {**call.request_metadata, 'videoNextPoll': (now + timedelta(seconds=300)).isoformat()}
@@ -81,7 +83,7 @@ class CredentialVideoTestService:
             await db.commit()
         import time
         started = time.monotonic()
-        response = await transport.poll(task_id)
+        response = await transport.poll(task_id, model='mm-h3') if h3 else await transport.poll(task_id)
         from module_higgsfield.service.credential_test_detail_service import CredentialTestDetailService
         # 只保留最近一次有界脱敏查询快照，不累积大型轮询历史。
         latest = {'httpStatus': response.http_status, 'transport': response.transport,
@@ -124,7 +126,7 @@ class CredentialVideoTestService:
             if not call or not call.request_metadata.get('videoTaskId') or evidence is None:
                 return False
             task_id, call_id, status = call.request_metadata['videoTaskId'], call.call_id, evidence.http_status
-            native = call.request_metadata.get('requestSnapshot', {}).get('url') == f'{BASE}/{VIDEO_PATH}'
+            native = call.request_metadata.get('requestSnapshot', {}).get('url') in (f'{BASE}/{VIDEO_PATH}', f'{BASE}/{H3_PATH}')
             saved = bool((call.response_metadata or {}).get('testVideoFile'))
             facts = {key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}
             if call.request_metadata.get('videoRecoveredSubmission'):

@@ -4,7 +4,7 @@ import base64
 import io
 import json
 import shlex
-from module_higgsfield.service.gateway_image_test import BASE, EDIT_PATH, IMAGE_PATH, VIDEO_PATH, VIDEO_QUERY, poll_path, probe_path
+from module_higgsfield.service.gateway_image_test import BASE, EDIT_PATH, IMAGE_PATH, H3_PATH, H3_QUERY, VIDEO_PATH, VIDEO_QUERY, poll_path, probe_path
 from types import SimpleNamespace
 from PIL import Image
 from module_higgsfield.dao.production_capacity_dao import ProductionCapacityDao
@@ -29,7 +29,7 @@ class CredentialTestDetailService:
     def request_view(url, body=None, method='POST'):
         headers = {'Authorization': 'Bearer <YOUR_API_KEY>', 'X-Biz-Id': 'op',
                    'Content-Type': 'application/json', 'Accept': 'application/json', 'Accept-Encoding': 'identity'}
-        if url in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}', f'{BASE}/{VIDEO_PATH}') or url.startswith(f'{BASE}/{VIDEO_QUERY}'):
+        if url in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}', f'{BASE}/{VIDEO_PATH}', f'{BASE}/{H3_PATH}') or url.startswith((f'{BASE}/{VIDEO_QUERY}', f'{BASE}/{H3_QUERY}')):
             headers.pop('X-Biz-Id')
         request = {'method': method, 'url': url, 'headers': headers}
         curl = 'curl --request ' + method + ' ' + shlex.quote(url) + ''.join(
@@ -52,7 +52,7 @@ class CredentialTestDetailService:
         result = cls.request_view(binding.config.base_url.rstrip('/') + '/' + probe_path(binding.config, body), body)
         result['requestSource'] = 'preview'
         if binding.model_kind == 'video':
-            result['pollPreview'] = cls.request_view(binding.config.base_url + poll_path(binding.config, '<TASK_ID>'), method='GET')
+            result['pollPreview'] = cls.request_view(binding.config.base_url + poll_path(binding.config, '<TASK_ID>', body.get('model')), method='GET')
         return result
 
     @staticmethod
@@ -68,7 +68,7 @@ class CredentialTestDetailService:
                        'output_tokens', 'total_tokens', 'prompt_tokens', 'completion_tokens', 'input_tokens_details',
                        'output_tokens_details', 'text_tokens', 'image_tokens', 'cached_tokens'}
             allowed.update({'task', 'status', 'resolution', 'duration', 'ratio', 'generate_audio', 'base_resp',
-                            'status_code', 'status_msg', 'total_seconds', 'image_count', 'error', 'code'})
+                            'status_code', 'status_msg', 'task_id', 'input_image_count', 'input_seconds', 'output_seconds', 'total_seconds', 'image_count', 'error', 'code'})
             result = {}
             for key, item in value.items():
                 if key == 'b64_json':
@@ -161,7 +161,9 @@ class CredentialTestDetailService:
             result['videoArchiveIssue'] = call.request_metadata.get('videoArchiveIssue')
             if result['videoArchiveIssue'] == 'DOWNLOAD_HOST_UNCONFIRMED':
                 result['videoArchiveHost'] = call.request_metadata.get('videoArchiveHost')
-            result['pollRequest'] = cls.request_view(config.base_url + poll_path(config, result['taskId']), method='GET')['request']
+            query = cls.request_view(config.base_url + poll_path(config, result['taskId'], version.gateway_alias if version else None), method='GET')
+            result['pollRequest'] = query['request']
+            result['pollCurl'] = query['curl']
             result['hasVideo'] = bool((call.response_metadata or {}).get('testVideoFile'))
             submission = call.request_metadata.get('videoSubmissionEvidence')
             if submission:
@@ -174,7 +176,7 @@ class CredentialTestDetailService:
             try:
                 payload = CredentialTestImageProbeService.compile(SimpleNamespace(model_kind='image', config=config, model_version=version))
                 if call and WriteService.digest(payload) == call.request_hash:
-                    snapshot = {'url': config.base_url.rstrip('/') + '/' + probe_path(config), 'body': payload}
+                    snapshot = {'url': config.base_url.rstrip('/') + '/' + probe_path(config, payload), 'body': payload}
                     result['requestSource'] = 'reconstructed_hash_verified'
             except ValueError:
                 pass
@@ -193,7 +195,7 @@ class CredentialTestDetailService:
             facts = final_evidence or {key: getattr(evidence, key) for key in ('storage_key', 'sha256', 'byte_size')}
             body = await saved.load(facts, evidence.provider_call_id, test_id)
             result.update(await asyncio.to_thread(cls.inspect, body, evidence.http_status, storage, maximum,
-                bool(snapshot and snapshot['url'] in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}', f'{BASE}/{VIDEO_PATH}'))))
+                bool(snapshot and snapshot['url'] in (f'{BASE}/{IMAGE_PATH}', f'{BASE}/{EDIT_PATH}', f'{BASE}/{VIDEO_PATH}', f'{BASE}/{H3_PATH}'))))
         else:
             result['evidenceMessage'] = '尚无保存的完整响应；仅显示已记录状态，不重发请求。'
         return result

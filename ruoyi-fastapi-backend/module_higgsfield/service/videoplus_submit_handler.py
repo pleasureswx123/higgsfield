@@ -81,7 +81,7 @@ class VideoPlusSubmitHandler:
                     await ProviderResponseService.register(
                         db, context.lease, call_id, evidence, http_status=result.http_status
                     )
-            fact = VideoPlusResponseService.submission(result.http_status, result.body, native=native, sample_flow=bool(snapshot.get('videoStage')))
+            fact = VideoPlusResponseService.submission(result.http_status, result.body, native=native, h3=alias == 'mm-h3', sample_flow=bool(snapshot.get('videoStage')))
         else:
             fact = ProviderSubmissionResult(acceptance='unknown', transport=result.transport, httpStatus=result.http_status)
         await context.record_submission(call_id, fact)

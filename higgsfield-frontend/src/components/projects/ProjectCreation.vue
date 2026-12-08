@@ -339,6 +339,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <GenerationFeedbackCard v-if="latestSubmitted || progress.awaitingAccepted.value"
       :row="latestSubmitted" :awaiting="progress.awaitingAccepted.value" :error="progress.error.value" :loading="progress.loading.value"
       @refresh="progress.reload()" @detail="taskId = $event" />
+    <div class="creation-composer-area">
     <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" @submit.prevent>
     <ElFormItem ref="promptField" prop="prompt" :show-message="false">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
@@ -492,6 +493,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <span v-if="opening" class="sr-only" role="status">正在载入创作参数…</span>
     <p v-if="notice" role="status">{{ notice }}</p>
     </div>
+    </div>
     <DraftReferences :required-media-type="frames || kind === 'image' ? 'image' : undefined" :key="hasMethods ? method : kind" ref="referencePicker" picker-only link-prompt @element-select="(candidate, role) => promptEditor?.insert(candidate, role)" @uploaded="emit('assetsChanged', [body.folderId ?? null])" @picker-open="pickerOpen = $event"
       @asset-deleted="removeDeletedAsset" :folder-id="body.folderId ?? null" v-model="references" :project-id="projectId"
       :disabled="draftLocked || opening || generation.locked.value" :protected-keys="protectedReferenceKeys" :model="inputModel" />
@@ -517,8 +519,8 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 .compact-notice { margin:6px 12px; font-size:12px; color:var(--muted-foreground); }
 /* 不使用 transform 居中，避免后代固定弹层被限制在创作栏内。 */
 .creation-dock { position:sticky; z-index:20; bottom:50px; width:min(100%, 1000px); margin:16px auto 0 !important; overflow:visible; }
-.creation-expanded { max-height:55vh; overflow:auto; padding:12px; margin-bottom:8px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); }
-.creation-dock .creation-expanded { position:absolute; bottom:100%; left:0; right:0; box-shadow:0 -12px 40px #0002; }
+.creation-composer-area { position:relative; }
+.creation-expanded { position:absolute; z-index:20; bottom:100%; inset-inline:0; max-height:55vh; overflow:auto; padding:12px; margin-bottom:8px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); box-shadow:0 -12px 40px #0002; }
 .creation-dock :deep(.creation-composer-bar) {
   padding:4px;
   background:var(--surface);

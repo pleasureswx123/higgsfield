@@ -6,7 +6,7 @@ from pydantic import SecretStr
 
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
 from module_higgsfield.service.video_reference_adaptation import video_lengths
-from module_higgsfield.service.video_reference_padding import SEEDANCE_25, check_audio_inputs, check_image_roles, check_video_inputs
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25, check_audio_inputs, check_h3_inputs, check_image_roles, check_video_inputs
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from utils.output_source_util import validate_output_source
 
@@ -36,7 +36,7 @@ class VideoPlusRequestService:
         media_urls: dict[int, SecretStr] | None = None,
         *, native: bool = False,
     ) -> dict:
-        if native and gateway_alias not in SEEDANCE_25:
+        if native and gateway_alias not in SEEDANCE_25 and gateway_alias != 'mm-h3':
             raise ValueError('此模型尚未接通新版视频生成')
         stage = snapshot.get('videoStage')
         if stage and (not native or gateway_alias not in SEEDANCE_25):
@@ -68,11 +68,11 @@ class VideoPlusRequestService:
         ModelCapabilityService.references(capabilities, compiled)
         urls = media_urls or {}
         media = compiled['media']
-        if any(item['mediaType'] == 'audio' for item in media) and (not native or gateway_alias not in SEEDANCE_25):
+        if any(item['mediaType'] == 'audio' for item in media) and (not native or (gateway_alias not in SEEDANCE_25 and gateway_alias != 'mm-h3')):
             raise ValueError('此线路未开放参考音频')
         check_audio_inputs(media, task_type)
         check_image_roles(gateway_alias, media, capabilities.reference_rules)
-        standard_25 = native or gateway_alias == 'mm-eva-sd-2.5'
+        standard_25 = (native and gateway_alias in SEEDANCE_25) or gateway_alias == 'mm-eva-sd-2.5'
         if standard_25 and any(item['mediaRole'] == 'first_frame' for item in media):
             parameters['ratio'] = 'adaptive'
         if standard_25:
@@ -90,6 +90,9 @@ class VideoPlusRequestService:
             elif not native and any(item['mediaRole'].startswith('reference_') for item in media):
                 parameters['omni_reference_task_type'] = 'reference'
         if gateway_alias == 'mm-h3':
+            check_h3_inputs(media)
+            if any(item['mediaRole'] in ('first_frame', 'last_frame') for item in media):
+                parameters['ratio'] = 'adaptive'
             if not media and parameters.get('ratio') == 'adaptive':
                 raise ValueError('H3 文生视频必须选择具体比例')
         if set(urls) != set(range(len(media))):
@@ -123,8 +126,8 @@ class VideoPlusRequestService:
             prompt = '编辑视频 1。' + prompt
         elif task_type == 'extend':
             prompt = ('向前延长视频 1。' if direction == 'before' else '向后延长视频 1。') + prompt
-        if gateway_alias == 'mm-h3' and not prompt.strip():
-            raise ValueError('H3 必须填写提示词')
+        if gateway_alias == 'mm-h3' and (not prompt.strip() or len(prompt) > 7000):
+            raise ValueError('H3 提示词须为 1～7000 个字符')
         if stage == 'sample':
             if parameters.get('resolution') != '480p':
                 raise ValueError('样片只能生成 480p')

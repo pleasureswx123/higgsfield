@@ -9,6 +9,7 @@ from module_higgsfield.service.provider_exchange_service import ProviderExchange
 from module_higgsfield.service.provider_http_service import ProviderHttpService
 from module_higgsfield.service.provider_job_binding_service import ProviderJobBindingService
 from module_higgsfield.service.write_service import WriteService
+from module_higgsfield.dao.model_dao import ModelDao
 from module_higgsfield.dao.tracking_window_dao import TrackingWindowDao
 from module_higgsfield.service.production_policy_service import ProductionPolicyService
 
@@ -38,6 +39,10 @@ class VideoPlusPollHandler:
             if config.adapter_version != 'videoplus-v1':
                 WorkspaceService.conflict('PROVIDER_ADAPTER_UNSUPPORTED', '固定连接版本未选择VideoPlus适配器')
             transport = ProviderHttpService.from_versions(config, version, crypto=self.credential_crypto)
+            model_version = await ModelDao.version(db, job.model_version_id)
+            if model_version is None:
+                WorkspaceService.conflict('PROVIDER_BINDING_INVALID', '原任务的模型版本不存在')
+            alias = model_version.gateway_alias
             task_id = job.upstream_task_id
             request_hash = WriteService.digest(
                 {
@@ -51,7 +56,7 @@ class VideoPlusPollHandler:
             # 会话关闭会释放读取与配置锁；随后另一个短事务持久化查询意图。
         call_id = await context.begin_poll(request_hash)
         ProviderExchangeService.bind(transport, context, call_id)
-        result = await transport.poll(task_id)
+        result = await transport.poll(task_id, model=alias)
         await context.record_poll(
             call_id,
             http_status=result.http_status,

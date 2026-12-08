@@ -57,7 +57,7 @@ class CredentialTestImageProbeService:
             from module_higgsfield.service.videoplus_request_service import VideoPlusRequestService
             capabilities = ModelCapabilities.model_validate(binding.model_version.capabilities)
             return VideoPlusRequestService.video(binding.model_version.gateway_alias, capabilities, {
-                'parameters': {'duration': 5, 'resolution': '2K' if binding.model_version.gateway_alias == 'mm-h3' else '720p', 'ratio': '16:9'},
+                'parameters': {'duration': 4 if binding.model_version.gateway_alias == 'mm-h3' else 5, 'resolution': '2K' if binding.model_version.gateway_alias == 'mm-h3' else '720p', 'ratio': '16:9'},
                 'compiled': {'compilerVersion': 1, 'media': [], 'promptParagraphs': [[{
                     'type': 'text', 'text': '海浪缓缓拍打沙滩，固定镜头，自然日光。'}]]}}, native=native)
         if (binding.model_kind != 'image' or binding.model_version is None

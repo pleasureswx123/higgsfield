@@ -30,7 +30,7 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 class VideoPlusResponseService:
     @staticmethod
-    def submission(http_status: int, body: object, *, native=False, sample_flow=False) -> ProviderSubmissionResult:
+    def submission(http_status: int, body: object, *, native=False, sample_flow=False, h3=False) -> ProviderSubmissionResult:
         facts = {'acceptance': 'unknown', 'transport': 'response', 'httpStatus': http_status}
         # 只识别已验证的输入拒绝，带有受理标识的响应仍需核查。
         error = body.get('error') if isinstance(body, dict) else None
@@ -59,6 +59,12 @@ class VideoPlusResponseService:
         if not HTTP_SUCCESS_START <= http_status < HTTP_SUCCESS_END or not isinstance(body, dict):
             return ProviderSubmissionResult(**facts)
         try:
+            if native and h3:
+                base = body.get('base_resp', {'status_code': 0})
+                if body.get('error') or not isinstance(base, dict) or type(base.get('status_code')) is not int or base['status_code'] != 0:
+                    return ProviderSubmissionResult(**facts)
+                task_id = IDENTIFIER.validate_python(body.get('task_id'))
+                return ProviderSubmissionResult(**(facts | {'acceptance': 'accepted', 'upstreamTaskId': task_id}))
             if native:
                 # 新网关创建成功时可只返回任务编号和业务成功码，状态在查询接口返回。
                 id_receipt = sample_flow and body.keys() - {'_platformGatewayHeaders'} == {'id'}
@@ -129,7 +135,9 @@ class VideoPlusResponseService:
         VideoPlusResponseService._usage(body, fact, native)
         if is_h3:
             usage = dict(body['usage']) if isinstance(body.get('usage'), dict) else {}
-            if 'image_count' not in usage and input_image_count is not None:
+            if 'input_image_count' in usage:
+                usage['image_count'] = usage['input_image_count']
+            elif 'image_count' not in usage and input_image_count is not None:
                 usage['image_count'] = input_image_count
             fact.usage_fact = UsageNormalizationService.h3(usage)
         if state == 'succeeded':

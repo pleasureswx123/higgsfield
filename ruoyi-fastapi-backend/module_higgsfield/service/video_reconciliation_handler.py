@@ -1,5 +1,6 @@
 """未知视频提交从已登记的加密原始响应恢复，不重新请求生成。"""
 
+from module_higgsfield.dao.model_dao import ModelDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.dao.provider_response_dao import ProviderResponseDao
 from module_higgsfield.service.job_lease_service import JobLeaseService
@@ -25,7 +26,9 @@ class VideoReconciliationHandler:
                 and call.credential_version_id == job.credential_version_id
                 and evidence and evidence.job_id == job.job_id
             ):
+                model_version = await ModelDao.version(db, job.model_version_id)
                 saved = {
+                    'h3': model_version is not None and model_version.gateway_alias == 'mm-h3',
                     'sample_flow': bool(job.input_snapshot.get('videoStage')),
                     'native': call.request_metadata.get('nativeVideo', False),
                     'call_id': call.call_id, 'job_id': job.job_id,
@@ -37,7 +40,7 @@ class VideoReconciliationHandler:
             return
         # 文件校验、解密及解析均在数据库事务外执行。
         body = await self.evidence_storage.load(saved['files'], saved['call_id'], saved['job_id'])
-        fact = VideoPlusResponseService.submission(saved['http_status'], body, native=saved['native'], sample_flow=saved['sample_flow'])
+        fact = VideoPlusResponseService.submission(saved['http_status'], body, native=saved['native'], h3=saved['h3'], sample_flow=saved['sample_flow'])
         if fact.acceptance == 'unknown':
             await context.require_manual_review()
             return

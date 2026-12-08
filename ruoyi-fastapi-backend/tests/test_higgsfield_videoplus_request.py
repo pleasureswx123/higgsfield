@@ -9,6 +9,26 @@ from tests.test_higgsfield_model_capabilities import capability
 
 
 class VideoPlusRequestTests(unittest.TestCase):
+    def test_h3_native_audio_and_tail_frame(self):
+        from module_higgsfield.entity.vo.model_capability_vo import MediaRoleRule
+        cap = capability()
+        cap.reference_rules.roles['first_frame'].min_count = 0
+        cap.reference_rules.roles['last_frame'] = MediaRoleRule(mediaTypes=['image'], maxCount=1)
+        cap.reference_rules.roles['reference_audio'] = MediaRoleRule(mediaTypes=['audio'], maxCount=3)
+
+        def compile_item(item):
+            return VideoPlusRequestService.video('mm-h3', cap, {
+                'parameters': {'duration': 6}, 'compiled': {'compilerVersion': 1, 'media': [dict(item, ordinal=0)],
+                'promptParagraphs': [[{'type': 'text', 'text': '海边日出'}]]}},
+                {0: SecretStr('https://example.com/media')}, native=True)
+
+        audio = dict(mediaRole='reference_audio', mediaType='audio', seconds='15', mimeType='audio/wav', byteSize=100)
+        self.assertEqual(compile_item(audio)['content'][1]['role'], 'reference_audio')
+        with self.assertRaisesRegex(ValueError, '15 秒'):
+            compile_item(dict(audio, seconds='16'))
+        tail = dict(mediaRole='last_frame', mediaType='image', width=1280, height=720)
+        self.assertEqual(compile_item(tail)['ratio'], 'adaptive')
+
     def test_eva_sample_poll_from_job_34(self):
         from datetime import datetime, timedelta, timezone
         from module_higgsfield.service.sample_video_service import SampleVideoService

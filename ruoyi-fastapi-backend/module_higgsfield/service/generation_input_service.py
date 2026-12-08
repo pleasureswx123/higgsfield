@@ -136,7 +136,7 @@ class GenerationInputService:
             try:
                 if compiled['media']:
                     policy = upload_policy(row[1].gateway_alias, row[1].model_version_id)
-                    if native_video or row[1].gateway_alias == 'mm-eva-sd-2.5':
+                    if (native_video and row[1].gateway_alias in SEEDANCE_25) or row[1].gateway_alias == 'mm-eva-sd-2.5':
                         compiled['videoAdaptation'] = 1
                     for item in compiled['media']:
                         if compiled.get('videoAdaptation') and item['mediaRole'] == 'reference_video':

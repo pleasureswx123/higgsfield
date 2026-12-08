@@ -7,7 +7,9 @@ import { useAuthStore } from '@/stores/auth'
 export function useCreationDestination(projectId: string, selected: () => string | null, canCreate: () => boolean) {
   const auth = useAuthStore()
   const open = ref(false), label = ref('全部素材 · 根目录'), error = ref(''), loading = ref(false)
-  const path = ref<Folder[]>([]), rows = ref<Folder[]>([]), page = ref(1), hasNext = ref(false)
+  const path = ref<Folder[]>([]), rows = ref<Folder[]>([])
+  const choice = ref<Folder | null>(null)
+  let savedPath: Folder[] = []
   const generationBlock = ref('正在检查保存位置')
   const emptyProject = ref(false), creating = ref(false), createError = ref(''), uncertain = ref(false)
   let intent: { name: string; parentId: string | null; key: string } | undefined
@@ -16,6 +18,7 @@ export function useCreationDestination(projectId: string, selected: () => string
   watch([selected, () => auth.token], async ([id], _, cleanup) => {
     const controller = new AbortController()
     cleanup(() => controller.abort())
+    savedPath = []
     generationBlock.value = '正在检查保存位置'
     label.value = id ? '读取保存位置…' : '全部素材 · 根目录'
     if (!auth.token) return
@@ -32,7 +35,11 @@ export function useCreationDestination(projectId: string, selected: () => string
     emptyProject.value = false
     try {
       const result = await readFolder(id, controller.signal)
-      if (!controller.signal.aborted) { label.value = [...result.data.ancestors, result.data.folder].map(item => item.name).join(' / '); generationBlock.value = '' }
+      if (!controller.signal.aborted) {
+        savedPath = [...result.data.ancestors, result.data.folder]
+        label.value = savedPath.map(item => item.name).join(' / ')
+        generationBlock.value = ''
+      }
     } catch { if (!controller.signal.aborted) { label.value = '保存位置暂不可用，请重新选择'; generationBlock.value = label.value } }
   }, { immediate: true })
   async function load() {
@@ -40,9 +47,15 @@ export function useCreationDestination(projectId: string, selected: () => string
     request?.abort(); request = new AbortController()
     loading.value = true; error.value = ''
     try {
-      const result = await listFolders(projectId, { parentId: path.value.at(-1)?.id ?? null, folderKind: 'media', pageNum: page.value, pageSize: 30, sort: 'nameAsc' }, request.signal)
-      if (ticket !== sequence) return
-      rows.value = result.rows; hasNext.value = result.hasNext
+      const parentId = path.value.at(-1)?.id ?? null
+      const folders: Folder[] = []
+      for (let pageNum = 1; ; pageNum++) {
+        const result = await listFolders(projectId, { parentId, folderKind: 'media', pageNum, pageSize: 100, sort: 'nameAsc' }, request.signal)
+        if (ticket !== sequence) return
+        folders.push(...result.rows)
+        if (!result.hasNext || !result.rows.length) break
+      }
+      rows.value = folders
     } catch (cause) { if (ticket === sequence) error.value = cause instanceof Error ? cause.message : '目录读取失败' }
     finally { if (ticket === sequence) loading.value = false }
   }
@@ -62,10 +75,23 @@ export function useCreationDestination(projectId: string, selected: () => string
       createError.value = cause instanceof Error ? cause.message : '创建失败，请重试'
     } finally { if (epoch === lifetime) creating.value = false }
   }
-  function navigate(next: Folder[]) { path.value = next; page.value = 1; rows.value = []; void load() }
-  function start() { open.value = true; navigate([]) }
+  function navigate(next: Folder[]) {
+    path.value = next
+    choice.value = next.at(-1) ?? null
+    rows.value = []
+    void load()
+  }
+  function start() {
+    open.value = true
+    if (uncertain.value) return
+    navigate(savedPath.slice(0, -1))
+    choice.value = savedPath.at(-1) ?? null
+  }
+  watch(open, visible => {
+    if (!visible) { sequence++; request?.abort(); loading.value = false }
+  })
   function stop() { lifetime++; creating.value = false; sequence++; request?.abort(); open.value = false; rows.value = []; loading.value = false }
   watch(() => auth.token, () => { stop(); intent = undefined; uncertain.value = false })
   onBeforeUnmount(stop)
-  return { generationBlock, emptyProject, creating, createError, uncertain, create, open, label, path, rows, page, hasNext, loading, error, load, navigate, start }
+  return { generationBlock, emptyProject, creating, createError, uncertain, create, open, label, path, choice, rows, loading, error, load, navigate, start }
 }

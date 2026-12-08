@@ -6,6 +6,7 @@ import useSettingsStore from '@/store/modules/settings'
 import { useModelHub } from '@/composables/studio/useModelHub'
 import { useCatalogBilling } from '@/composables/studio/useCatalogBilling'
 import { usesGatewayCatalog } from '@/utils/modelHub'
+import H3Pricing from '../setup/H3Pricing.vue'
 import ModelTestHistory from './ModelTestHistory.vue'
 import ModelProfileEditor from '../models/ModelProfileEditor.vue'
 import ModelVersionEditor from '../models/ModelVersionEditor.vue'
@@ -28,7 +29,7 @@ const nextModel = computed(() => models.value.find(row => row.state.supported &&
 const configured = computed(() => models.value.some(row => row.state.tone === 'success'))
 const waiting = computed(() => models.value.filter(row => !row.state.supported && !row.versions.length).length)
 const billingTarget = computed(() => detail.value && usesGatewayCatalog(connection.value) && can('model:write') && can('billing:price:read') ? detail.value : null)
-const billing = useCatalogBilling(billingTarget)
+const billing = useCatalogBilling(computed(() => billingTarget.value?.code === 'mm-h3' ? null : billingTarget.value))
 const imageProbeReady = computed(() => usesGatewayCatalog(connection.value) && detail.value?.code === 'mm-imagen2' && detail.value.kind === 'image')
 watch(selected, () => { detail.value = undefined })
 let openedAdd = false
@@ -108,7 +109,11 @@ async function saved() { detail.value = undefined; await load() }
           <li><strong>登记模型 · 已完成</strong><p>{{ connection?.name }} · {{ detail.displayName }} <el-button v-if="can('model:write')" link type="primary" @click="editor.start(selected, detail)">修改显示名称</el-button></p></li>
           <li><strong>确认接入配置</strong><p>开发接通接口后，管理员核对开放能力与计费规则。</p>
             <template v-if="billingTarget">
-              <p v-if="billing.loading.value">正在读取供应商计费规则…</p>
+              <template v-if="detail.code === 'mm-h3'">
+                <H3Pricing />
+                <el-button type="primary" plain @click="emit('configure', { connection: selected, model: detail.id })">配置模型与价格</el-button>
+              </template>
+              <p v-else-if="billing.loading.value">正在读取供应商计费规则…</p>
               <p v-else-if="billing.error.value">{{ billing.error.value }} <el-button link @click="billing.retry">重新读取</el-button></p>
               <el-collapse v-else-if="billing.rules.value.length"><el-collapse-item :title="`查看供应商报价（${billing.rules.value.length} 条规则）`">
                 <ul><li v-for="(rule, index) in billing.rules.value" :key="index">{{ usageLabels[rule.usage_field] || rule.usage_field }} · 每 {{ Number(rule.per).toLocaleString('zh-CN') }} {{ unitLabels[rule.unit] || rule.unit }} 计 {{ rule.price }} 美元<span v-if="rule.free_quantity">，免费额度 {{ rule.free_quantity }}</span><span v-if="rule.conditions">，适用条件 {{ describeConditions(rule.conditions) }}</span></li></ul>

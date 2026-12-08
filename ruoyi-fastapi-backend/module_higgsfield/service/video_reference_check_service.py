@@ -15,7 +15,7 @@ from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.reference_compile_service import ReferenceCompileService
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.video_reference_adaptation import video_lengths, video_needs_copy
-from module_higgsfield.service.video_reference_padding import check_audio_inputs, check_image_roles, requires_copy, upload_policy
+from module_higgsfield.service.video_reference_padding import check_audio_inputs, check_h3_inputs, check_image_roles, requires_copy, upload_policy
 
 
 class VideoReferenceCheckService:
@@ -40,6 +40,8 @@ class VideoReferenceCheckService:
         try:
             lengths = video_lengths(media, payload.task_type) if standard_25 else {}
             seconds = sum(lengths.values())
+            if alias == 'mm-h3':
+                check_h3_inputs(media)
             check_audio_inputs(media, payload.task_type)
             for item in media:
                 if item['mediaType'] == 'audio':
