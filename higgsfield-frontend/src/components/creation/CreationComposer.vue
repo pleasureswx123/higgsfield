@@ -14,7 +14,7 @@ import { requestedVideoSeconds } from '@/utils/requestedVideoSeconds'
 import { imageSize, imageSizeIssue } from '@/utils/imageSize'
 import type { ModelCapability, ParameterRule, Scalar } from '@/api/creation'
 
-import type { CreationMethod } from '@/composables/useVideoCreationMethod'
+import { isH3, type CreationMethod } from '@/composables/useVideoCreationMethod'
 const methodLabels: Record<CreationMethod, string> = { free: '自由创作', frames: '首尾帧', edit: '编辑视频', extend: '延长视频' }
 // 全平台共用的创作栏。只展示和发出操作，不自行请求或持有项目业务状态。
 const props = withDefaults(defineProps<{
@@ -36,6 +36,7 @@ const props = withDefaults(defineProps<{
   jobLabel?: string
   jobSpinning?: boolean
   activeTask?: boolean
+  h3TextOnly?: boolean
   creationMethod?: CreationMethod
   frameRatioLocked?: boolean
   imageEdit?: boolean
@@ -148,7 +149,7 @@ function modelSubtitle(model: ModelCapability) {
   if (model.kind === 'image' && model.menuMeta.family === 'gpt-image-2') {
     const reference = model.referenceRules.roles.reference_image
     if (!reference?.maxCount) return '支持文生图'
-    return reference.minCount > 0 ? '支持图片编辑' : '支持文生图和图片编辑'
+    return reference.minCount > 0 ? '支持图片编辑' : '支持自由创作和图片编辑'
   }
   if (model.supportsVideoSample) return '支持 480p 样片'
   return [model.menuMeta.family, model.menuMeta.releaseLabel, model.menuMeta.tier].filter(Boolean).join(' · ')
@@ -156,12 +157,22 @@ function modelSubtitle(model: ModelCapability) {
 const modelOptions = computed(() => {
   const rows = catalogModels.value.filter(model => model.kind === props.kind)
   if (props.kind !== 'video') return rows
-  return Object.values(seedanceNames).flatMap(name => {
+  const seedance = Object.values(seedanceNames).flatMap(name => {
     const model = props.selected && seedanceName(props.selected) === name
       ? props.selected : rows.find(item => seedanceName(item) === name)
     return model ? [model] : []
   })
+  return [...seedance, ...rows.filter(isH3)]
 })
+const methodOptions = computed<CreationMethod[]>(() => {
+  if (isH3(props.selected)) return ['free', 'frames']
+  return props.selected?.parametersSchema.properties.omni_reference_task_type
+    ? ['free', 'frames', 'edit', 'extend'] : ['free', 'frames']
+})
+function methodTitle(method: CreationMethod) {
+  if (method === 'frames' && isH3(props.selected)) return '首帧/尾帧图生视频'
+  return methodLabels[method]
+}
 const menu = ref('')
 const modelQuery = ref('')
 const filteredModels = computed(() => modelOptions.value.filter(model =>
@@ -200,7 +211,7 @@ function listedOptions(name: string, rule: ParameterRule) {
 const screenFields = computed(() => {
   const fields = props.selected?.parametersSchema.properties
   if (props.kind === 'video' && fields?.ratio?.enum?.length && fields.resolution?.enum?.length)
-    return { ratioKey: 'ratio', ratios: fields.ratio.enum, resolutions: sample.value ? ['480p'] : fields.resolution.enum }
+    return { ratioKey: 'ratio', ratios: props.h3TextOnly ? fields.ratio.enum.filter(value => value !== 'adaptive') : fields.ratio.enum, resolutions: sample.value ? ['480p'] : fields.resolution.enum }
   if (mappedImageSize.value && fields?.aspect_ratio?.enum?.length && fields.resolution?.enum?.length)
     return { ratioKey: 'aspect_ratio', ratios: fields.aspect_ratio.enum, resolutions: fields.resolution.enum }
 })
@@ -230,7 +241,7 @@ const screenSummary = computed(() => {
   if (screenRatio.value === 'Custom') return String(valueOf('custom_size') || '自定义尺寸').replace('x', ' × ')
   return `${screenRatio.value} · ${resolutionHint('resolution', valueOf('resolution') ?? '2K')}`
 })
-const follows = computed(() => props.frameRatioLocked ? '跟随首帧'
+const follows = computed(() => props.frameRatioLocked ? (isH3(props.selected) ? '跟随输入帧' : '跟随首帧')
   : props.creationMethod === 'edit' || props.creationMethod === 'extend' ? '跟随原片' : '')
 const seedance25 = computed(() => props.selected?.menuMeta.aliases.some(alias => ['mm-eva-sd-2.5', 'mm-nova-sd-2.5'].includes(alias)))
 function ratioLabel(value: Scalar | undefined) {
@@ -390,9 +401,9 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
             </div>
           </StudioPopover>
           <StudioPopover v-if="creationMethod" placement="top-start" :width="174" :visible="menu === 'method'" :disabled="disabled" @update:visible="menu = $event ? 'method' : ''" popper-class="creation-control-popover">
-            <template #reference><button type="button" class="composer-tool" :disabled="disabled" :aria-label="'创作方式：' + methodLabels[creationMethod]" title="创作方式"><IconLayoutColumns :size="16" /><ParameterLabel :options="Object.values(methodLabels)">{{ methodLabels[creationMethod] }}</ParameterLabel>▾</button></template>
+            <template #reference><button type="button" class="composer-tool" :disabled="disabled" :aria-label="'创作方式：' + methodTitle(creationMethod)" title="创作方式"><IconLayoutColumns :size="16" /><ParameterLabel :options="methodOptions.map(methodTitle)">{{ methodTitle(creationMethod) }}</ParameterLabel>▾</button></template>
             <span class="parameter-label">创作方式</span>
-            <div class="parameter-options"><button v-for="option in (selected?.parametersSchema.properties.omni_reference_task_type ? ['free', 'frames', 'edit', 'extend'] as const : ['free', 'frames'] as const)" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ methodLabels[option] }}</button></div>
+            <div class="parameter-options"><button v-for="option in methodOptions" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ methodTitle(option) }}</button></div>
           </StudioPopover>
           <button v-if="kind === 'video' && selected?.supportsVideoSample && !projectRequired" type="button"
             class="composer-tool" :aria-pressed="sample" :disabled="disabled || checking || saving" @click="sample = !sample">
@@ -402,9 +413,9 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
           <button v-if="creationMethod === 'extend'" type="button" class="composer-tool" :disabled="disabled" title="切换延长方向"
             @click="emit('parameter', 'extend_direction', parameters.extend_direction === 'before' ? 'after' : 'before')">{{ parameters.extend_direction === 'before' ? '向前补拍' : '向后续写' }} ⇄</button>
           <StudioPopover v-if="kind === 'image' && selected?.referenceRules.roles.reference_image?.maxCount && !selected.referenceRules.roles.reference_image.minCount" placement="top" :width="180" :show-arrow="false" popper-class="creation-control-popover" :visible="menu === 'image-method'" :disabled="disabled" @update:visible="menu = $event ? 'image-method' : ''">
-            <template #reference><button type="button" class="composer-tool" :disabled="disabled" aria-label="图片创作方式"><IconLayoutColumns :size="16" /><ParameterLabel :options="['图片编辑', '文生图']">{{ imageEdit ? '图片编辑' : '文生图' }}</ParameterLabel>▾</button></template>
+            <template #reference><button type="button" class="composer-tool" :disabled="disabled" aria-label="图片创作方式"><IconLayoutColumns :size="16" /><ParameterLabel :options="['图片编辑', '自由创作']">{{ imageEdit ? '图片编辑' : '自由创作' }}</ParameterLabel>▾</button></template>
             <span class="parameter-label">创作方式</span>
-            <div class="parameter-options"><button v-for="edit in [false, true]" :key="String(edit)" type="button" :aria-pressed="Boolean(imageEdit) === edit" :class="{ active: Boolean(imageEdit) === edit }" @click="emit('imageMethod', edit); menu = ''">{{ edit ? '图片编辑' : '文生图' }}</button></div>
+            <div class="parameter-options"><button v-for="edit in [false, true]" :key="String(edit)" type="button" :aria-pressed="Boolean(imageEdit) === edit" :class="{ active: Boolean(imageEdit) === edit }" @click="emit('imageMethod', edit); menu = ''">{{ edit ? '图片编辑' : '自由创作' }}</button></div>
           </StudioPopover>
           <span v-else-if="kind === 'image' && selected" class="composer-image-operation">{{ imageEdit ? '图片编辑' : '文生图' }}</span>
           <StudioPopover v-if="screenFields" placement="top" :width="280" :disabled="disabled" :visible="menu === 'screen'" @update:visible="menu = $event ? 'screen' : ''" popper-class="creation-control-popover">
@@ -426,7 +437,9 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
                 <span class="parameter-label">{{ kind === 'image' ? '分辨率' : '清晰度' }}<span v-if="showResolutionExamples"> · 以 16:9 横屏为例</span></span>
                 <div class="parameter-options">
                   <button v-for="level in screenFields.resolutions" :key="String(level)" type="button" :disabled="sample || disabled || Boolean(resolutionIssue('resolution', level))" :title="resolutionIssue('resolution', level) || undefined" :aria-pressed="valueOf('resolution') === level" :class="{ active: valueOf('resolution') === level }" @click="changeParameter('resolution', level)">
-                    {{ resolutionLabel(level) }}<small v-if="kind === 'image'">{{ resolutionHint('resolution', level) }}</small><small v-else-if="seedance25 && !follows">{{ seedanceVideoSize(showResolutionExamples ? '16:9' : String(valueOf('ratio')), String(level)) }}</small>
+                    {{ resolutionLabel(level) }}
+                    <small v-if="kind === 'image'">{{ resolutionHint('resolution', level) }}</small>
+                    <small v-else-if="seedance25 && !follows">{{ seedanceVideoSize(showResolutionExamples ? '16:9' : String(valueOf('ratio')), String(level)) }}</small>
                   </button>
                 </div>
               </div>

@@ -27,7 +27,7 @@ class MediaDerivativeService:
         cls.worker(actor)
         try:
             source = await Dao.file(db, source_id)
-            if not source or source.state != '1' or source.mime_type not in {'image/png', 'image/jpeg', 'image/webp'}:
+            if not source or source.state != '1' or source.mime_type not in {'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif'}:
                 cls.fail('THUMBNAIL_SOURCE_INVALID', '源文件不是就绪图片')
             row = await Dao.enqueue(db, source_id, cls.recipe, await Dao.now(db), actor)
             result = row.derivative_id

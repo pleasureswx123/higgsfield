@@ -38,7 +38,7 @@ defineExpose({ pause })
       <Button class="reference-upload-card" variant="outline" :disabled="disabled || checking" :aria-label="useAs || '上传素材'" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : useAs || '上传素材' }}</span></Button>
       <span v-if="!compact" class="muted">保存到{{ folderId ? `当前草稿目录 #${folderId}` : '项目根目录' }}</span>
       <Button v-if="running" class="reference-upload-pause" variant="ghost" aria-label="暂停上传" @click="pause"><IconPlayerPause v-if="compact" :size="16" /><template v-else>暂停上传</template></Button>
-      <input ref="input" type="file" :accept="requiredMediaType === 'audio' ? '.mp3,.wav' : requiredMediaType ? `${requiredMediaType}/*` : allowAudio ? 'image/*,video/*,.mp3,.wav' : 'image/*,video/*'" :multiple="!single" hidden aria-label="上传参考素材" @change="choose" />
+      <input ref="input" type="file" :accept="requiredMediaType === 'audio' ? '.mp3,.wav' : requiredMediaType === 'image' ? 'image/*,.heic,.heif' : requiredMediaType === 'video' ? 'video/*,.mov' : allowAudio ? 'image/*,.heic,.heif,video/*,.mov,.mp3,.wav' : 'image/*,.heic,.heif,video/*,.mov'" :multiple="!single" hidden aria-label="上传参考素材" @change="choose" />
     </div>
     <div v-if="error || visibleItems.length" class="reference-upload-status">
       <p v-if="error" class="project-error" role="alert">{{ error }}</p>

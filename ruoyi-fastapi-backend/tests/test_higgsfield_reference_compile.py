@@ -161,11 +161,11 @@ class ReferenceResolveTests(unittest.IsolatedAsyncioTestCase):
             if marked:
                 async with self.sessions() as db:
                     compiled_image = await ReferenceCompileService.resolve(
-                        db, self.owner, int(self.project_id), value, {'reference_image': ['image']}, image_generation=True,
+                        db, self.owner, int(self.project_id), value, {'reference_image': ['image']},
                     )
                     self.assertEqual(compiled_image['media'][0]['mediaRole'], 'reference_image')
-                with self.assertRaises(ServiceWarning):
-                    await self.resolve(value)
+                ordinary = await self.resolve(value)
+                self.assertEqual(ordinary['media'][0]['mediaRole'], 'reference_image')
 
     async def test_virtual_frame_keeps_role_and_uses_model_registration_capability(self):
         for role in ('first_frame', 'last_frame'):

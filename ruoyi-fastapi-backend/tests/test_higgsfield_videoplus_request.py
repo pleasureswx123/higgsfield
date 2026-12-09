@@ -26,8 +26,12 @@ class VideoPlusRequestTests(unittest.TestCase):
         self.assertEqual(compile_item(audio)['content'][1]['role'], 'reference_audio')
         with self.assertRaisesRegex(ValueError, '15 秒'):
             compile_item(dict(audio, seconds='16'))
-        tail = dict(mediaRole='last_frame', mediaType='image', width=1280, height=720)
+        tail = dict(mediaRole='last_frame', mediaType='image', width=1280, height=720, mimeType='image/png', byteSize=100)
         self.assertEqual(compile_item(tail)['ratio'], 'adaptive')
+        with self.assertRaisesRegex(ValueError, '宽高比'):
+            compile_item(dict(tail, mediaRole='reference_image', height=256))
+        with self.assertRaisesRegex(ValueError, '30 MB'):
+            compile_item(dict(tail, byteSize=30_000_001))
 
     def test_eva_sample_poll_from_job_34(self):
         from datetime import datetime, timedelta, timezone

@@ -11,7 +11,7 @@ class UploadCreate(WorkspaceInput):
     project_id: BigId
     file_name: str = Field(min_length=1, max_length=255)
     byte_size: BigId
-    mime_type: Literal['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav',
+    mime_type: Literal['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif', 'video/mp4', 'video/webm', 'video/quicktime', 'audio/mpeg', 'audio/wav',
                        'text/csv', 'text/plain', 'text/markdown', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                        'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/pdf',
                        'text/html', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']

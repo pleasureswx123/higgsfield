@@ -10,7 +10,7 @@ from module_higgsfield.service.project_upload_storage_service import ProjectUplo
 
 class UploadMimeTests(unittest.TestCase):
     def test_supported_images_use_actual_format(self):
-        for fmt, mime in [('PNG', 'image/png'), ('JPEG', 'image/jpeg'), ('WEBP', 'image/webp')]:
+        for fmt, mime in [('PNG', 'image/png'), ('JPEG', 'image/jpeg'), ('WEBP', 'image/webp'), ('HEIF', 'image/heic')]:
             with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as root:
                 store = ProjectUploadStorageService(StoragePolicy(root, 'local-test', '', 100000, 10000))
                 buf = io.BytesIO()

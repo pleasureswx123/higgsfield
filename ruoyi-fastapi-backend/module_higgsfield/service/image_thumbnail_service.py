@@ -28,7 +28,7 @@ class ImageThumbnailService:
 
     def create(self, source_key, expected_sha256, expected_size, expected_mime):
         """仅接受内部归档定位与事实；生成文件尚未绑定时由调用方登记或清理。"""
-        if expected_mime not in {'image/png', 'image/jpeg', 'image/webp'}:
+        if expected_mime not in {'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif'}:
             self.invalid()
         if type(expected_size) is not int or not 0 < expected_size <= self.storage.policy.max_bytes:
             self.invalid()

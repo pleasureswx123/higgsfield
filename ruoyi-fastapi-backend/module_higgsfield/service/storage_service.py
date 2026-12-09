@@ -12,8 +12,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image
+from pillow_heif import register_heif_opener
 
 from exceptions.exception import ServiceWarning
+
+
+register_heif_opener(thumbnails=False)
 
 
 @dataclass(frozen=True)
@@ -193,7 +197,8 @@ class StorageService:
         handle.seek(0)
         header = handle.read(16)
         handle.seek(0)
-        if header.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff')) or (
+        heif = header[4:8] == b'ftyp' and header[8:12] in {b'heic', b'heix', b'mif1'}
+        if heif or header.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff')) or (
             header[:4] == b'RIFF' and header[8:12] == b'WEBP'
         ):
             try:
@@ -201,7 +206,8 @@ class StorageService:
                     width, height = picture.size
                     if width * height > self.policy.max_pixels or getattr(picture, 'n_frames', 1) != 1:
                         raise ValueError('图像像素超限或包含多帧')
-                    mime = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp'}[picture.format]
+                    mime = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp',
+                            'HEIF': 'image/heif' if header[8:12] == b'mif1' else 'image/heic'}[picture.format]
                     picture.verify()
                 # verify 对部分格式不解码像素，重新打开并实际解码。
                 handle.seek(0)
@@ -215,9 +221,10 @@ class StorageService:
         audio_header = (header[:4] == b'RIFF' and header[8:12] == b'WAVE') or header.startswith(b'ID3') or (
             len(header) >= 2 and header[0] == 255 and header[1] & 224 == 224
         )
-        if not audio_header and header[4:8] != b'ftyp' and not header.startswith(b'\x1a\x45\xdf\xa3'):
+        legacy_mov = header[4:8] in (b'moov', b'mdat', b'wide', b'free')
+        if not audio_header and not legacy_mov and header[4:8] != b'ftyp' and not header.startswith(b'\x1a\x45\xdf\xa3'):
             raise ServiceWarning(
-                message='仅支持经过验证的 PNG、JPEG、WebP、MP4、WebM、MP3、WAV 文件', data={'errorCode': 'MEDIA_INVALID'}
+                message='仅支持经过验证的 PNG、JPEG、WebP、HEIC、HEIF、MP4、MOV、WebM、MP3、WAV 文件', data={'errorCode': 'MEDIA_INVALID'}
             )
         handle.seek(0)
         name = str(handle.name) if os.name == 'nt' else f'/proc/self/fd/{handle.fileno()}'
@@ -231,7 +238,7 @@ class StorageService:
                     '-protocol_whitelist',
                     'file,pipe',
                     '-show_entries',
-                    'format=format_name,duration:stream=codec_type,width,height',
+                    'format=format_name,duration:format_tags=major_brand:stream=codec_type,width,height',
                     '-of',
                     'json',
                     name,
@@ -266,7 +273,8 @@ class StorageService:
                 raise ValueError
             formats = set(metadata['format']['format_name'].split(','))
             if 'mp4' in formats:
-                mime = 'video/mp4'
+                brand = metadata['format'].get('tags', {}).get('major_brand', '').strip()
+                mime = 'video/quicktime' if brand == 'qt' or legacy_mov else 'video/mp4'
             elif 'webm' in formats:
                 mime = 'video/webm'
             else:

@@ -15,7 +15,7 @@ from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.reference_compile_service import ReferenceCompileService
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.video_reference_adaptation import video_lengths, video_needs_copy
-from module_higgsfield.service.video_reference_padding import check_audio_inputs, check_h3_inputs, check_image_roles, requires_copy, upload_policy
+from module_higgsfield.service.video_reference_padding import check_audio_inputs, check_h3_inputs, check_image_roles, check_video_stream, requires_copy, upload_policy
 
 
 class VideoReferenceCheckService:
@@ -51,7 +51,7 @@ class VideoReferenceCheckService:
             WorkspaceService.conflict('VIDEO_INPUT_INVALID', str(exc))
         files = []
         for item in media:
-            if item['mediaType'] == 'image' or (standard_25 and item['mediaType'] == 'video'):
+            if item['mediaType'] == 'image' or ((standard_25 or alias == 'mm-h3') and item['mediaType'] == 'video'):
                 file = await AssetDao.file(db, int(item['fileId']))
                 asset = await AssetDao.asset(db, int(item['assetId']))
                 files.append((item, file.storage_key, asset.asset_name))
@@ -62,6 +62,9 @@ class VideoReferenceCheckService:
                 label = f'第 {item["ordinal"] + 1} 项参考素材「{name}」'
                 try:
                     if item['mediaType'] == 'video':
+                        if alias == 'mm-h3':
+                            await asyncio.to_thread(check_video_stream, storage or StorageService(), key, item['mimeType'], h3=True)
+                            continue
                         length = lengths[item['ordinal']]
                         if await asyncio.to_thread(video_needs_copy, storage or StorageService(), key, item, length, policy):
                             source_seconds = Decimal(item['seconds'])

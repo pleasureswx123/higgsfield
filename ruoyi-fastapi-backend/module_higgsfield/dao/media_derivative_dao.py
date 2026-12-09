@@ -11,7 +11,7 @@ class MediaDerivativeDao:
     @staticmethod
     async def undiscovered(db, recipe, limit):
         return list(await db.scalars(select(HfStoredFile.file_id).where(
-            HfStoredFile.state == '1', HfStoredFile.mime_type.in_(('image/png', 'image/jpeg', 'image/webp')),
+            HfStoredFile.state == '1', HfStoredFile.mime_type.in_(('image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif')),
             ~exists(select(Row.derivative_id).where(Row.source_file_id == HfStoredFile.file_id, Row.recipe == recipe)),
             ~exists(select(Row.derivative_id).where(Row.derived_file_id == HfStoredFile.file_id)),
             or_(exists(select(HfAssetVersion.version_id).where(HfAssetVersion.file_id == HfStoredFile.file_id)),

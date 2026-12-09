@@ -153,7 +153,7 @@ function selectedRole(row: ReferenceCandidate) {
   return available.includes(roles[identity(row)] || '') ? roles[identity(row)] : available[0]
 }
 function portraitShortcut(row: ReferenceCandidate) {
-  return row.kind === 'asset' && !props.elementMedia && row.allowedMediaRoles.includes('reference_person')
+  return row.kind === 'asset' && !props.elementMedia && !!props.model?.referenceRules.roles.reference_person?.maxCount && row.allowedMediaRoles.includes('reference_person')
 }
 const portraitSetting = useAssetPortrait(updated => {
   rows.value = rows.value.map(item => item.kind === 'asset' && item.id === updated.id
@@ -166,7 +166,7 @@ async function applyImagePurpose(row: ReferenceCandidate, portrait: boolean) {
     const data = await portraitSetting.save(row, portrait)
     if (!data || props.projectId !== project) return
     delete copiedCandidates[mediaIdentity(row)]
-    const role = portrait && (props.model?.kind !== 'image' || options({ ...row, isFictionalPerson: true }).includes('reference_person')) ? 'reference_person' : 'reference_image'
+    const role = portrait && options({ ...row, isFictionalPerson: true }).includes('reference_person') ? 'reference_person' : 'reference_image'
     const existing = references.value.find(item => !item.elementRevisionId && row.assetVersionIds.includes(item.assetVersionId)
       && ['reference_image', 'reference_person'].includes(item.mediaRole))
     if (existing && existing.mediaRole !== role) {

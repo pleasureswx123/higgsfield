@@ -1,6 +1,6 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
-import { modelTransition } from '@/utils/modelTransition'
+import { modelReferences, modelTransition } from '@/utils/modelTransition'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import type { FormInstance } from 'element-plus'
 import { promptText, type PromptDocument } from '@/utils/promptDocument'
@@ -19,7 +19,6 @@ import {
 
 export function useCreationDraft(projectId: string, defaultFolder: () => string | null = () => null, initial?: { prompt?: string; kind?: 'image' | 'video'; autoSave?: boolean; pauseAutoSave?: () => boolean }) {
   const folderId = ref<string | null>(defaultFolder())
-  const modelParameters = new Map<string, Record<string, Scalar>>()
   const auth = useAuthStore()
   let active = true,
     epoch = 0,
@@ -141,7 +140,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     selected: ModelCapability | null; selectedVersion: string | null
     parameters: Record<string, Scalar>; draft: CreationDraft | null
     preservedBody: DraftBody | null; references: DraftReference[]
-    saved: string; signature: string; modelParameters: [string, Record<string, Scalar>][]
+    saved: string; signature: string
   }
   const modeStates = ref<Partial<Record<'image' | 'video', ModeState>>>({})
   // 提示词正文是保存前提，参数或参考素材不能替代正文。
@@ -164,7 +163,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       folderId: folderId.value, prompt: prompt.value, originalPrompt: originalPrompt.value,
       selected: selected.value, selectedVersion: selectedVersion.value, parameters: parameters.value,
       draft: draft.value, preservedBody: preservedBody.value, references: references.value,
-      saved: saved.value, signature: signature.value, modelParameters: [...modelParameters],
+      saved: saved.value, signature: signature.value,
     }))
   }
   // 空白创作随当前目录移动；已有草稿或未保存内容始终保留原归属。
@@ -242,12 +241,13 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       if (!readable() || session !== epoch || view !== viewEpoch) return
       if (loaded.kind !== kind.value) rememberMode()
       delete modeStates.value[loaded.kind]
-      modelParameters.clear()
       kind.value = loaded.kind
       draft.value = loaded
       folderId.value = loaded.body.folderId ?? null
       preservedBody.value = loaded.body
-      references.value = loaded.references || []
+      const savedReferences = loaded.references || []
+      const restoredReferences = modelReferences(model, savedReferences)
+      references.value = restoredReferences
       prompt.value = loaded.body.prompt.content
         .map((paragraph) =>
           paragraph.content.map((node) => (node.type === 'text' ? node.text : '[引用]')).join(''),
@@ -260,8 +260,8 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       page.value = 1
       q.value = ''
       // 旧草稿曾保存固定比例，让自动保存记录当前首帧模式的有效参数。
-      saved.value = frameRatioLocked.value && loaded.body.parameters.ratio !== 'adaptive'
-        ? JSON.stringify({ kind: loaded.kind, body: loaded.body, references: references.value })
+      saved.value = restoredReferences !== savedReferences || (frameRatioLocked.value && loaded.body.parameters.ratio !== 'adaptive')
+        ? JSON.stringify({ kind: loaded.kind, body: loaded.body, references: savedReferences })
         : signature.value
       notice.value = modelWarning
       await load()
@@ -305,7 +305,6 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     )
       return
     draft.value = null
-    modelParameters.clear()
     folderId.value = defaultFolder()
     preservedBody.value = null
     references.value = []
@@ -361,16 +360,12 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
   function chooseModel(model: ModelCapability | null) {
     if (!readable() || editingLocked.value || opening.value) return
     if (selected.value && selectedVersion.value === (model?.versionId || null)) return
-    const transition = modelTransition(model, parameters.value, references.value)
-    if (transition.warnings.length && !window.confirm(
-      `${transition.warnings.join('\n')}\n提示词和引用会保留，请调整后重新预检；切回原模型可恢复本次编辑参数。是否继续？`,
-    )) return
-    if (selectedVersion.value) modelParameters.set(selectedVersion.value, { ...parameters.value })
+    const transition = modelTransition(model, parameters.value, references.value, !selected.value)
     selected.value = model
     selectedVersion.value = model?.versionId || null
-    const remembered = model && modelParameters.get(model.versionId)
-    parameters.value = remembered ? modelTransition(model, remembered, references.value).parameters : transition.parameters
-    notice.value = transition.warnings.length ? '已保留提示词和引用，请检查不兼容项并重新预检。' : ''
+    parameters.value = transition.parameters
+    references.value = transition.references
+    notice.value = transition.referenceWarnings.length ? '部分素材超出当前模型的输入限制，请检查已选素材。' : ''
   }
   function setParameter(name: string, value: Scalar | undefined | null) {
     if (!readable()) return
@@ -386,8 +381,6 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     rememberMode()
     const previous = modeStates.value[value]
     kind.value = value
-    modelParameters.clear()
-    for (const [id, values] of previous?.modelParameters ?? []) modelParameters.set(id, { ...values })
     folderId.value = previous ? previous.folderId : defaultFolder()
     prompt.value = previous?.prompt ?? ''
     originalPrompt.value = previous?.originalPrompt ?? ''
@@ -548,7 +541,6 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       intent = undefined
       autoSaveError.value = ''
       modeStates.value = {}
-      modelParameters.clear()
       draft.value = null
       preservedBody.value = null
       folderId.value = defaultFolder()

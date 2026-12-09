@@ -297,6 +297,8 @@ test('SD 换算不先舍入美元单价，H3 两档始终按官方秒价和图�
   assert.equal(sd[0].unitPrice, '42')
   const cap = sdCapabilities(findVideoModel('mm-h3', true), true)
   assert.deepEqual(cap.variantDimensions.resolution.enum, ['768P', '2K'])
+  assert.deepEqual(cap.parametersSchema.properties.generate_audio, { type: 'boolean' })
+  assert.equal(cap.defaultParameters.generate_audio, true)
   assert.equal(cap.referenceRules.maxTotal, 12)
   for (const [resolution, price] of [['768P', '0.08'], ['2K', '0.13']]) {
     const items = editedVideoItems('mm-h3', { resolution }, { secondPrice: '99' }, true)

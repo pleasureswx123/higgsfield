@@ -108,14 +108,13 @@ export function sdCapabilities(model, native = false) {
     result.referenceRules.maxTotal = 12
     result.referenceRules.roles.reference_audio = { mediaTypes: ['audio'], maxCount: 3 }
     result.parametersSchema.properties.duration = { type: 'integer', minimum: 4, maximum: 15 }
-    delete result.parametersSchema.properties.generate_audio
     delete result.parametersSchema.properties.bitrate_mode
     delete result.parametersSchema.properties.seed
     delete result.parametersSchema.properties.watermark
     delete result.parametersSchema.properties.return_last_frame
     delete result.referenceRules.roles.reference_person
     result.referenceRules.roles.last_frame = { mediaTypes: ['image'], maxCount: 1 }
-    result.defaultParameters = { resolution: '2K', duration: 5, ratio: '16:9' }
+    result.defaultParameters = { resolution: '2K', duration: 5, ratio: '16:9', generate_audio: true }
     result.presentation.family = 'H3'
   }
   return result

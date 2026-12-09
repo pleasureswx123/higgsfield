@@ -34,8 +34,8 @@ export function compatibleReferenceRoles(
     const rule = model.referenceRules.roles[role]
     return Boolean(rule && rule.maxCount > 0 && rule.mediaTypes.includes(mediaTypes[role] || ''))
   })
-  if (candidate.kind === 'asset' && candidate.isFictionalPerson)
-    return roles.filter(role => role === (model?.kind === 'image' && !roles.includes('reference_person') ? 'reference_image' : 'reference_person'))
+  if (candidate.kind === 'asset' && candidate.isFictionalPerson && roles.includes('reference_person'))
+    return roles.filter(role => role !== 'reference_image')
   // 人物性质随元素固定修订返回，两个引用入口共用默认选择策略。
   if (
     candidate.kind === 'element' &&
@@ -176,7 +176,7 @@ export function upgradeReferenceGroup(
         if (['reference_image', 'reference_person'].includes(item.mediaRole)) {
           if (candidate.isFictionalPerson && compatible.includes('reference_person'))
             return 'reference_person'
-          if (candidate.isFictionalPerson === false) return 'reference_image'
+          if (compatible.includes('reference_image')) return 'reference_image'
         }
         return item.mediaRole
       }),

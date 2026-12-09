@@ -165,6 +165,8 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                     if self.sample_requests[-1].get('draft'):
                         field = 'draft_task_id' if self.sample_requests[-1]['model'] == 'mm-nova-sd-2.5' else 'cgtid'
                         response[field] = 'reference-' + str(len(self.sample_requests))
+            elif lines[0] == 'POST /v2/video_generation HTTP/1.1':
+                response = {'task_id': 'task'}
             elif lines[0] == 'POST /v1/contents/generations/tasks HTTP/1.1':
                 payload = json.loads(body)
                 self.assertNotIn('X-Biz-Id', headers)
@@ -404,6 +406,25 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([row['operation'] for row in calls[1:]], ['register', 'asset_get', 'video_submit'])
             self.assertTrue(all(row['job_id'] == job_id for row in calls[1:]))
             self.assertTrue(all(row['request_metadata'].get('exchanges') for row in calls[1:]))
+
+    async def test_h3_marked_frame_uses_upload_url_without_registration(self):
+        from unittest.mock import patch
+        self.mode = 'native_video'
+        port = self.server.sockets[0].getsockname()[1]
+        self.enterContext(patch('module_higgsfield.service.gateway_image_test.BASE', f'http://127.0.0.1:{port}'))
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-h3'"))
+            snapshot = await db.scalar(text('SELECT input_snapshot FROM hf_creation_job'))
+            snapshot['compiled']['media'][0].update(virtualPortrait=True, width=400, height=400, mimeType='image/png')
+            await db.execute(text('UPDATE hf_creation_job SET input_snapshot=CAST(:snapshot AS jsonb)'),
+                             {'snapshot': json.dumps(snapshot)})
+            await db.commit()
+        self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+        self.assertEqual(self.errors, [])
+        self.assertEqual([row[0].split(' ')[1] for row in self.requests], ['/v1/assets/upload', '/v2/video_generation'])
+        frame = json.loads(self.requests[-1][1])['content'][1]
+        self.assertEqual(frame['role'], 'first_frame')
+        self.assertEqual(frame['image_url']['url'], 'https://example.com/reference?signature=secret')
 
     async def test_virtual_first_frame_submits_registered_id(self):
         await self.check_native_portrait('first_frame')

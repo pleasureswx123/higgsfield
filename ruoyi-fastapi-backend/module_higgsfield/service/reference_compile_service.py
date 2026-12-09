@@ -55,12 +55,18 @@ class ReferenceCompileService:
         }
 
     @classmethod
-    async def resolve(cls, db, user, project_id, payload, role_media_types, *, image_generation=False):
+    async def resolve(cls, db, user, project_id, payload, role_media_types):
         """调用方传入已发布模型角色/媒体类型表，并在同一短事务保存快照；本方法不提交事务。"""
         await WorkspaceService.authorize(db, user, project_id, 'generation:create', write=True)
         space = await FolderDao.space(db, project_id)
         snapshots, revisions, fictional = {}, {}, {}
         portrait_versions = set()
+        # 旧草稿中的人物角色在普通图片模型中沿用原素材及引用键。
+        if 'reference_person' not in role_media_types:
+            payload = payload.model_copy(update={'references': [
+                item.model_copy(update={'media_role': 'reference_image'}) if item.media_role == 'reference_person' else item
+                for item in payload.references
+            ]})
         for item in payload.references:
             if item.asset_version_id not in snapshots:
                 version = await AssetDao.version(db, int(item.asset_version_id))
@@ -91,10 +97,6 @@ class ReferenceCompileService:
                     'height': file.height,
                     'seconds': str(file.seconds) if file.seconds is not None else None,
                 }
-            if (not item.element_revision_id and item.asset_version_id in portrait_versions
-                    and 'image' not in role_media_types.get('reference_person', ())
-                    and not (image_generation and item.media_role == 'reference_image')):
-                cls.fail('REFERENCE_ROLE_UNSUPPORTED', '当前模型不支持虚拟人物引用，请切换模型或取消素材的人物标记')
             if snapshots[item.asset_version_id]['mediaType'] not in role_media_types.get(item.media_role, ()):
                 cls.fail('REFERENCE_ROLE_UNSUPPORTED', '模型能力未开放此媒体角色或媒体类型不匹配')
             if item.element_revision_id:

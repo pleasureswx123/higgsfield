@@ -832,10 +832,8 @@ test('未确认保存允许同项目导航，仍锁定原请求并禁止离开�
   assert.equal(state.locked.value, true)
 })
 
-test('切换模型比较参数与引用，取消无损、确认保留兼容值，切回恢复原参数', async () => {
-  let allow = false
-  const messages = []
-  const { state } = harness({}, (message) => { messages.push(message); return allow })
+test('切换模型直接沿用兼容值并保留引用和提示词，切回按当前值及目标默认值处理', async () => {
+  const { state } = harness({}, () => assert.fail('切换模型不应弹出确认框'))
   await Promise.resolve()
   const a = {
     versionId: '1', defaultParameters: { seed: 3, audio: true },
@@ -853,24 +851,17 @@ test('切换模型比较参数与引用，取消无损、确认保留兼容值�
   state.prompt.value = '原始提示词'
   state.references.value = [{ referenceKey: '1', assetVersionId: '99', elementRevisionId: null, mediaRole: 'reference_image', ordinal: 0 }]
   state.choose('2')
-  assert.equal(state.selected.value.versionId, '1')
-  assert.equal(state.parameters.value.audio, false)
-  assert.match(messages[0], /audio/)
-  assert.match(messages[0], /reference_image/)
-  allow = true
-  state.choose('2')
+  assert.equal(state.selected.value.versionId, '2')
   assert.equal(state.parameters.value.seed, 0)
   assert.equal('audio' in state.parameters.value, false)
   assert.equal(state.references.value[0].assetVersionId, '99')
   assert.equal(state.prompt.value, '原始提示词')
   state.setParameter('seed', 8)
   state.choose('1')
-  assert.equal(state.parameters.value.seed, 0)
-  assert.equal(state.parameters.value.audio, false)
-  state.newDraft()
-  state.choose('1')
-  assert.equal(state.parameters.value.seed, 3)
+  assert.equal(state.parameters.value.seed, 8)
   assert.equal(state.parameters.value.audio, true)
+  assert.equal(state.references.value[0].assetVersionId, '99')
+  assert.equal(state.prompt.value, '原始提示词')
 })
 
 test('视频新草稿优先自动时长，已有时长及仅支持固定时长的模型保留原值', () => {
@@ -880,6 +871,7 @@ test('视频新草稿优先自动时长，已有时长及仅支持固定时长�
     const model = { kind: 'video', defaultParameters: { [name]: 5 }, parametersSchema: { properties: { [name]: rule } }, referenceRules: { maxTotal: 0, roles: {} } }
     assert.equal(modelTransition(model, {}, []).parameters[name], -1)
     assert.equal(modelTransition(model, { [name]: 10 }, []).parameters[name], 10)
+    assert.equal(modelTransition(model, { [name]: 30 }, [], false).parameters[name], 5)
     rule.enum = [5, 10]
     assert.equal(modelTransition(model, {}, []).parameters[name], 5)
   }
@@ -900,7 +892,7 @@ test('目标参数遵循类型、枚举、数值范围和Unicode长度，不转�
   assert.equal(result.parameters.seed, 0)
   assert.equal('audio' in result.parameters, false)
   assert.equal('quality' in result.parameters, false)
-  assert.match(result.warnings.join(''), /count、quality、audio/)
+  assert.equal(result.referenceWarnings.length, 0)
 })
 
 test('空白创作跟随目录，已输入内容不会被移动到另一目录', async () => {
@@ -1053,36 +1045,44 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
   assert.equal(state.method.value, 'frames')
   state.switchMethod('free')
   assert.equal(references.value.length, 0)
+  model.value = { ...model.value, versionId: '9', menuMeta: { family: 'H3', aliases: ['mm-h3'] },
+    videoReferenceMode: { adaptiveFrameRatio: false } }
+  await vue.nextTick()
+  assert.equal(state.available.value, true)
+  assert.equal(state.method.value, 'free')
+  assert.equal(state.inputModel.value.referenceRules.roles.reference_image.maxCount, 9)
+  references.value = [{ referenceKey: '1', assetVersionId: '10', mediaRole: 'reference_image' }]
+  assert.equal(state.method.value, 'free')
+  references.value = []
+  assert.equal(state.method.value, 'free')
+  state.switchMethod('frames')
+  assert.equal(state.inputModel.value.referenceRules.roles.last_frame.maxCount, 1)
+  references.value = [{ referenceKey: '2', assetVersionId: '21', mediaRole: 'last_frame' }]
+  state.reset()
+  assert.equal(state.method.value, 'frames')
+  state.switchMethod('free')
+  assert.equal(state.inputModel.value.referenceRules.roles.reference_image.maxCount, 9)
+  assert.equal(state.inputModel.value.referenceRules.roles.last_frame, undefined)
+
 })
 
-test('图片方式切换隔离发送素材，恢复固定引用，只保留当前模型的编辑草稿', async () => {
+test('图片自由创作允许参考图，编辑方式由用户选择或由仅支持编辑的模型指定', async () => {
   const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useImageCreationMethod.ts'), 'utf8')
   const exported = {}
   runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports: exported, require: () => vue })
   const model = vue.ref({ kind: 'image', versionId: '4', referenceRules: { roles: { reference_image: { minCount: 0, maxCount: 16 } } } })
-  const references = vue.ref([{ referenceKey: '1', assetVersionId: '12', mediaRole: 'reference_image' }])
-  const prompt = vue.ref({ content: [{ type: 'paragraph', content: [{ type: 'text', text: '替换背景' }, { type: 'mention', referenceKey: '1' }] }] })
-  const state = exported.useImageCreationMethod(model, references, prompt)
+  const state = exported.useImageCreationMethod(model)
+  assert.equal(state.imageEdit.value, false)
+  state.switchImageMethod(true)
   assert.equal(state.imageEdit.value, true)
   state.switchImageMethod(false)
-  assert.equal(references.value.length, 0)
-  assert.equal(prompt.value.content[0].content.length, 1)
-  state.switchImageMethod(true)
-  assert.equal(references.value[0].assetVersionId, '12')
-  assert.equal(prompt.value.content[0].content[1].referenceKey, '1')
-  state.switchImageMethod(false)
-  prompt.value.content[0].content[0].text = '新的描述'
-  state.switchImageMethod(true)
-  assert.equal(prompt.value.content[0].content[0].text, '新的描述')
-  assert.equal(references.value.length, 1)
-  state.switchImageMethod(false)
-  model.value = { ...model.value, versionId: '8' }
+  assert.equal(state.imageEdit.value, false)
+  model.value = { ...model.value, versionId: '8', referenceRules: { roles: { reference_image: { minCount: 1, maxCount: 16 } } } }
   await vue.nextTick()
-  state.switchImageMethod(true)
+  state.switchImageMethod(false)
   assert.equal(state.imageEdit.value, true)
-  assert.equal(references.value.length, 0)
   model.value = { kind: 'image', versionId: '9', referenceRules: { roles: {} } }
   await vue.nextTick()
   assert.equal(state.imageEdit.value, false)

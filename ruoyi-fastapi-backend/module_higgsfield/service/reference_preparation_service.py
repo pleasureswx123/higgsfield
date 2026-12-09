@@ -30,7 +30,7 @@ from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.video_reference_adaptation import video_lengths
 from module_higgsfield.service.video_reference_padding import (
-    check_audio_inputs, check_image_roles,
+    SEEDANCE_25, check_audio_inputs, check_image_roles,
     requires_copy,
     upload_policy,
 )
@@ -91,7 +91,6 @@ class ReferencePreparationService:
                 project,
                 payload,
                 {name: rule.media_types for name, rule in cap.reference_rules.roles.items()},
-                image_generation=image,
             )
             ModelCapabilityService.references(cap, compiled, require_complete=False)
             media = compiled['media']
@@ -144,7 +143,7 @@ class ReferencePreparationService:
                     padded = await asyncio.to_thread(cached_image, storage, key, item, policy, preserve_alpha=image)
                 if await disconnected():
                     return
-                portrait = not image and (item['mediaRole'] == 'reference_person' or item.get('virtualPortrait'))
+                portrait = alias in SEEDANCE_25 and (item['mediaRole'] == 'reference_person' or item.get('virtualPortrait'))
                 await cls.prepare_item(
                     db,
                     owner,

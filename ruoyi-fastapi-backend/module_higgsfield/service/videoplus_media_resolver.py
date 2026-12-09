@@ -24,7 +24,7 @@ from module_higgsfield.service.provider_upload_service import ProviderUploadServ
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.write_service import WriteService
 from module_higgsfield.service.video_reference_adaptation import video_lengths
-from module_higgsfield.service.video_reference_padding import check_video_stream, requires_copy, upload_policy
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25, check_video_stream, requires_copy, upload_policy
 
 
 class VideoPlusMediaResolver(ProviderTemporaryMediaService):
@@ -66,11 +66,11 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
         storage = self.storage or StorageService()
         identities, registered = {}, set()
         portrait_ordinals = {item['ordinal'] for item in media
-                             if item['mediaRole'] == 'reference_person' or item.get('virtualPortrait') is True}
+                             if alias in SEEDANCE_25 and (item['mediaRole'] == 'reference_person' or item.get('virtualPortrait') is True)}
         project = 'eva' if alias.startswith('mm-eva-') else 'nova'
         for item in media:
             padded = None
-            if standard_25 and item['mediaType'] == 'video':
+            if (standard_25 or alias == 'mm-h3') and item['mediaType'] == 'video':
                 async with context.sessions() as db:
                     await JobLeaseService.guard(db, context.lease)
                     file = await AssetDao.file(db, int(item['fileId']))
@@ -83,7 +83,7 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                             padded = await asyncio.to_thread(cached_video, storage, key, item, lengths[item['ordinal']],
                                                              tail and item['ordinal'] == first_video, policy)
                     else:
-                        await asyncio.to_thread(check_video_stream, storage, key, item['mimeType'])
+                        await asyncio.to_thread(check_video_stream, storage, key, item['mimeType'], h3=alias == 'mm-h3')
                 except ValueError as error:
                     WorkspaceService.conflict('PROVIDER_MEDIA_UNSUPPORTED', str(error))
             if item['mediaType'] == 'image' and (requires_copy(item, policy) or

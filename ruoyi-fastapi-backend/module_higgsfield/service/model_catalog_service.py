@@ -35,7 +35,10 @@ class ModelCatalogService:
     @staticmethod
     def capability(version):
         try:
-            return ModelCapabilities.model_validate(version.capabilities)
+            config = ModelCapabilities.model_validate(version.capabilities)
+            if version.gateway_alias not in SEEDANCE_25:
+                config.reference_rules.roles.pop('reference_person', None)
+            return config
         except ValidationError:
             WorkspaceService.conflict('MODEL_CAPABILITY_INVALID', '模型能力配置无效，请联系管理员')
 

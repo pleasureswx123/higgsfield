@@ -25,6 +25,13 @@ SEEDANCE_25 = {'mm-eva-sd-2.5', 'mm-nova-sd-2.5'}
 SD_DIMENSIONS = ImageDimensions(minEdge=300, maxEdge=6000, minRatio=0.4, maxRatio=2.5)
 
 
+H3_MIME_LIMITS = {
+    **{mime: 30_000_000 for mime in ('image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif')},
+    **{mime: 50_000_000 for mime in ('video/mp4', 'video/quicktime')},
+    'audio/mpeg': 15_000_000, 'audio/wav': 15_000_000,
+}
+
+
 def upload_policy(alias, version_id, configured=None):
     if configured is None and os.environ.get('HF_PROVIDER_MEDIA_POLICY'):
         try:
@@ -35,11 +42,7 @@ def upload_policy(alias, version_id, configured=None):
     if policy is None and alias == 'mm-h3':
         policy = DirectUploadPolicy(
             roles=['first_frame', 'last_frame', 'reference_image', 'reference_person', 'reference_video', 'reference_audio'],
-            mimeLimits={
-                **{mime: 30_000_000 for mime in ('image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif')},
-                **{mime: 50_000_000 for mime in ('video/mp4', 'video/quicktime')},
-                'audio/mpeg': 15_000_000, 'audio/wav': 15_000_000,
-            },
+            mimeLimits=H3_MIME_LIMITS,
             requiredSeconds=3600, evidenceRef='MiniMax H3 视频生成指南：参考素材输入规格',
         )
     if policy is None and alias in SD_MODELS:
@@ -116,6 +119,9 @@ def check_h3_inputs(media):
     totals = {'audio': Decimal(0), 'video': Decimal(0)}
     for item in media:
         kind = item['mediaType']
+        limit = H3_MIME_LIMITS.get(item.get('mimeType'), 0)
+        if not limit or not 0 < int(item.get('byteSize') or 0) <= limit:
+            raise ValueError('H3 输入文件格式或大小不符合要求：图片最多 30 MB，视频 50 MB，音频 15 MB')
         if kind in totals:
             try:
                 seconds = Decimal(str(item.get('seconds')))
@@ -128,8 +134,8 @@ def check_h3_inputs(media):
             w, h = item.get('width') or 0, item.get('height') or 0
             if not (256 <= min(w, h) and max(w, h) <= 5760):
                 raise ValueError('H3 输入图像与视频的宽、高须在 256～5760 像素之间')
-            if item['mediaRole'] != 'reference_image' and not 0.4 <= w / h <= 2.5:
-                raise ValueError('H3 首尾帧和参考视频的宽高比须在 2:5～5:2 之间')
+            if not 0.4 <= w / h <= 2.5:
+                raise ValueError('H3 输入图片和参考视频的宽高比须在 2:5～5:2 之间')
     if any(total > 15 for total in totals.values()):
         raise ValueError('H3 参考视频、参考音频的总时长分别最多为 15 秒')
 
@@ -151,7 +157,7 @@ def check_image_roles(alias, media, rules):
         raise ValueError('H3 的首尾帧与普通参考素材不能混用，请选择一种模式')
 
 
-def check_video_stream(storage, key, mime):
+def check_video_stream(storage, key, mime, *, h3=False):
     """通过文件句柄只读探测原片，沿用平台配置的 ffprobe。"""
     with storage.open_key(key) as handle:
         name = str(handle.name) if os.name == 'nt' else f'/proc/self/fd/{handle.fileno()}'
@@ -166,6 +172,12 @@ def check_video_stream(storage, key, mime):
             fps = Fraction(video['avg_frame_rate'])
         except (OSError, StopIteration, KeyError, ValueError, ZeroDivisionError, subprocess.SubprocessError):
             raise ValueError('无法读取视频编码或帧率，请检查原片') from None
+    if h3:
+        if video.get('codec_name') not in ('h264', 'hevc') or not Fraction('23.976') <= fps <= 60:
+            raise ValueError('H3 视频须为 H.264 或 H.265 编码，帧率为 23.976～60 FPS')
+        if any(s['codec_type'] == 'audio' and s.get('codec_name') not in ('aac', 'mp3') for s in streams):
+            raise ValueError('H3 视频音轨须为 AAC 或 MP3')
+        return
     if video.get('codec_name') not in ('h264', 'hevc') or not 24 <= fps <= 60:
         raise ValueError('视频须为 H.264 或 H.265 编码，帧率为 24～60 FPS')
     mov = mime == 'video/quicktime' or metadata.get('format', {}).get('tags', {}).get('major_brand', '').strip() == 'qt'
