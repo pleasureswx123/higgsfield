@@ -1,3 +1,4 @@
+from module_higgsfield.service.reference_stream_service import reference_stream_fields
 from module_higgsfield.service.stored_media_service import StoredMediaService
 from common.vo import PageModel
 from module_higgsfield.dao.asset_dao import AssetDao
@@ -359,6 +360,11 @@ class AssetService:
         detail = await cls.get(db, user, version.asset_id)
         asset = await AssetDao.asset(db, version.asset_id)
         result = await cls.result(db, asset, version, user=user)
+        if result['file']['mimeType'].startswith('video/'):
+            file = await AssetDao.file(db, version.file_id)
+            mime, key = file.mime_type, file.storage_key
+            await db.rollback()
+            result['file'].update(await reference_stream_fields(mime, key))
         result['author'] = detail.get('author')
         return result
 

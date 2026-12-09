@@ -102,7 +102,7 @@ test('模型不兼容、超出数量或光标失效均不修改原数据', () =>
         },
         cursor,
       ),
-    /总数/,
+    /已选素材 0 项，加入后将有 1 项，最多 0 项/,
   )
   assert.throws(
     () => insertElementMention(original, refs, candidate, null, { ...cursor, end: 999 }),

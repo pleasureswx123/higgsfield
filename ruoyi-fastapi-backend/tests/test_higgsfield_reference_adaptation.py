@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from PIL import Image
 
 from module_higgsfield.service import reference_rendition_cache as cache
-from module_higgsfield.service.video_reference_adaptation import prepare_video, video_lengths
+from module_higgsfield.service.video_reference_adaptation import check_selected_visuals, prepare_video, selected_video_lengths, video_lengths
 from module_higgsfield.service.video_reference_padding import prepare_image, upload_policy
 
 
@@ -33,6 +33,23 @@ class ReferenceAdaptationTests(unittest.TestCase):
         self.assertEqual(list(video_lengths(media, None).values()), [15, 15])
         with self.assertRaisesRegex(ValueError, '最多保留 7 段'):
             video_lengths(media * 4, 'edit')
+
+    def test_visual_input_boundaries(self):
+        item = dict(mediaType='video', mimeType='video/mp4', byteSize='200000000',
+                    ordinal=0, width=4096, height=2160)
+        check_selected_visuals([item])
+        for changes, message in [({'width': 4097}, '总像素'), ({'width': 299}, '宽和高'),
+                                 ({'height': 1000}, '宽高比'), ({'byteSize': '200000001'}, '200 MB'),
+                                 ({'mediaType': 'image', 'byteSize': '30000000'}, '小于 30 MB')]:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
+                check_selected_visuals([{**item, **changes}])
+
+    def test_selection_total_at_and_above_limit(self):
+        media = [dict(mediaRole='reference_video', ordinal=i, seconds='15') for i in range(2)]
+        self.assertEqual(list(selected_video_lengths(media, None).values()), [15, 15])
+        media[1]['seconds'] = '15.01'
+        with self.assertRaisesRegex(ValueError, '超过 30 秒上限 0.01 秒'):
+            selected_video_lengths(media, None)
 
     def test_large_image_copy_leaves_source_intact(self):
         path = self.folder / 'image.png'

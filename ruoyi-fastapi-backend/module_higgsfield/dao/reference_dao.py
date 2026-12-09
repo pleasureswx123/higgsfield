@@ -140,6 +140,17 @@ class ReferenceDao:
         return rows, total
 
     @staticmethod
+    async def file_specs(db, version_ids):
+        if not version_ids:
+            return []
+        return (await db.execute(
+            select(HfAssetVersion.version_id, HfStoredFile.mime_type, HfStoredFile.byte_size,
+                   HfStoredFile.width, HfStoredFile.height, HfStoredFile.seconds, HfStoredFile.storage_key)
+            .join(HfStoredFile, HfStoredFile.file_id == HfAssetVersion.file_id)
+            .where(HfAssetVersion.version_id.in_(version_ids))
+        )).all()
+
+    @staticmethod
     async def revision_media(db, revision_ids):
         if not revision_ids:
             return []

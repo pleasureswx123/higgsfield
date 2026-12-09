@@ -3,6 +3,7 @@
 import re
 import unicodedata
 
+from module_higgsfield.entity.vo.asset_formats import media_extension
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion, HfFolderEntry
@@ -41,7 +42,7 @@ class GeneratedAssetBindingService:
                 break
         title = ' '.join(parts)[:24].rstrip().replace(' ', '-')
         fallback = '生成图片' if output.kind == 'image' else '生成视频'
-        return f'{title or fallback}-{job.job_id}-{output.ordinal + 1}.{file.mime_type.split("/")[1]}'
+        return f'{title or fallback}-{job.job_id}-{output.ordinal + 1}.{media_extension(file.mime_type)}'
 
     @staticmethod
     async def bind(db, job, output, file, now, worker):

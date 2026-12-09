@@ -16,3 +16,7 @@ def asset_media_type(mime):
     if mime in MEDIA_MIME_TYPES:
         return mime.split('/')[0]
     return None
+
+
+def media_extension(mime: str) -> str:
+    return 'mov' if mime == 'video/quicktime' else mime.split('/')[1]

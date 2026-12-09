@@ -98,8 +98,8 @@ def check_audio_inputs(media, task_type):
     clips = [item for item in media if item['mediaRole'] == 'reference_audio']
     if not clips:
         return
-    if task_type in ('edit', 'extend') or any(item['mediaRole'] in ('first_frame', 'last_frame') for item in media):
-        raise ValueError('参考音频仅适用于自由创作')
+    if any(item['mediaRole'] in ('first_frame', 'last_frame') for item in media):
+        raise ValueError('当前创作方式不支持参考音频')
     total = Decimal(0)
     for item in clips:
         try:
@@ -116,6 +116,8 @@ def check_audio_inputs(media, task_type):
 
 
 def check_h3_inputs(media):
+    if media and all(item.get('mediaType') == 'audio' for item in media):
+        raise ValueError('请先添加参考图或视频，再添加参考音频')
     totals = {'audio': Decimal(0), 'video': Decimal(0)}
     for item in media:
         kind = item['mediaType']
@@ -157,7 +159,7 @@ def check_image_roles(alias, media, rules):
         raise ValueError('H3 的首尾帧与普通参考素材不能混用，请选择一种模式')
 
 
-def check_video_stream(storage, key, mime, *, h3=False):
+def read_video_stream(storage, key):
     """通过文件句柄只读探测原片，沿用平台配置的 ffprobe。"""
     with storage.open_key(key) as handle:
         name = str(handle.name) if os.name == 'nt' else f'/proc/self/fd/{handle.fileno()}'
@@ -172,18 +174,28 @@ def check_video_stream(storage, key, mime, *, h3=False):
             fps = Fraction(video['avg_frame_rate'])
         except (OSError, StopIteration, KeyError, ValueError, ZeroDivisionError, subprocess.SubprocessError):
             raise ValueError('无法读取视频编码或帧率，请检查原片') from None
+    return {
+        'videoCodec': video.get('codec_name'),
+        'frameRate': float(fps),
+        'quickTime': metadata.get('format', {}).get('tags', {}).get('major_brand', '').strip() == 'qt',
+        'audioCodecs': [s.get('codec_name') or 'unknown' for s in streams if s['codec_type'] == 'audio'],
+    }
+
+
+def check_video_stream(storage, key, mime, *, h3=False):
+    facts = read_video_stream(storage, key)
+    fps = facts['frameRate']
     if h3:
-        if video.get('codec_name') not in ('h264', 'hevc') or not Fraction('23.976') <= fps <= 60:
+        if facts.get('videoCodec') not in ('h264', 'hevc') or not 23.976 <= fps <= 60:
             raise ValueError('H3 视频须为 H.264 或 H.265 编码，帧率为 23.976～60 FPS')
-        if any(s['codec_type'] == 'audio' and s.get('codec_name') not in ('aac', 'mp3') for s in streams):
+        if any(codec not in ('aac', 'mp3') for codec in facts['audioCodecs']):
             raise ValueError('H3 视频音轨须为 AAC 或 MP3')
         return
-    if video.get('codec_name') not in ('h264', 'hevc') or not 24 <= fps <= 60:
+    if facts['videoCodec'] not in ('h264', 'hevc') or not 24 <= fps <= 60:
         raise ValueError('视频须为 H.264 或 H.265 编码，帧率为 24～60 FPS')
-    mov = mime == 'video/quicktime' or metadata.get('format', {}).get('tags', {}).get('major_brand', '').strip() == 'qt'
-    for stream in streams:
-        codec = stream.get('codec_name', '')
-        if stream['codec_type'] == 'audio' and codec not in ('aac', 'mp3') and not (mov and codec.startswith('pcm_')):
+    mov = mime == 'video/quicktime' or facts['quickTime']
+    for codec in facts['audioCodecs']:
+        if codec not in ('aac', 'mp3') and not (mov and codec.startswith('pcm_')):
             raise ValueError('视频音轨须为 AAC 或 MP3，MOV 也可使用 PCM')
 
 

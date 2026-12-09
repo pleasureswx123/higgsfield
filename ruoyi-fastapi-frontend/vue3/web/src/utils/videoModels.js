@@ -1,10 +1,3 @@
-/** H3 经供应商确认暂用官方美元价格，切换来源须显式更新配置。 */
-export const h3Pricing = Object.freeze({
-  seconds: Object.freeze({ '768P': '0.08', '2K': '0.13' }),
-  extraImage: '0.04', freeImages: 5,
-  url: 'https://platform.minimax.io/docs/pricing/overview#models/video',
-})
-
 /** 供应商视频模型目录；登记不等于已经完成测试或启用。 */
 export const videoModels = [
   ...['eva', 'nova'].flatMap(market => ['2.0', '2.5'].flatMap(version => [false, true].map(fast => {
@@ -15,7 +8,7 @@ export const videoModels = [
       market, resolutions: fast ? ['480p', '720p'] : ['480p', '720p', '1080p'],
     }
   }))),
-  { alias: 'mm-h3', code: 'mm-h3', kind: 'video', name: 'MiniMax H3', market: 'eva', resolutions: Object.keys(h3Pricing.seconds) },
+  { alias: 'mm-h3', code: 'mm-h3', kind: 'video', name: 'MiniMax H3', market: 'eva', resolutions: ['768P', '2K'] },
 ]
 
 export function gatewaySeedance25(alias) {
@@ -35,14 +28,6 @@ export function findVideoModel(code, native = false) {
 
 /** SD 单价保留人民币基准，通过计价基数精确表达除以 6.69，不提前舍入美元。 */
 export function sdPriceItems(alias, resolution, hasVideo) {
-  if (alias === 'mm-h3') {
-    if (!Object.hasOwn(h3Pricing.seconds, resolution)) throw new Error('缺少 H3 分辨率对应的官方报价')
-    return [
-      { itemCode: 'output_seconds', unit: 'second', unitQuantity: '1', unitPrice: h3Pricing.seconds[resolution], formulaTemplate: 'linear', quantityFrom: '0', quantityTo: null, freeReason: null },
-      { itemCode: 'input_images', unit: 'image', unitQuantity: '1', unitPrice: '0', formulaTemplate: 'tiered', quantityFrom: '0', quantityTo: String(h3Pricing.freeImages), freeReason: '前五张输入图片免费' },
-      { itemCode: 'input_images', unit: 'image', unitQuantity: '1', unitPrice: h3Pricing.extraImage, formulaTemplate: 'tiered', quantityFrom: String(h3Pricing.freeImages), quantityTo: null, freeReason: null },
-    ]
-  }
   const version = alias.includes('2.5') ? '2.5' : '2.0'
   const fast = alias.endsWith('-fast')
   const table = {
@@ -77,6 +62,12 @@ export function sdCapabilities(model, native = false) {
     defaultParameters: { resolution: '720p', duration: 5, ratio: '16:9', generate_audio: true, bitrate_mode: 'standard' },
     presentation: { aliases: [model.alias], family: 'SD', market: model.market === 'eva' ? 'overseas' : 'domestic',
       tier: model.alias.endsWith('-fast') ? 'fast' : 'standard', releaseLabel: '视频接入 v1' }, estimatePolicy: null,
+  }
+  if (gatewaySeedance25(model.alias)) {
+    delete result.parametersSchema.properties.bitrate_mode
+    delete result.defaultParameters.bitrate_mode
+    result.parametersSchema.properties.output_format = { type: 'string', enum: ['mp4', 'mov'] }
+    result.defaultParameters.output_format = 'mp4'
   }
   if (native && model.alias !== 'mm-h3') {
     if (gatewaySeedance25(model.alias)) {
@@ -120,9 +111,44 @@ export function sdCapabilities(model, native = false) {
   return result
 }
 
+/** 只将当前开放的分辨率映射到价格簿，保留供应商的十进制单价。 */
+export function gatewayH3Pricing(rules, resolutions) {
+  const invalid = () => { throw new Error('H3 供应商报价缺失或有冲突，请重新读取模型目录并核对计费规则') }
+  if (!Array.isArray(rules)) invalid()
+  const seconds = {}
+  let image
+  for (const rule of rules) {
+    if (!rule || Number(rule.per) !== 1 || !/^(0|[1-9]\d*)(\.\d{1,10})?$/.test(String(rule.price))) invalid()
+    const conditions = rule.conditions || {}
+    if (rule.component === 'video_output' && rule.usage_field === 'total_seconds' && rule.unit === 'second') {
+      const resolution = conditions.resolution
+      if (Object.keys(conditions).length !== 1 || typeof resolution !== 'string' || Number(rule.free_quantity ?? 0) !== 0) invalid()
+      if (!resolutions.includes(resolution)) continue
+      if (Object.hasOwn(seconds, resolution) || Number(rule.price) <= 0) invalid()
+      seconds[resolution] = String(rule.price)
+    } else if (rule.component === 'input_image' && rule.usage_field === 'input_image_count' && rule.unit === 'image') {
+      if (image || Object.keys(conditions).length || Number(rule.price) <= 0) invalid()
+      const freeImages = Number(rule.free_quantity ?? 0)
+      if (!Number.isSafeInteger(freeImages) || freeImages < 0) invalid()
+      image = { freeImages, extraImage: String(rule.price) }
+    } else invalid()
+  }
+  if (!image || resolutions.some(resolution => !Object.hasOwn(seconds, resolution))) invalid()
+  return { seconds, ...image }
+}
+
 /** 编辑报价使用十进制文本；汇率乘百万后为整数，避免先舍入美元单价。 */
 export function editedVideoItems(alias, dimensions, form, native = false) {
-  if (alias === 'mm-h3') return sdPriceItems(alias, dimensions.resolution)
+  if (alias === 'mm-h3') {
+    const quote = form.h3Quote
+    const rate = quote?.seconds[dimensions.resolution]
+    if (rate == null) throw new Error('请先读取当前分辨率的 H3 供应商报价')
+    const free = String(quote.freeImages)
+    const items = [{ itemCode: 'output_seconds', unit: 'second', unitQuantity: '1', unitPrice: rate, formulaTemplate: 'linear', quantityFrom: '0', quantityTo: null, freeReason: null }]
+    if (quote.freeImages) items.push({ itemCode: 'input_images', unit: 'image', unitQuantity: '1', unitPrice: '0', formulaTemplate: 'tiered', quantityFrom: '0', quantityTo: free, freeReason: `前 ${free} 张输入图片免费` })
+    items.push({ itemCode: 'input_images', unit: 'image', unitQuantity: '1', unitPrice: quote.extraImage, formulaTemplate: 'tiered', quantityFrom: free, quantityTo: null, freeReason: null })
+    return items
+  }
   if (native) {
     const row = form.videoPrices.find(item => item.resolution === dimensions.resolution)
     if (!row) throw new Error('缺少此分辨率的供应商报价')

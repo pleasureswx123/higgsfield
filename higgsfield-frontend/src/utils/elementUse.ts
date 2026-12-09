@@ -24,8 +24,8 @@ export function prepareElementUse(
       (item) => item.elementRevisionId === candidate.elementRevisionId && item.mediaRole === role,
     )?.referenceKey
     if (!key) {
-      next = appendCandidate(next, selectReferenceMedia(candidate), role)
-      key = next.at(-1)!.referenceKey
+      next = appendCandidate(next, selectReferenceMedia(candidate), role, model)
+      key = next.find(item => item.elementRevisionId === candidate.elementRevisionId && item.mediaRole === role)!.referenceKey
     }
     if (
       !prompt.content.some((block) =>

@@ -10,6 +10,42 @@ from tempfile import TemporaryDirectory
 from module_higgsfield.service.video_reference_padding import check_video_inputs, check_video_stream
 
 
+def check_selected_visuals(media):
+    """在制作端预检和提交时按所选原素材校验尺寸与大小。"""
+    for item in media:
+        kind = item['mediaType']
+        if kind not in ('image', 'video'):
+            continue
+        video = kind == 'video'
+        label = f'第 {item["ordinal"] + 1} 项' + ('视频' if video else '图片')
+        if video and item.get('mimeType') not in ('video/mp4', 'video/quicktime'):
+            raise ValueError(f'{label}请选择 MP4 或 MOV')
+        size = int(item['byteSize'])
+        if video and size > 200_000_000:
+            raise ValueError(f'{label}超过 200 MB，请压缩或更换视频')
+        if not video and size >= 30_000_000:
+            raise ValueError(f'{label}须小于 30 MB，请压缩或更换图片')
+        width, height = item.get('width'), item.get('height')
+        if not width or not height:
+            raise ValueError(f'{label}缺少有效尺寸，请重新上传')
+        dimensions = f'{label}尺寸为 {width} × {height}'
+        if min(width, height) < 300 or max(width, height) > 6000:
+            raise ValueError(f'{dimensions}，宽和高均须在 300～6000 像素之间')
+        if not 0.4 <= width / height <= 2.5:
+            raise ValueError(f'{dimensions}，宽高比须在 2:5～5:2 之间，请裁剪或更换素材')
+        if video and not 407696 <= width * height <= 8847360:
+            raise ValueError(f'{dimensions}，视频总像素须在 407,696～8,847,360 之间，请调整分辨率')
+
+
+def selected_video_lengths(media, task_type):
+    """按原始时长检查本次选择，避免超额片段被静默裁短。"""
+    lengths = video_lengths(media, task_type)
+    total = sum(Decimal(str(item['seconds'])) for item in media if item['mediaRole'] == 'reference_video')
+    if total > 30:
+        raise ValueError(f'参考视频合计 {total.normalize():f} 秒，超过 30 秒上限 {(total - 30).normalize():f} 秒，请移除或缩短片段。')
+    return lengths
+
+
 def video_lengths(media, task_type):
     """先保障各段最低时长，剩余时间按各段可用长度分配。"""
     videos = [item for item in media if item['mediaRole'] == 'reference_video']
@@ -36,12 +72,13 @@ def video_lengths(media, task_type):
     return lengths
 
 
-def video_needs_copy(storage, key, item, length, policy):
+def video_needs_copy(storage, key, item, length, policy, *, stream_checked=False):
     if 'reference_video' not in policy.roles:
         raise ValueError('当前通道没有开放视频参考')
     try:
         check_video_inputs([item])
-        check_video_stream(storage, key, item['mimeType'])
+        if not stream_checked:
+            check_video_stream(storage, key, item['mimeType'])
         if length == Decimal(item['seconds']) and int(item['byteSize']) <= policy.mime_limits.get(item['mimeType'], 0):
             return False
     except ValueError:

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from module_higgsfield.entity.vo.asset_formats import media_extension
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
@@ -160,7 +161,7 @@ class OutputArchiveService:
                     output.archive_state, output.file_id, output.next_retry_time = '2', file_id, None
                     # 以实际已校验文件补齐尺寸和格式，保留优化提示词等原有事实。
                     metadata = dict(output.actual_metadata)
-                    metadata['format'] = file.mime_type.split('/')[1]
+                    metadata['format'] = media_extension(file.mime_type)
                     for name in ('width', 'height'):
                         if getattr(file, name) is not None:
                             metadata[name] = getattr(file, name)

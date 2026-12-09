@@ -33,6 +33,10 @@ export interface ParameterRule {
   maxLength?: number | null
 }
 export interface ModelCapability {
+  requestPreview?: { model: string; native: boolean } | null
+  inputMethod?: 'free' | 'frames' | 'edit' | 'extend'
+  referenceSeconds?: Record<string, number>
+  gptImageEdit?: boolean
   supportsVideoSample?: boolean
   videoReferenceMode?: { maxReferenceImages: number | null; maxReferenceVideos?: number; adaptiveFrameRatio: boolean } | null
   id: string
@@ -64,6 +68,8 @@ export interface DraftBody {
   modelVersionId: string | null
   parameters: Record<string, Scalar>
   folderId?: string | null
+  imageEditSelection?: { sourceVersionId: string | null } | null
+  sourceVideoVersionId?: string | null
   sourceJobId?: string | null
   targetElementId?: string | null
   returnContext?: { route: 'project-elements'; projectId: string; elementId: string } | null

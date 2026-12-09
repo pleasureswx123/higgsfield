@@ -1,4 +1,14 @@
 import { request } from './client'
+export interface ReferenceFile {
+  mimeType: string
+  byteSize: string
+  videoCodec?: string | null
+  frameRate?: number | null
+  audioCodecs?: string[] | null
+  width?: number | null
+  height?: number | null
+  seconds?: number | string | null
+}
 export interface ReferenceCandidate {
   revision?: string
   allowedActions?: string[]
@@ -9,6 +19,7 @@ export interface ReferenceCandidate {
   alias?: string | null
   category?: string | null
   isFictionalPerson?: boolean
+  files?: Record<string, ReferenceFile>
   byteSize?: string | null
   allowedMediaRoles: string[]
   assetVersionIds: string[]

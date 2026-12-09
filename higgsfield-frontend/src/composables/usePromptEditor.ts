@@ -72,13 +72,24 @@ export function usePromptEditor(
         ),
       ),
   )
+  function candidateIssue(candidate: ReferenceCandidate) {
+    if (!candidate.assetVersionIds.length) return '该元素还没有素材'
+    if (!compatibleReferenceRoles(candidate, state().model).length) return '当前创作方式不支持此素材'
+    if (candidate.kind === 'asset') return ''
+    try {
+      prepareMentionReference(state().references, selectReferenceMedia(candidate), state().model)
+      return ''
+    } catch (cause) { return cause instanceof Error ? cause.message : '当前模型无法引用此元素' }
+  }
   const rows = computed(() =>
     [
       ...localCandidates.value.filter((item) =>
         `${item.displayName} ${item.alias}`.toLowerCase().includes(picker.q.value.toLowerCase()),
       ),
       ...picker.rows.value,
-    ].map((candidate) => ({
+    ].map((candidate) => {
+      const issue = candidateIssue(candidate)
+      return {
       candidate,
       selected: state().references.some(
         (item) =>
@@ -87,10 +98,9 @@ export function usePromptEditor(
             ? item.referenceKey === candidate.id
             : item.elementRevisionId === candidate.elementRevisionId),
       ),
-      disabled:
-        !candidate.assetVersionIds.length ||
-        !compatibleReferenceRoles(candidate, state().model).length,
-    })),
+      disabled: Boolean(issue),
+      issue,
+    } }),
   )
   let range: Range | undefined,
     applying = false,
@@ -157,7 +167,7 @@ export function usePromptEditor(
       const result =
         candidate.kind === 'asset'
           ? { references: state().references, key: candidate.id }
-          : prepareMentionReference(state().references, candidate, state().model, role)
+          : prepareMentionReference(state().references, candidate, state().model, role, role ? [...mentionedKeys.value] : undefined)
       if (!result.references.some((item) => item.referenceKey === result.key))
         throw new Error('此素材已被移除')
       if (candidate.kind === 'element' && (role === 'first_frame' || role === 'last_frame')) {

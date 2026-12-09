@@ -32,7 +32,7 @@ class OutputAssetService:
             file = await GeneratedOutputDao.file(db, output.file_id) if output.file_id else None
             if output.kind not in {'image', 'video'} or output.archive_state != '2' or file is None or file.state != '1':
                 WorkspaceService.conflict('FILE_NOT_READY', '作品尚未归档为可用图片或视频')
-            if file.mime_type not in {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm'} or file.mime_type.split('/')[0] != output.kind:
+            if file.mime_type not in {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'} or file.mime_type.split('/')[0] != output.kind:
                 WorkspaceService.conflict('ASSET_FORMAT_UNSUPPORTED', '作品文件格式与素材类型不匹配')
             folder_id = int(payload.folder_id) if payload.folder_id else None
             await FolderService.check_target(db, space.space_id, folder_id, 'media')

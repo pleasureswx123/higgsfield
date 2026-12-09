@@ -20,7 +20,7 @@ export function useVideoReferenceCheck(input: () => VideoReferenceInput | undefi
         const { data } = await checkVideoReferences(payload, controller.signal)
         if (controller.signal.aborted) return
         durations.value = data.videoDurations ?? {}
-        if (data.videoSeconds) videoDuration.value = ' · ' + Number(data.videoSeconds) + '/30 秒'
+        if (data.videoSeconds) videoDuration.value = ' · ' + Number(data.videoSeconds) + ' 秒'
         error.value = data.issues.join('；')
       } catch (cause) {
         if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : '参考素材检查失败，请重试'

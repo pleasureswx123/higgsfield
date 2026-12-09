@@ -1,6 +1,6 @@
 import type { DraftReference, ModelCapability, PromptNode } from '@/api/creation'
 import type { ReferenceCandidate } from '@/api/references'
-import { appendCandidate, compatibleReferenceRoles } from './draftReferences'
+import { appendCandidate, compatibleReferenceRoles, selectCandidate } from './draftReferences'
 import { editPrompt, type PromptDocument } from './promptDocument'
 
 export interface PromptCursor {
@@ -66,6 +66,7 @@ export function prepareMentionReference(
   candidate: ReferenceCandidate,
   model: ModelCapability | null | undefined,
   role = compatibleReferenceRoles(candidate, model)[0],
+  frameReplacement?: string[],
 ) {
   if (
     candidate.kind !== 'element' ||
@@ -89,8 +90,13 @@ export function prepareMentionReference(
         item.assetVersionId === id,
     ),
   )
-  let next = complete ? references : appendCandidate(references, candidate, role, model)
-  const key = existing?.referenceKey ?? next.at(-1)!.referenceKey
+  const frame = role === 'first_frame' || role === 'last_frame'
+  let next = references
+  if (!complete) next = frame && frameReplacement
+    ? selectCandidate(references, candidate, role, model, frameReplacement)
+    : appendCandidate(references, candidate, role, model)
+  const key = existing?.referenceKey ?? next.find(item => item.elementRevisionId === candidate.elementRevisionId &&
+    item.mediaRole === role && candidate.assetVersionIds.includes(item.assetVersionId))!.referenceKey
   if (existing && !complete) {
     const addedKey = next.at(-1)!.referenceKey
     next = next.map((item) =>

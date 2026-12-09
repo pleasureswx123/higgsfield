@@ -4,7 +4,7 @@ import useUserStore from '@/store/modules/user'
 import * as api from '@/api/studio/modelSetup'
 import { modelPriceSources } from '@/utils/modelPriceSources'
 import { mmImagen2Capabilities } from '@/utils/mmImagen2'
-import { h3Pricing, findVideoModel, sdCapabilities, sdPriceItems, editedVideoItems, gatewayVideoPrices, supportsGatewayModel } from '@/utils/videoModels'
+import { gatewayH3Pricing, findVideoModel, sdCapabilities, sdPriceItems, editedVideoItems, gatewayVideoPrices, supportsGatewayModel } from '@/utils/videoModels'
 import { setupRows, setupPriceItems, sameSetupPrice, activeSetupPrice, activeSetupActivation, appendSetupRoute } from '@/utils/modelSetup'
 
 /** 接入步骤复用已有接口；任何写入结果不明都保留原请求，绝不自动再申请测试。 */
@@ -38,7 +38,7 @@ export function useModelSetup(options = {}) {
   const selection = reactive({ connection: options.initialConnection || '', account: '', credential: '', version: '', source: '', center: '' })
   const form = reactive({ extendImageCapabilities: false, imageMax: 10, imageTest: { operation: 'generate', ratio: '1:1', resolution: '2K', quality: 'medium', format: 'png', compression: 90 }, name: 'VideoPlus MM', baseUrl: 'http://llm-gw.videoplus.cc/', environment: 'test',
     accountCode: 'videoplus-mm-main', region: 'default', upstreamProject: '', apiKey: '',
-    exchangeRate: '6.69', videoPrices: [], inputPrice: '5', outputPrice: '30', priceEvidence: '供应商确认 mm-imagen2 按实际输入、输出 Token 计费。输入 5 USD/百万 Token，输出 30 USD/百万 Token；按张计价常量不适用。' })
+    exchangeRate: '6.69', h3Quote: null, videoPrices: [], inputPrice: '5', outputPrice: '30', priceEvidence: '供应商确认 mm-imagen2 按实际输入、输出 Token 计费。输入 5 USD/百万 Token，输出 30 USD/百万 Token；按张计价常量不适用。' })
   let active = true, session = user.token, timer, lastAction
   const attempts = new Map()
   let pendingPrices = []
@@ -169,20 +169,18 @@ export function useModelSetup(options = {}) {
     if (editorModel !== model.value.id) { await loadPriceEditor(); editorModel = model.value.id }
   }
   async function loadPriceEditor() {
-    if (modelName.value === 'mm-h3') {
-      form.videoPrices = []
-      selection.source = ''
-      form.priceEvidence = JSON.stringify({ model: 'MiniMax-H3', currency: 'USD', ...h3Pricing })
-      if (selection.version) modelVersion.value = (await read(() => api.getModelVersion(selection.version))).data
-      return
-    }
+    form.h3Quote = null
+    if (modelName.value === 'mm-h3' && !gatewayVideo.value) throw new Error('请使用提供模型列表的 VideoPlus 连接读取 H3 报价')
     if (connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw') {
       const { data } = await read(() => api.readModelCatalog(connection.value.id, true))
       const raw = data.find(item => item.requestModelName === modelName.value)?.billingConfig
       const config = typeof raw === 'string' ? JSON.parse(raw) : raw
       const rules = config?.rules
       if (gatewayVideo.value) {
-        form.videoPrices = gatewayVideoPrices(rules, videoPreset.value.resolutions)
+        if (modelName.value === 'mm-h3') {
+          form.videoPrices = []
+          form.h3Quote = gatewayH3Pricing(rules, videoPreset.value.resolutions)
+        } else form.videoPrices = gatewayVideoPrices(rules, videoPreset.value.resolutions)
         form.priceEvidence = JSON.stringify({ model: modelName.value, currency: 'USD', rules })
         selection.source = ''
         if (selection.version) modelVersion.value = (await read(() => api.getModelVersion(selection.version))).data
@@ -355,8 +353,8 @@ export function useModelSetup(options = {}) {
     }
     let sourceId = selection.source
     if (plans.some(plan => !plan.current && !plan.version) && !sourceId) {
-      const savedSource = await write(`登记价格依据 ${form.priceEvidence}`,  api.createPriceSource, { sourceType: 'manual_confirmation',
-        sourceUrl: modelName.value === 'mm-h3' ? h3Pricing.url : null, excerpt: form.priceEvidence.trim(), observedAt: new Date().toISOString() })
+      const savedSource = await write(`登记价格依据 ${form.priceEvidence}`,  api.createPriceSource, { sourceType: modelName.value === 'mm-h3' ? 'vendor_document' : 'manual_confirmation',
+        sourceUrl: modelName.value === 'mm-h3' ? connection.value.currentVersion.baseUrl.replace(/\/+$/, '') + '/v1/models' : null, excerpt: form.priceEvidence.trim(), observedAt: new Date().toISOString() })
       sourceId = savedSource.id
       if (!sources.value.some(row => row.id === sourceId)) sources.value.unshift(savedSource)
       selection.source = sourceId

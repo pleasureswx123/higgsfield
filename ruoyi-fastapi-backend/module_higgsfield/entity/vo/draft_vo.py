@@ -12,11 +12,17 @@ class ReturnContext(WorkspaceInput):
     element_id: BigId
 
 
+class ImageEditSelection(WorkspaceInput):
+    source_version_id: BigId | None = None
+
+
 class DraftBody(WorkspaceInput):
     schema_version: Literal[1] = 1
     prompt: PromptBody
     model_version_id: BigId | None = None
     folder_id: BigId | None = None
+    image_edit_selection: ImageEditSelection | None = None
+    source_video_version_id: BigId | None = None
     source_job_id: BigId | None = None
     target_element_id: BigId | None = None
     return_context: ReturnContext | None = None

@@ -105,6 +105,8 @@ class ProviderHttpService:
 
     async def submit(self, payload: dict) -> ProviderHttpResult:
         content = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
+        if payload.get('model') in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5') and len(content) > 64_000_000:
+            raise ValueError('Seedance 请求体超过 64 MB，请使用素材 URL')
         if payload.get('model') == 'mm-h3' and len(content) > 64_000_000:
             raise ValueError('H3 请求体超过 64 MB，请使用素材 URL')
         return await self._request('POST', probe_path(self.connection, payload), content)

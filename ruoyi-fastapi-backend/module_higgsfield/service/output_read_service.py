@@ -81,7 +81,7 @@ class OutputReadService:
                         result['allowedActions'].append('output:work-status')
                     result['previewUrl'] = f'/api/v1/outputs/{output.output_id}/preview'
                     if ('asset:reference' in allowed and output.kind in {'image', 'video'}
-                            and file.mime_type in {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm'}
+                            and file.mime_type in {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'}
                             and file.mime_type.split('/')[0] == output.kind):
                         result['allowedActions'].append('output:to-asset')
                     if 'asset:download' in allowed:

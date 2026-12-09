@@ -56,7 +56,7 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
           return { kind: 'element' as const, id: item.id, projectId: item.projectId, displayName: item.name, alias: item.alias, category: item.category,
             elementRevisionId: detail.data.currentRevision.id, assetVersionIds: media.map(value => value.assetVersionId),
             primaryAssetVersionId: media.find(value => value.isPrimary)?.assetVersionId,
-            allowedMediaRoles: available?.allowedMediaRoles || [], byteSize: available?.byteSize }
+            allowedMediaRoles: available?.allowedMediaRoles || [], byteSize: available?.byteSize, files: available?.files }
         }))
         if (!alive || ticket !== sequence) return
         accept(candidates, result.total)

@@ -21,7 +21,7 @@ class GeneratedOutputDao:
                 HfGeneratedOutput.archive_state == '2', HfStoredFile.state == '1',
                 or_(
                     and_(HfGeneratedOutput.kind == 'image', HfStoredFile.mime_type.in_(('image/png', 'image/jpeg', 'image/webp', 'image/gif'))),
-                    and_(HfGeneratedOutput.kind == 'video', HfStoredFile.mime_type.in_(('video/mp4', 'video/webm'))),
+                    and_(HfGeneratedOutput.kind == 'video', HfStoredFile.mime_type.in_(('video/mp4', 'video/webm', 'video/quicktime'))),
                 ),
             )
             .distinct(HfGeneratedOutput.job_id)

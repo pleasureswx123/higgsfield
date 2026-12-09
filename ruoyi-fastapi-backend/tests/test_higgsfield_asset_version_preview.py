@@ -14,7 +14,7 @@ class AssetVersionPreviewTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(AssetDao, 'version', AsyncMock(return_value=version)), \
              patch.object(AssetDao, 'asset', AsyncMock(return_value=asset)), \
              patch.object(AssetService, 'get', AsyncMock(return_value={'author': {'displayName': '制作人'}})) as authorize, \
-             patch.object(AssetService, 'result', AsyncMock(return_value={'currentVersionId': '13'})) as serialize:
+             patch.object(AssetService, 'result', AsyncMock(return_value={'currentVersionId': '13', 'file': {'mimeType': 'image/png'}})) as serialize:
             result = await AssetService.get_version(db, user, 13)
             authorize.assert_awaited_once_with(db, user, 42)
             serialize.assert_awaited_once_with(db, asset, version, user=user)

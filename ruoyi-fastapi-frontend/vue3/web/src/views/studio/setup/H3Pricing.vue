@@ -1,14 +1,12 @@
 <script setup>
-import { h3Pricing } from '@/utils/videoModels'
-
-const resolutions = ['2K', '768P']
+defineProps({ quote: { type: Object, required: true } })
 </script>
 
 <template>
-  <section aria-label="MiniMax H3 官方定价">
+  <section aria-label="MiniMax H3 供应商报价">
     <div class="pricing-heading">
-      <p class="pricing-hint">输入和输出视频按秒计费，超出免费额度的输入图片按张计费，均以美元结算。</p>
-      <el-link :href="h3Pricing.url" target="_blank" rel="noopener noreferrer" type="primary">MiniMax 官方定价 ↗</el-link>
+      <p class="pricing-hint">VideoPlus 模型列表报价。输入和输出视频按秒计费，超出免费额度的输入图片按张计费，均以美元结算。</p>
+      <el-link href="https://platform.minimax.io/docs/pricing/overview#models/video" target="_blank" rel="noopener noreferrer" type="primary">MiniMax 官方定价 ↗</el-link>
     </div>
     <table aria-label="MiniMax H3 美元单价">
       <thead>
@@ -20,16 +18,16 @@ const resolutions = ['2K', '768P']
         </tr>
       </thead>
       <tbody>
-        <tr v-for="resolution in resolutions" :key="resolution">
+        <tr v-for="resolution in Object.keys(quote.seconds)" :key="resolution">
           <th scope="row">{{ resolution }}</th>
-          <td>${{ h3Pricing.seconds[resolution] }}</td>
-          <td>${{ h3Pricing.seconds[resolution] }}</td>
-          <td>${{ h3Pricing.extraImage }}</td>
+          <td>${{ quote.seconds[resolution] }}</td>
+          <td>${{ quote.seconds[resolution] }}</td>
+          <td>${{ quote.extraImage }}</td>
         </tr>
       </tbody>
     </table>
     <ul class="pricing-notes">
-      <li><strong>输入图片</strong>　每次任务前 {{ h3Pricing.freeImages }} 张免费，超出部分每张 ${{ h3Pricing.extraImage }}。所有图片尺寸和输出分辨率均适用此单价。</li>
+      <li><strong>输入图片</strong>　每次任务前 {{ quote.freeImages }} 张免费，超出部分每张 ${{ quote.extraImage }}。所有图片尺寸和输出分辨率均适用此单价。</li>
       <li><strong>输入视频</strong>　按参考视频的实际时长计费，每秒单价取自本次任务所选的输出分辨率。</li>
       <li><strong>创作方式</strong>　同一输出分辨率下，文生视频、首尾帧生视频和参考生成共用同一套单价，费用按实际用量计算。参考音频免费。</li>
     </ul>

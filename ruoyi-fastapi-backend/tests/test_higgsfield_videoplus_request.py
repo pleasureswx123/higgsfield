@@ -16,16 +16,19 @@ class VideoPlusRequestTests(unittest.TestCase):
         cap.reference_rules.roles['last_frame'] = MediaRoleRule(mediaTypes=['image'], maxCount=1)
         cap.reference_rules.roles['reference_audio'] = MediaRoleRule(mediaTypes=['audio'], maxCount=3)
 
-        def compile_item(item):
+        def compile_item(*items):
             return VideoPlusRequestService.video('mm-h3', cap, {
-                'parameters': {'duration': 6}, 'compiled': {'compilerVersion': 1, 'media': [dict(item, ordinal=0)],
+                'parameters': {'duration': 6}, 'compiled': {'compilerVersion': 1, 'media': [dict(item, ordinal=i) for i, item in enumerate(items)],
                 'promptParagraphs': [[{'type': 'text', 'text': '海边日出'}]]}},
-                {0: SecretStr('https://example.com/media')}, native=True)
+                {i: SecretStr('https://example.com/media') for i in range(len(items))}, native=True)
 
         audio = dict(mediaRole='reference_audio', mediaType='audio', seconds='15', mimeType='audio/wav', byteSize=100)
-        self.assertEqual(compile_item(audio)['content'][1]['role'], 'reference_audio')
+        picture = dict(mediaRole='reference_image', mediaType='image', width=1280, height=720, mimeType='image/png', byteSize=100)
+        with self.assertRaisesRegex(ValueError, '先添加参考图或视频'):
+            compile_item(audio)
+        self.assertEqual(compile_item(audio, picture)['content'][1]['role'], 'reference_audio')
         with self.assertRaisesRegex(ValueError, '15 秒'):
-            compile_item(dict(audio, seconds='16'))
+            compile_item(dict(audio, seconds='16'), picture)
         tail = dict(mediaRole='last_frame', mediaType='image', width=1280, height=720, mimeType='image/png', byteSize=100)
         self.assertEqual(compile_item(tail)['ratio'], 'adaptive')
         with self.assertRaisesRegex(ValueError, '宽高比'):
@@ -110,7 +113,7 @@ class VideoPlusRequestTests(unittest.TestCase):
         cap.reference_rules.max_total = 50
         cap.reference_rules.roles['first_frame'].min_count = 0
         cap.reference_rules.roles['reference_video'] = MediaRoleRule(mediaTypes=['video'], maxCount=10)
-        for name, choices in [('omni_reference_task_type', ['edit', 'extend']), ('extend_direction', ['before', 'after'])]:
+        for name, choices in [('output_format', ['mp4', 'mov']), ('omni_reference_task_type', ['edit', 'extend']), ('extend_direction', ['before', 'after'])]:
             cap.parameters_schema.properties[name] = ParameterRule(type='string', enum=choices)
 
         def compile_video(lengths, *, native=False, alias='mm-eva-sd-2.5', **parameters):
@@ -132,17 +135,61 @@ class VideoPlusRequestTests(unittest.TestCase):
         self.assertNotIn('extend_direction', extended)
         self.assertIn('向前延长', extended['messages'][0]['content'][0]['text'])
         self.assertEqual(extended['duration'], 6)
+        cap.reference_rules.roles['reference_audio'] = MediaRoleRule(mediaTypes=['audio'], maxCount=10)
+        clip = dict(mediaRole='reference_video', mediaType='video', seconds='4', width=1280, height=720,
+                    mimeType='video/mp4', byteSize=4000)
+        audio = dict(mediaRole='reference_audio', mediaType='audio', seconds='3', mimeType='audio/wav', byteSize=100)
+        media = [dict(item, ordinal=i) for i, item in enumerate([audio, clip, clip])]
+        for direction, prefix in [('before', '向前'), ('after', '向后')]:
+            body = VideoPlusRequestService.video('mm-nova-sd-2.5', cap, {
+                'compiled': {'compilerVersion': 1, 'media': media,
+                             'promptParagraphs': [[{'type': 'reference', 'ordinals': [2]}]]},
+                'parameters': {'duration': 6, 'omni_reference_task_type': 'extend', 'extend_direction': direction},
+            }, {i: SecretStr(f'https://example.com/{i}') for i in range(3)}, native=True)
+            self.assertEqual(body['content'][0]['text'], f'{prefix}延长视频 1。视频 2')
+            self.assertEqual([item['role'] for item in body['content'][1:]],
+                             ['reference_audio', 'reference_video', 'reference_video'])
         for alias in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5'):
             for mode, duration in [('edit', -1), ('extend', 6)]:
-                result = compile_video([5], native=True, alias=alias, omni_reference_task_type=mode)
+                result = compile_video([5], native=True, alias=alias, omni_reference_task_type=mode,
+                                       output_format='mov', bitrate_mode='high')
+                self.assertNotIn('bitrate_mode', result)
                 self.assertEqual((result['ratio'], result['duration']), ('adaptive', duration))
-                self.assertNotIn('omni_reference_task_type', result)
+                self.assertEqual(result['omni_reference_task_type'], mode)
+                self.assertEqual(result['output_format'], 'mov')
                 self.assertIn('视频 1', result['content'][0]['text'])
                 self.assertEqual(result['content'][1], {'type': 'video_url', 'role': 'reference_video',
                                                         'video_url': {'url': 'https://example.com/0'}})
         for lengths, mode in [([3], 'edit'), ([16, 15], 'extend'), ([], 'edit')]:
             with self.assertRaises(ValueError):
                 compile_video(lengths, omni_reference_task_type=mode)
+
+    def test_edit_source_swap_preserves_mentioned_video(self):
+        from module_higgsfield.entity.vo.model_capability_vo import ParameterRule, MediaRoleRule
+        from module_higgsfield.entity.vo.reference_vo import ReferenceInput
+        from module_higgsfield.service.reference_compile_service import ReferenceCompileService
+
+        cap = capability()
+        cap.reference_rules.roles['first_frame'].min_count = 0
+        cap.reference_rules.roles['reference_video'] = MediaRoleRule(mediaTypes=['video'], maxCount=10)
+        cap.parameters_schema.properties['omni_reference_task_type'] = ParameterRule(type='string', enum=['edit'])
+        metadata = dict(mediaType='video', seconds='5', width=1280, height=720, mimeType='video/mp4', byteSize='4000')
+        for order, mentioned_number in [(('10', '11'), 2), (('11', '10'), 1)]:
+            rows = [dict(referenceKey=version, assetVersionId=version, ordinal=i, mediaRole='reference_video')
+                    for i, version in enumerate(order)]
+            payload = ReferenceInput(references=rows, prompt={'content': [{'content': [
+                {'type': 'text', 'text': '采用这个镜头的色调：'}, {'type': 'mention', 'referenceKey': '11'},
+            ]}]})
+            compiled = ReferenceCompileService.compile(payload, dict.fromkeys(order, metadata))
+            urls = {i: SecretStr(f'https://example.com/{version}.mp4') for i, version in enumerate(order)}
+            for alias in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5'):
+                request = VideoPlusRequestService.video(alias, cap, {
+                    'parameters': {'duration': 6, 'omni_reference_task_type': 'edit'}, 'compiled': compiled,
+                }, urls, native=True)
+                prompt, source, reference = request['content']
+                self.assertEqual(prompt['text'], f'编辑视频 1。采用这个镜头的色调：视频 {mentioned_number}')
+                self.assertEqual(source['video_url']['url'], f'https://example.com/{order[0]}.mp4')
+                self.assertEqual(reference['video_url']['url'], f'https://example.com/{order[1]}.mp4')
 
     def test_reference_dimensions_before_submission(self):
         image = {'ordinal': 0, 'mediaType': 'image', 'mediaRole': 'first_frame', 'height': 100}
@@ -168,6 +215,26 @@ class VideoPlusRequestTests(unittest.TestCase):
             urls = {i: SecretStr('https://example.com/test') for i in range(len(media))}
             result = VideoPlusRequestService.video('mm-eva-sd-2.5', cap, snapshot, urls)
             self.assertEqual(result['ratio'], expected)
+
+    def test_seedance_frame_prompt_is_optional(self):
+        cap = capability()
+        cap.reference_rules.roles['last_frame'] = cap.reference_rules.roles['first_frame'].model_copy(update={'min_count': 0})
+        for roles in [('first_frame',), ('first_frame', 'last_frame')]:
+            media = [dict(ordinal=i, mediaRole=role, mediaType='image') for i, role in enumerate(roles)]
+            urls = {i: SecretStr(f'https://example.com/frame-{i}.png') for i in range(len(media))}
+            frames = [{'type': 'image_url', 'image_url': {'url': urls[i].get_secret_value()}, 'role': role}
+                      for i, role in enumerate(roles)]
+            for alias, native in [('mm-eva-sd-2.5', False), ('mm-eva-sd-2.5', True), ('mm-nova-sd-2.5', True)]:
+                for prompt in ['', '  \n  ', '镜头缓缓拉远']:
+                    with self.subTest(roles=roles, alias=alias, native=native, prompt=prompt):
+                        snapshot = {'parameters': {'duration': 6}, 'compiled': {
+                            'compilerVersion': 1, 'media': media,
+                            'promptParagraphs': [[{'type': 'text', 'text': prompt}]] if prompt else [],
+                        }}
+                        result = VideoPlusRequestService.video(alias, cap, snapshot, urls, native=native)
+                        content = result['content'] if native else result['messages'][0]['content']
+                        expected = [{'type': 'text', 'text': prompt}] if prompt.strip() else []
+                        self.assertEqual(content, expected + frames)
 
     def test_asset_reference_and_url_keep_original_order(self) -> None:
         snapshot = {

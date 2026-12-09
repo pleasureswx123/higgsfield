@@ -52,8 +52,9 @@ class ModelCatalogService:
             grouped.setdefault(variant.model_version_id, []).append(
                 {'id': str(variant.variant_id), 'dimensions': variant.dimensions}
             )
-        sample_connections = await ModelCatalogDao.sample_connections(db, {
-            model.connection_id for model, version in rows if model.kind == 'video' and version.gateway_alias in SEEDANCE_25
+        preview_models = {*SEEDANCE_25, 'mm-imagen2', 'mm-h3'}
+        native_connections = await ModelCatalogDao.sample_connections(db, {
+            model.connection_id for model, version in rows if version.gateway_alias in preview_models
         }, BASE)
         values = []
         for model, version in rows:
@@ -68,7 +69,11 @@ class ModelCatalogService:
                     'parametersSchema': config.parameters_schema.model_dump(by_alias=True),
                     'referenceRules': config.reference_rules.model_dump(by_alias=True),
                     'defaultParameters': config.default_parameters,
-                    'supportsVideoSample': version.gateway_alias in SEEDANCE_25 and model.connection_id in sample_connections,
+                    'gptImageEdit': model.kind == 'image' and version.gateway_alias == 'mm-imagen2',
+                    'supportsVideoSample': version.gateway_alias in SEEDANCE_25 and model.connection_id in native_connections,
+                    'requestPreview': {
+                        'model': version.gateway_alias, 'native': model.connection_id in native_connections,
+                    } if version.gateway_alias in preview_models else None,
                     'videoReferenceMode': reference_mode_policy(version.gateway_alias, config.reference_rules) if model.kind == 'video' else None,
                     'availableVariants': grouped.get(version.model_version_id, []),
                     'availability': cls.availability(project, config, runtime_ready),

@@ -2,7 +2,7 @@
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { EditorContent } from '@tiptap/vue-3'
-import { ElPopover, ElPagination } from 'element-plus'
+import { ElAlert, ElPopover, ElPagination } from 'element-plus'
 import { IconCheck, IconAt, IconCircleX, IconArrowBackUp } from '@tabler/icons-vue'
 import ReferenceThumbnail from '@/components/projects/ReferenceThumbnail.vue'
 import ElementEditor from '@/components/projects/ElementEditor.vue'
@@ -10,6 +10,7 @@ import Button from '@/components/ui/Button.vue'
 import { usePromptReferencePreview } from '@/composables/usePromptReferencePreview'
 import type { DraftReference, ModelCapability } from '@/api/creation'
 import type { PromptDocument } from '@/utils/promptDocument'
+import { referenceLimitNotice } from '@/utils/referenceLimitNotice'
 import { usePromptEditor } from '@/composables/usePromptEditor'
 
 const props = defineProps<{
@@ -72,7 +73,7 @@ const preview = usePromptReferencePreview(
   () => props.references,
   () => !!props.disabled,
 )
-defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
+defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value)), insert, focus: () => editor.value?.commands.focus('end') })
 </script>
 
 <template>
@@ -116,7 +117,7 @@ defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
           />
           <span class="mention-option-copy"
             ><strong>{{ row.candidate.displayName }}</strong
-            ><small v-if="row.disabled">当前模型不可用或元素缺图</small></span
+            ><small v-if="row.disabled">{{ row.issue }}</small></span
           >
           <IconCheck v-if="row.selected" :size="16" class="mention-check" aria-label="已在提示词中引用" />
         </button>
@@ -175,7 +176,7 @@ defineExpose({ insert, focus: () => editor.value?.commands.focus('end') })
       @close="preview.creator.open.value = false"
       @saved="preview.creator.open.value = false"
     />
-    <p v-if="error" class="prompt-error" role="alert">{{ error }}</p>
+    <ElAlert v-if="error && !referenceLimitNotice(error)" :title="error" type="warning" show-icon :closable="false" />
   </div>
 </template>
 

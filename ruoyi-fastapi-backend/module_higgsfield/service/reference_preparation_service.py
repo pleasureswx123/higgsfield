@@ -28,7 +28,7 @@ from module_higgsfield.service.reference_compile_service import ReferenceCompile
 from module_higgsfield.service.reference_png_cache import upload_copy
 from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
-from module_higgsfield.service.video_reference_adaptation import video_lengths
+from module_higgsfield.service.video_reference_adaptation import check_selected_visuals, selected_video_lengths
 from module_higgsfield.service.video_reference_padding import (
     SEEDANCE_25, check_audio_inputs, check_image_roles,
     requires_copy,
@@ -104,7 +104,8 @@ class ReferencePreparationService:
                 if alias == 'mm-eva-sd-2.5' or (
                     alias == 'mm-nova-sd-2.5' and 'last_frame' in cap.reference_rules.roles
                 ):
-                    lengths = video_lengths(media, payload.task_type)
+                    check_selected_visuals(media)
+                    lengths = selected_video_lengths(media, payload.task_type)
             for item in media:
                 if item['mediaType'] == 'audio':
                     requires_copy(item, policy)

@@ -1,21 +1,39 @@
 <script setup lang="ts">
 import { assetUploadMime } from '@/utils/assetFormats'
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElTooltip } from 'element-plus'
 import { IconCloudUpload, IconPlayerPause } from '@tabler/icons-vue'
 import Button from '@/components/ui/Button.vue'
 import { useReferenceUploads } from '@/composables/useReferenceUploads'
 import type { Asset } from '@/api/assets'
-const props = defineProps<{ projectId: string; folderId: string | null; disabled: boolean; compact?: boolean; useAs?: string; single?: boolean; allowAudio?: boolean; requiredMediaType?: 'image' | 'video' | 'audio' }>()
+import { imageFileIssue } from '@/utils/draftReferences'
+const props = defineProps<{ projectId: string; folderId: string | null; disabled: boolean; compact?: boolean; useAs?: string; single?: boolean; imageSlots?: number; atCapacity?: boolean; validateFiles?: (files: File[]) => Promise<string>; allowAudio?: boolean; requiredMediaType?: 'image' | 'video' | 'audio' }>()
 const emit = defineEmits<{ uploaded: [asset?: Asset] }>()
 const input = ref<HTMLInputElement>()
 const { items, running, checking, error, enqueue, pause, retry } = useReferenceUploads(
   props.projectId, () => props.folderId, () => props.disabled, asset => emit('uploaded', asset),
 )
+const capacityHint = computed(() => props.imageSlots !== undefined && props.imageSlots <= 0
+  ? '参考图数量已达上限，请先移除一张图片' : props.atCapacity ? '当前创作方式可添加的素材已达上限' : '')
 const visibleItems = computed(() => props.compact ? items.filter(item => item.stage !== 'done') : items)
-function choose(event: Event) {
+async function choose(event: Event) {
   const control = event.target as HTMLInputElement
   const files = Array.from(control.files ?? [])
+  const selectionIssue = await props.validateFiles?.(files)
+  if (!input.value || props.disabled) return
+  if (selectionIssue) {
+    ElMessage.warning(selectionIssue)
+    control.value = ''
+    return
+  }
+  if (props.imageSlots !== undefined) {
+    const issue = files.map(file => imageFileIssue(assetUploadMime(file), file.size)).find(Boolean)
+    if (issue || files.length > props.imageSlots) {
+      ElMessage.warning(issue || `本次还可添加 ${props.imageSlots} 张图片`)
+      control.value = ''
+      return
+    }
+  }
   if (files.some(file => assetUploadMime(file).startsWith('audio/') && (!props.allowAudio || file.size > 15_000_000))) {
     ElMessage.warning(props.allowAudio ? '每段参考音频最多 15 MB' : '当前模式不支持参考音频')
     control.value = ''
@@ -35,10 +53,12 @@ defineExpose({ pause })
 <template>
   <section :class="['reference-upload', { 'reference-upload--compact': compact, 'has-status': visibleItems.length || error }]" aria-label="上传参考素材">
     <div class="reference-upload-heading">
-      <Button class="reference-upload-card" variant="outline" :disabled="disabled || checking" :aria-label="useAs || '上传素材'" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : useAs || '上传素材' }}</span></Button>
+      <ElTooltip :content="capacityHint" :disabled="!capacityHint" placement="top">
+        <span class="upload-trigger" :tabindex="capacityHint ? 0 : undefined" :aria-label="capacityHint || undefined"><Button class="reference-upload-card" variant="outline" :disabled="disabled || atCapacity || checking || running || (imageSlots !== undefined && imageSlots <= 0)" :aria-label="useAs || '上传素材'" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : useAs || '上传素材' }}</span></Button></span>
+      </ElTooltip>
       <span v-if="!compact" class="muted">保存到{{ folderId ? `当前草稿目录 #${folderId}` : '项目根目录' }}</span>
       <Button v-if="running" class="reference-upload-pause" variant="ghost" aria-label="暂停上传" @click="pause"><IconPlayerPause v-if="compact" :size="16" /><template v-else>暂停上传</template></Button>
-      <input ref="input" type="file" :accept="requiredMediaType === 'audio' ? '.mp3,.wav' : requiredMediaType === 'image' ? 'image/*,.heic,.heif' : requiredMediaType === 'video' ? 'video/*,.mov' : allowAudio ? 'image/*,.heic,.heif,video/*,.mov,.mp3,.wav' : 'image/*,.heic,.heif,video/*,.mov'" :multiple="!single" hidden aria-label="上传参考素材" @change="choose" />
+      <input ref="input" type="file" :accept="imageSlots !== undefined ? 'image/png,image/jpeg,image/webp' : requiredMediaType === 'audio' ? '.mp3,.wav' : requiredMediaType === 'image' ? 'image/*,.heic,.heif' : requiredMediaType === 'video' ? 'video/*,.mov' : allowAudio ? 'image/*,.heic,.heif,video/*,.mov,.mp3,.wav' : 'image/*,.heic,.heif,video/*,.mov'" :multiple="!single" hidden aria-label="上传参考素材" @change="choose" />
     </div>
     <div v-if="error || visibleItems.length" class="reference-upload-status">
       <p v-if="error" class="project-error" role="alert">{{ error }}</p>
@@ -58,6 +78,9 @@ defineExpose({ pause })
 .reference-upload { margin-bottom:16px; }
 .reference-upload-card { width:144px; height:144px; display:flex; flex-direction:column; justify-content:center; gap:12px; border:1px dashed var(--border); border-radius:12px; background:var(--surface-raised); }
 .reference-upload-heading { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.upload-trigger { display:inline-flex; }
+.upload-trigger > :disabled { pointer-events:none; }
+.reference-upload--compact .upload-trigger { display:flex; }
 .reference-upload-heading .muted { font-size:12px; }
 .reference-upload-list { list-style:none; padding:0; }
 .reference-upload-list li { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:8px; font-size:12px; }

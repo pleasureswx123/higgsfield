@@ -23,6 +23,8 @@ def validate_image_references(media: list[dict], *, temporary_upload: bool = Fal
         size = int(item['byteSize'])
         if size <= 0:
             raise ValueError('参考图文件为空')
+        if size >= 50_000_000:
+            raise ValueError('参考图每张必须小于 50 MB')
         if not temporary_upload:
             # 旧接口使用内联地址，其长度包含前缀和 Base64 填充。
             encoded_length = len(f'data:{mime};base64,') + 4 * ((size + 2) // 3)

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, watch, ref } from 'vue'
 import H3Pricing from './H3Pricing.vue'
+import ModelMaterialLimits from './ModelMaterialLimits.vue'
 import { supportsGatewayModel } from '@/utils/videoModels'
 import TestEvidence from './TestEvidence.vue'
 import TestProgress from './TestProgress.vue'
@@ -127,12 +128,13 @@ const confirmRetest = () => prepareTest(true)
               <el-option v-for="row in modelVersions" :key="row.id" :value="row.id" :label="`第 ${row.versionNo} 版 · ${row.region} · ${row.status === 'published' ? '已发布' : row.status === 'verified' ? '已验证' : '待验证'}`" />
             </el-select>
           </el-form-item>
-          <p class="setup-note">{{ modelName === 'mm-h3' ? '输出分辨率支持 768P 和 2K，每次生成 1 个视频，时长可选 4～15 秒（整数）。' : nativeGateway && isVideo ? '火山方舟 Seedance 2.5 标准版支持 480p、720p、1080p、4K，时长可选自动或 4～30 秒。按实际总 Token 及供应商美元报价结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '员工可按当前版本选择比例、分辨率、画质、生成张数和文件格式。添加参考图后进入图片编辑。' }}</p>
+          <p class="setup-note">{{ modelName === 'mm-h3' ? '输出分辨率支持 768P 和 2K，每次生成 1 个视频，时长可选 4～15 秒（整数）。' : nativeGateway && isVideo ? '火山方舟 Seedance 2.5 标准版支持 480p、720p、1080p、4K，时长可选自动或 4～30 秒。按实际总 Token 及供应商美元报价结算。' : isVideo ? `支持 ${videoPreset.resolutions.join(' / ')}，4～15 秒或自动时长，每次生成一个视频。按分辨率及是否输入视频匹配价格，人民币基准价除以填写的汇率后按实际输出 Token 结算。` : '员工可按当前版本选择比例、分辨率、画质、生成张数和文件格式。自由创作可添加参考图；编辑已有图片时请选择「图片编辑」。' }}</p>
           <p v-if="!isVideo && modelVersion?.capabilities" class="setup-hint">
             当前版本每次最多生成 {{ modelVersion.capabilities.parametersSchema.properties.n?.maximum ?? 1 }} 张，
             最多使用 {{ modelVersion.capabilities.referenceRules.maxTotal }} 张参考图。
             输出格式：{{ modelVersion.capabilities.parametersSchema.properties.output_format?.enum?.join(' / ') || '默认' }}。
           </p>
+          <ModelMaterialLimits :model="modelName" />
           <template v-if="nativeGateway && !isVideo && modelVersion?.status === 'draft'">
             <el-checkbox v-model="form.extendImageCapabilities">为当前草稿配置自定义尺寸、背景和生成张数</el-checkbox>
             <el-form-item v-if="form.extendImageCapabilities" label="每次最多生成"><el-input-number v-model="form.imageMax" :min="1" :max="10" /> 张</el-form-item>
@@ -140,14 +142,20 @@ const confirmRetest = () => prepareTest(true)
           <el-form-item v-if="videoPrices.length && !nativeGateway" label="换算汇率（1 USD = 多少 CNY）">
             <el-input v-model="form.exchangeRate" inputmode="decimal" placeholder="例如 6.69" aria-label="美元兑人民币汇率" />
           </el-form-item>
-          <p v-if="videoPrices.length && nativeGateway" class="setup-hint">供应商目录报价，单位为美元 / 百万总 Token。</p>
-          <p v-else-if="videoPrices.length" class="setup-hint">下方价格可直接修改，单位为人民币 / 百万输出 Token，系统按上方汇率换算为美元结算。</p>
+          <p v-if="videoPrices.length" class="setup-hint pricing-heading">
+            <span>{{ nativeGateway ? '供应商目录报价，单位为美元 / 百万总 Token。' : '下方价格可直接修改，单位为人民币 / 百万输出 Token，系统按上方汇率换算为美元结算。' }}</span>
+            <el-link href="https://docs.volcengine.com/docs/ark/model-pricing?lang=zh" target="_blank" rel="noopener noreferrer" type="primary">火山方舟官方定价 ↗</el-link>
+          </p>
           <el-table v-if="videoPrices.length" :data="videoPrices">
             <el-table-column prop="resolution" label="分辨率"><template #default="{ row }">{{ row.resolution === '4k' ? '4K' : row.resolution }}</template></el-table-column>
             <el-table-column :label="nativeGateway ? '含参考视频（USD）' : '含参考视频（CNY / 百万输出 Token）'"><template #default="{ row }"><span v-if="nativeGateway">{{ row.withVideo }}</span><el-input v-else v-model="row.withVideo" inputmode="decimal" :aria-label="`${row.resolution} 含参考视频价格`" /></template></el-table-column>
             <el-table-column :label="nativeGateway ? '无参考视频（USD）' : '无参考视频（CNY / 百万输出 Token）'"><template #default="{ row }"><span v-if="nativeGateway">{{ row.withoutVideo }}</span><el-input v-else v-model="row.withoutVideo" inputmode="decimal" :aria-label="`${row.resolution} 无参考视频价格`" /></template></el-table-column>
           </el-table>
-          <H3Pricing v-if="modelName === 'mm-h3'" />
+          <H3Pricing v-if="modelName === 'mm-h3' && form.h3Quote" :quote="form.h3Quote" />
+          <p v-if="!isVideo" class="setup-hint pricing-heading">
+            <span>图片输入与输出单价</span>
+            <el-link href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener noreferrer" type="primary">OpenAI 官方定价 ↗</el-link>
+          </p>
           <div v-if="!isVideo" class="setup-grid">
             <el-form-item label="输入单价（USD / 百万 Token）"><el-input v-model="form.inputPrice" /></el-form-item>
             <el-form-item label="输出单价（USD / 百万 Token）"><el-input v-model="form.outputPrice" /></el-form-item>
@@ -254,6 +262,7 @@ const confirmRetest = () => prepareTest(true)
 .setup-heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 24px; }
 .setup-heading h2 { margin: 0 0 8px; font-size: 24px; }
 .setup-heading p, .setup-hint, .setup-bottom { color: var(--el-text-color-secondary); line-height: 1.7; }
+.pricing-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .setup-steps { margin: 24px 0 32px; }
 .setup-body { background: var(--el-bg-color); border: 1px solid var(--el-border-color-light); border-radius: 12px; padding: 28px; }
 .setup-body h3 { margin-top: 0; margin-bottom: 24px; }

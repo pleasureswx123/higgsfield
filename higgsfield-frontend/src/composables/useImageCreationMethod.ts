@@ -1,19 +1,18 @@
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import type { ModelCapability } from '@/api/creation'
 
-export function useImageCreationMethod(selected: Ref<ModelCapability | null>) {
-  const wantsImageEdit = ref(false)
+export function useImageCreationMethod(selected: Ref<ModelCapability | null>,
+  selection: Ref<{ sourceVersionId: string | null } | null | undefined> = ref(null), firstImage: () => string | null = () => null) {
   const imageRole = computed(() => selected.value?.kind === 'image' ? selected.value.referenceRules.roles.reference_image : undefined)
   const imageEdit = computed(() => selected.value?.kind === 'image' && Boolean(imageRole.value?.maxCount)
-    && (wantsImageEdit.value || (imageRole.value?.minCount ?? 0) > 0))
+    && (Boolean(selection.value) || (imageRole.value?.minCount ?? 0) > 0))
   function resetImageMethod() {
-    wantsImageEdit.value = false
+    if (selection.value) selection.value = null
   }
-  watch(() => selected.value?.versionId, resetImageMethod)
   function switchImageMethod(edit: boolean) {
     if (edit === imageEdit.value || !imageRole.value?.maxCount) return
     if (!edit && imageRole.value.minCount > 0) return
-    wantsImageEdit.value = edit
+    selection.value = edit ? { sourceVersionId: firstImage() } : null
   }
   return { imageRole, imageEdit, switchImageMethod, resetImageMethod }
 }

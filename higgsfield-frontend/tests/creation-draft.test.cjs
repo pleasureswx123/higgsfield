@@ -87,6 +87,9 @@ function harness(api = {}, confirm = () => true, autoSave = false) {
   return { state, auth, calls, hooks, folder }
 }
 
+const validImage = { mimeType: 'image/png', byteSize: '1024', width: 1280, height: 720 }
+const validVideo = { ...validImage, mimeType: 'video/mp4', videoCodec: 'h264', frameRate: 24, audioCodecs: [], seconds: 2 }
+
 test('标准版草稿可混合添加30张图和10段视频，任一类型超限即提示', () => {
   const { appendCandidate } = referenceHelpers()
   const model = { videoReferenceMode: { adaptiveFrameRatio: true, maxReferenceImages: 30 },
@@ -96,12 +99,12 @@ test('标准版草稿可混合添加30张图和10段视频，任一类型超限�
     } } }
   let draft = []
   const add = (role, id) => appendCandidate(draft, { kind: 'asset', assetVersionIds: [String(id)],
-    allowedMediaRoles: [role] }, role, model)
+    allowedMediaRoles: [role], files: { [id]: role === 'reference_video' ? validVideo : validImage } }, role, model)
   for (let id = 1; id <= 30; id++) draft = add('reference_image', id)
   for (let id = 31; id <= 40; id++) draft = add('reference_video', id)
   assert.equal(draft.length, 40)
   assert.throws(() => add('reference_image', 41), /最多 30 张/)
-  assert.throws(() => add('reference_video', 41), /数量限制/)
+  assert.throws(() => add('reference_video', 41), /已选参考视频 10 段，加入后将有 11 段，最多 10 段.*移除 1 段参考视频/)
 })
 
 test('普通参考图与人物图共享模型目录下发的张数上限', () => {
@@ -109,7 +112,7 @@ test('普通参考图与人物图共享模型目录下发的张数上限', () =>
   const model = { videoReferenceMode: { maxReferenceImages: 2, adaptiveFrameRatio: true },
     referenceRules: { maxTotal: 8, roles: { reference_person: { maxCount: 2, mediaTypes: ['image'] } } } }
   const current = [{ referenceKey: '1', assetVersionId: '1', mediaRole: 'reference_image' }]
-  const person = { kind: 'asset', assetVersionIds: ['2'], allowedMediaRoles: ['reference_person'] }
+  const person = { kind: 'asset', files: { 2: validImage, 3: validImage }, assetVersionIds: ['2'], allowedMediaRoles: ['reference_person'] }
   const accepted = appendCandidate(current, person, 'reference_person', model)
   assert.equal(accepted.length, 2)
   assert.throws(() => appendCandidate(accepted, { ...person, assetVersionIds: ['3'] }, 'reference_person', model), /最多 2 张/)
@@ -119,12 +122,15 @@ test('先选首帧再加可选尾帧；同图可用于两帧，替换首帧时�
   const { appendCandidate } = referenceHelpers()
   const rule = { mediaTypes: ['image'], maxCount: 1 }
   const model = { videoReferenceMode: { adaptiveFrameRatio: true }, referenceRules: { maxTotal: 2, roles: { first_frame: rule, last_frame: rule } } }
-  const pic = { kind: 'asset', assetVersionIds: ['11'], allowedMediaRoles: ['first_frame', 'last_frame'] }
+  const pic = { kind: 'asset', files: { 11: validImage, 12: validImage }, assetVersionIds: ['11'], allowedMediaRoles: ['first_frame', 'last_frame'] }
   assert.throws(() => appendCandidate([], pic, 'last_frame', model), /先选择首帧/)
   const first = appendCandidate([], pic, 'first_frame', model)
   const both = appendCandidate(first, pic, 'last_frame', model)
   assert.equal(both.map(item => item.mediaRole).join(','), 'first_frame,last_frame')
-  const replacement = appendCandidate(both.slice(1), { ...pic, assetVersionIds: ['12'] }, 'first_frame', model)
+  const { selectCandidate } = referenceHelpers()
+  const newPic = { ...pic, assetVersionIds: ['12'] }
+  assert.throws(() => selectCandidate(both, newPic, 'first_frame', model, [first[0].referenceKey]), /移除对应提及/)
+  const replacement = selectCandidate(both, newPic, 'first_frame', model)
   assert.equal(replacement.map(item => item.assetVersionId).join(','), '12,11')
 })
 
@@ -752,14 +758,14 @@ test('手动引用按模型过滤媒体类型，按实际新增版本计数，�
   const original = []
   assert.throws(
     () => appendCandidate(original, candidate, 'reference_image', model),
-    /角色的数量限制/,
+    /已选图片 0 张，加入后将有 2 张，最多 1 张/,
   )
   assert.equal(original.length, 0)
   const first = appendCandidate(original, candidate, 'first_frame', model)
   assert.equal(first.length, 1)
   assert.equal(first[0].assetVersionId, '12')
   model.referenceRules.roles.reference_image.maxCount = 2
-  assert.throws(() => appendCandidate(first, candidate, 'reference_image', model), /总数限制/)
+  assert.throws(() => appendCandidate(first, candidate, 'reference_image', model), /已选素材 1 项，加入后将有 3 项，最多 2 项/)
   assert.equal(first.length, 1)
   const partial = appendCandidate([], candidate, 'reference_image')
   assert.equal(appendCandidate([partial[0]], candidate, 'reference_image', model).length, 2)
@@ -1020,7 +1026,8 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
     referenceRules: { roles: { reference_image: { maxCount: 9 }, first_frame: { maxCount: 1 }, last_frame: { maxCount: 1 } } } })
   const references = vue.ref([{ referenceKey: '1', assetVersionId: '10', mediaRole: 'reference_image' }])
   const prompt = vue.ref({ content: [{ type: 'paragraph', content: [{ type: 'text', text: '镜头推进 @分镜 ' }, { type: 'mention', referenceKey: '1' }] }] })
-  const state = exported.useVideoCreationMethod(model, references, prompt)
+  const sourceVideo = vue.ref(null)
+  const state = exported.useVideoCreationMethod(model, references, prompt, () => undefined, sourceVideo)
   assert.equal(state.method.value, 'free')
   assert.equal(state.inputModel.value.referenceRules.roles.first_frame, undefined)
   state.switchMethod('frames')
@@ -1036,10 +1043,14 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
   state.switchMethod('edit')
   assert.equal(prompt.value.content[0].content.length, 0)
   prompt.value.content[0].content.push({ type: 'text', text: '把外套改成灰色' })
+  sourceVideo.value = '101'
   state.switchMethod('extend')
+  assert.equal(sourceVideo.value, null)
+  sourceVideo.value = '102'
   assert.equal(prompt.value.content[0].content.length, 0)
   state.switchMethod('edit')
   assert.equal(prompt.value.content[0].content[0].text, '把外套改成灰色')
+  assert.equal(sourceVideo.value, '101')
   state.switchMethod('frames')
   state.reset()
   assert.equal(state.method.value, 'frames')
@@ -1073,10 +1084,17 @@ test('图片自由创作允许参考图，编辑方式由用户选择或由仅�
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports: exported, require: () => vue })
   const model = vue.ref({ kind: 'image', versionId: '4', referenceRules: { roles: { reference_image: { minCount: 0, maxCount: 16 } } } })
-  const state = exported.useImageCreationMethod(model)
+  const selection = vue.ref(null)
+  const images = vue.ref(['10', '11'])
+  const state = exported.useImageCreationMethod(model, selection, () => images.value[0] ?? null)
   assert.equal(state.imageEdit.value, false)
   state.switchImageMethod(true)
+  assert.equal(selection.value.sourceVersionId, '10')
+  selection.value = { sourceVersionId: null }
+  images.value.shift()
+  await vue.nextTick()
   assert.equal(state.imageEdit.value, true)
+  assert.equal(selection.value.sourceVersionId, null)
   state.switchImageMethod(false)
   assert.equal(state.imageEdit.value, false)
   model.value = { ...model.value, versionId: '8', referenceRules: { roles: { reference_image: { minCount: 1, maxCount: 16 } } } }
@@ -1115,4 +1133,177 @@ test('开始新创作保存失败时保留原稿和提示词', async () => {
   assert.equal(state.draft.value.id, '7')
   assert.equal(state.prompt.value, '修改后的镜头')
   hooks.unmount()
+})
+
+test('GPT Image 2 在选图时检查格式、大小和原图在内的 16 张上限', () => {
+  const { appendCandidate } = referenceHelpers()
+  const model = { kind: 'image', gptImageEdit: true, referenceRules: { maxTotal: 30,
+    roles: { reference_image: { maxCount: 30, mediaTypes: ['image'] } } } }
+  const add = (rows, id, mimeType = 'image/png', byteSize = '49999999') => appendCandidate(rows, {
+    kind: 'asset', assetVersionIds: [id], allowedMediaRoles: ['reference_image'], files: { [id]: { mimeType, byteSize } },
+  }, 'reference_image', model)
+  assert.throws(() => add([], '1', 'image/heic'), /PNG/)
+  assert.throws(() => add([], '1', 'image/png', '50000000'), /50 MB/)
+  let rows = []
+  for (let i = 1; i <= 16; i++) rows = add(rows, String(i))
+  assert.equal(rows[0].assetVersionId, '1')
+  assert.throws(() => add(rows, '17'), /已选图片 16 张，加入后将有 17 张，最多 16 张/)
+})
+
+test('H3 添加时检查媒体规格，同类时长单独累计，更换首帧不占第二个位置', () => {
+  const { selectCandidate } = referenceHelpers()
+  const model = { menuMeta: { family: 'H3' }, referenceSeconds: { '1': 12 },
+    referenceRules: { maxTotal: 12, roles: { reference_video: { maxCount: 3, mediaTypes: ['video'] },
+      reference_audio: { maxCount: 3, mediaTypes: ['audio'] }, first_frame: { maxCount: 1, mediaTypes: ['image'] } } } }
+  const add = (current, id, role, mimeType, changes = {}) => selectCandidate(current, {
+    kind: 'asset', id, allowedMediaRoles: [role], assetVersionIds: [id],
+    files: { [id]: { ...validVideo, mimeType, byteSize: '1000', width: 512, height: 512, seconds: 3, ...changes } },
+  }, role, model)
+  const first = add([], '1', 'reference_video', 'video/mp4', { seconds: 12 })
+  assert.equal(add(first, '2', 'reference_video', 'video/quicktime').length, 2)
+  assert.throws(() => add(first, '2', 'reference_video', 'video/mp4', { seconds: 4 }), /已选视频 12 秒，加入后将超过 15 秒上限.*至少减少 1 秒/)
+  assert.equal(add(first, '3', 'reference_audio', 'audio/wav', { seconds: 15 }).length, 2)
+  assert.throws(() => add([], '4', 'reference_video', 'video/webm'), /格式/)
+  assert.throws(() => add([], '4', 'reference_video', 'video/mp4', { width: 200 }), /宽高/)
+  assert.throws(() => add([], '4', 'first_frame', 'image/png', { byteSize: '30000001' }), /30 MB/)
+  const frame = add([], '4', 'first_frame', 'image/heic')
+  assert.deepEqual(Array.from(add(frame, '5', 'first_frame', 'image/heif'), x => x.assetVersionId), ['5'])
+})
+
+test('Seedance 图片和视频按原始尺寸、像素和文件大小分别检查', () => {
+  const { referenceFileIssue } = referenceHelpers()
+  const model = { videoReferenceMode: { adaptiveFrameRatio: true } }
+  const image = { mimeType: 'image/png', byteSize: '29999999', width: 300, height: 750 }
+  const video = { ...validVideo, byteSize: '200000000', width: 4096, height: 2160, seconds: 30 }
+  const issue = (file) => referenceFileIssue(file, model)
+  assert.equal(issue(image), '')
+  assert.match(issue({ ...image, byteSize: '30000000' }), /小于 30 MB/)
+  assert.match(issue({ ...image, width: 299 }), /300～6000/)
+  assert.match(issue({ ...image, height: 751 }), /宽高比/)
+  assert.equal(issue(video), '')
+  assert.equal(issue({ ...video, width: 614, height: 664 }), '')
+  assert.match(issue({ ...video, width: 613, height: 664 }), /总像素/)
+  assert.match(issue({ ...video, width: 4097 }), /总像素/)
+  assert.match(issue({ ...video, byteSize: '200000001' }), /200 MB/)
+})
+
+test('第六段超时或已选时长待读取时拒绝勾选，恰好 30 秒可以加入', () => {
+  const { selectCandidate } = referenceHelpers()
+  const model = { referenceSeconds: {}, videoReferenceMode: { adaptiveFrameRatio: true, maxReferenceVideos: 10 },
+    referenceRules: { maxTotal: 50, roles: { reference_video: { maxCount: 10, mediaTypes: ['video'] } } } }
+  const add = (refs, id, seconds) => selectCandidate(refs, { kind: 'asset', assetVersionIds: [id],
+    allowedMediaRoles: ['reference_video'], files: { [id]: { ...validVideo, seconds } } },
+    'reference_video', model, [])
+  let refs = []
+  for (let i = 1; i <= 5; i++) refs = add(refs, String(i), 5)
+  assert.throws(() => add(refs, '6', 6.566334), /已选视频 25 秒，加入后将超过/)
+  assert.equal(refs.length, 5)
+  assert.equal(add(refs, '6', 5).length, 6)
+  assert.throws(() => add(JSON.parse(JSON.stringify(refs)), '6', 5), /暂时无法确认/)
+})
+
+test('创作栏合并跨入口的同一素材上限，保留不同问题与网络重试', () => {
+  const source = readFileSync(require('node:path').join(__dirname, '../src/utils/referenceLimitNotice.ts'), 'utf8')
+  const exported = {}
+  runInNewContext(ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  } }).outputText, { exports: exported })
+  assert.deepEqual(Array.from(exported.collectReferenceLimits([
+    '媒体角色数量不符合模型要求：reference_image',
+    '保存失败：媒体角色数量不符合模型要求: reference_image，内容仍保留。',
+  ])), ['参考图数量不符合当前模式要求，请调整素材。'])
+  const roleError = '媒体角色数量不符合模型要求：reference_image'
+  const context = { model: { referenceRules: { roles: { reference_image: { minCount: 1, maxCount: 9 } } } },
+    references: Array.from({ length: 10 }, (_, i) => ({ assetVersionId: String(i), mediaRole: 'reference_image' })) }
+  assert.deepEqual(Array.from(exported.collectReferenceLimits([roleError, roleError], context)),
+    ['当前模型最多可选 9 张参考图，请从创作栏移除 1 张。'])
+  assert.equal(exported.referenceLimitNotice(roleError, { ...context, references: [] }),
+    '当前模型至少需要 1 张参考图，请再添加 1 张。')
+  context.model.referenceRules.maxTotal = 8
+  assert.equal(exported.referenceLimitNotice('引用媒体总数超过模型上限', context),
+    '参考素材最多可选 8 项，请从创作栏移除 2 项。')
+  const warnings = exported.collectReferenceLimits(['引用媒体总数超过模型上限', '已选素材 12 项，加入后将有 13 项，最多 12 项。',
+    '参考视频合计 31 秒，超过 30 秒上限 1 秒', '已选视频 25 秒，加入后将超过 30 秒上限',
+    '参考图每张必须小于 50 MB', '参考图每张必须小于 50 MB', '参考素材检查失败，请重试'])
+  assert.deepEqual(Array.from(warnings), ['参考素材数量已超限，请移除部分素材。', '参考视频合计 31 秒，超过 30 秒上限 1 秒', '参考图每张必须小于 50 MB'])
+})
+
+test('恢复图片草稿后校验已选版本，移除超限图立即解除阻止，忽略迟到响应', async () => {
+  const vue = require('vue')
+  const pending = []
+  const exported = {}
+  const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useMaterialReferenceCheck.ts'), 'utf8')
+  runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022 } }).outputText, { exports: exported, AbortController, require: name =>
+      name === 'vue' ? vue : name.includes('draftReferences') ? referenceHelpers()
+      : { readAssetVersion: () => new Promise(resolve => pending.push(resolve)) } })
+  const model = { kind: 'image', gptImageEdit: true, versionId: '1',
+    referenceRules: { maxTotal: 16, roles: { reference_image: { maxCount: 16, mediaTypes: ['image'] } } } }
+  const refs = vue.ref([{ assetVersionId: '1', mediaRole: 'reference_image' }])
+  const scope = vue.effectScope()
+  const check = scope.run(() => exported.useMaterialReferenceCheck(() => model, () => refs.value))
+  try {
+    assert.equal(check.checking.value, true)
+    pending.shift()({ data: { file: { mimeType: 'image/png', byteSize: '50000000' } } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.match(check.issue.value, /小于 50 MB/)
+    refs.value = [{ assetVersionId: '2', mediaRole: 'reference_image' }]
+    assert.equal(check.checking.value, true)
+    refs.value = []
+    pending.shift()({ data: { file: { mimeType: 'image/png', byteSize: '50000000' } } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(check.issue.value, '')
+    assert.equal(check.checking.value, false)
+  } finally { scope.stop() }
+})
+
+test('视频轨道、帧率和未知元数据按当前模型阻止选材', () => {
+  const { referenceFileIssue } = referenceHelpers()
+  const seedance = { videoReferenceMode: { adaptiveFrameRatio: true } }
+  const h3 = { menuMeta: { family: 'H3' } }
+  for (const model of [seedance, h3]) {
+    const issue = changes => referenceFileIssue({ ...validVideo, ...changes }, model)
+    assert.match(issue({ videoCodec: 'av1' }), /H.264/)
+    assert.match(issue({ frameRate: undefined }), /FPS/)
+    assert.match(issue({ frameRate: 61 }), /FPS/)
+    assert.match(issue({ audioCodecs: undefined }), /音轨/)
+    assert.match(issue({ audioCodecs: ['aac', 'opus'] }), /音轨/)
+    assert.match(issue({ width: null }), /宽高/)
+    assert.match(issue({ seconds: 'NaN' }), /时长/)
+    assert.equal(issue({ videoCodec: 'hevc', audioCodecs: [] }), '')
+  }
+  const mov = { ...validVideo, mimeType: 'video/quicktime', audioCodecs: ['pcm_s16le'] }
+  assert.equal(referenceFileIssue(mov, seedance), '')
+  assert.match(referenceFileIssue(mov, h3), /音轨/)
+  assert.equal(referenceFileIssue({ ...validVideo, frameRate: 24000 / 1001 }, h3), '')
+  assert.match(referenceFileIssue({ ...validVideo, frameRate: 24000 / 1001 }, seedance), /FPS/)
+  assert.match(referenceFileIssue(validVideo, { ...seedance, inputMethod: 'edit' }), /至少 4 秒/)
+})
+
+test('已选视频切换到编辑模式后重算最低时长，修改或移除后解除阻止', async () => {
+  const vue = require('vue')
+  const exported = {}
+  const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useMaterialReferenceCheck.ts'), 'utf8')
+  runInNewContext(ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  } }).outputText, { exports: exported, AbortController, require: name => name === 'vue' ? vue :
+    name.includes('draftReferences') ? referenceHelpers() : {
+      readAssetVersion: async () => ({ data: { name: '街景.mp4', file: validVideo } }),
+    } })
+  const model = vue.reactive({ kind: 'video', inputMethod: 'free', versionId: '1',
+    videoReferenceMode: { adaptiveFrameRatio: true }, referenceRules: { maxTotal: 50, roles: {} } })
+  const refs = vue.ref([{ assetVersionId: '1', mediaRole: 'reference_video' }])
+  const scope = vue.effectScope()
+  const check = scope.run(() => exported.useMaterialReferenceCheck(() => model, () => refs.value))
+  try {
+    assert.equal(check.checking.value, true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(check.issue.value, '')
+    model.inputMethod = 'edit'
+    await new Promise(resolve => setImmediate(resolve))
+    assert.match(check.issue.value, /街景.mp4.*至少 4 秒/)
+    refs.value = []
+    assert.equal(check.issue.value, '')
+    assert.equal(check.checking.value, false)
+  } finally { scope.stop() }
 })

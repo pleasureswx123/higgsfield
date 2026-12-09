@@ -9,7 +9,7 @@ import { useIntersectionObserver } from '@vueuse/core'
 import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox, IconMusic } from '@tabler/icons-vue'
 import { useAssetPortrait } from '@/composables/useAssetPortrait'
-import type { Asset } from '@/api/assets'
+import { readAssetVersion, type Asset } from '@/api/assets'
 import type { DraftReference, ModelCapability } from '@/api/creation'
 import type { ReferenceCandidate } from '@/api/references'
 import ElementEditor from './ElementEditor.vue'
@@ -23,10 +23,15 @@ import { useReferencePicker } from '@/composables/useReferencePicker'
 import { useReferenceUpdates } from '@/composables/useReferenceUpdates'
 import { selectCandidate, moveReference, compatibleReferenceRoles, selectReferenceMedia } from '@/utils/draftReferences'
 import ReferenceCropDialog from './ReferenceCropDialog.vue'
+import { assetUploadMime } from '@/utils/assetFormats'
+import { inspectReferenceFile } from '@/utils/inspectReferenceFile'
+import { isGptImage2 } from '@/utils/draftReferences'
 import ReferenceUploads from './ReferenceUploads.vue'
 import ReferenceThumbnail from './ReferenceThumbnail.vue'
 import Button from '@/components/ui/Button.vue'
 const props = defineProps<{
+  chooseSource?: (candidate: ReferenceCandidate) => void
+  sourceVersionId?: string
   pickerOnly?: boolean
   elementMedia?: boolean
   requiredMediaType?: 'image' | 'video'
@@ -123,8 +128,19 @@ watch(contextRevision, () => {
 }, { flush: 'sync' })
 const mediaIdentity = (row: ReferenceCandidate) => `${identity(row)}:${row.elementRevisionId}`
 const selectedMedia = (row: ReferenceCandidate) => mediaSelections[mediaIdentity(row)] ?? [row.primaryAssetVersionId || row.assetVersionIds[0]!]
+function elementMediaIssue(row: ReferenceCandidate, id: string) {
+  if (!props.model || selectedMedia(row).includes(id)) return ''
+  const role = selectedRole(row) || compatibleReferenceRoles(row, props.model)[0]
+  if (!role) return '当前创作方式不支持此素材'
+  try {
+    const next = selectReferenceMedia(row, [...selectedMedia(row), id])
+    selectCandidate(selectionBase(), next, role, props.model, props.protectedKeys)
+    return ''
+  } catch (cause) { return cause instanceof Error ? cause.message : '无法添加此素材' }
+}
 function toggleMedia(row: ReferenceCandidate, id: string, checked: boolean) {
   if (props.disabled) return
+  if (checked && elementMediaIssue(row, id)) return
   const chosen = selectedMedia(row).filter(value => value !== id)
   mediaSelections[mediaIdentity(row)] = checked ? [...chosen, id] : chosen
 }
@@ -142,11 +158,70 @@ const roleHints: Record<string, string> = {
 }
 const identity = (row: ReferenceCandidate) => `${row.kind}:${row.id}`
 const frameRole = shallowRef<'first_frame' | 'last_frame' | 'reference_video' | 'reference_image'>()
+const selectingSource = ref(false)
 const pickerMediaType = computed(() => frameRole.value === 'reference_video' ? 'video' : frameRole.value ? 'image' : props.requiredMediaType)
+const sourceLabel = computed(() => frameRole.value === 'reference_image' ? '原图' : '原片')
+const pickerRoleLabel = computed(() => selectingSource.value ? sourceLabel.value : labels[frameRole.value || ''])
+const gptImage = computed(() => isGptImage2(props.model))
+const remainingImages = computed(() => Math.min(16, props.model?.referenceRules.maxTotal ?? 16,
+  props.model?.referenceRules.roles.reference_image?.maxCount ?? 16) - new Set(selectionBase().map(item => item.assetVersionId)).size)
+function selectionBase() {
+  return selectingSource.value ? references.value.filter(item => item.assetVersionId !== props.sourceVersionId) : references.value
+}
+function selectionIssue(row: ReferenceCandidate, role: string) {
+  if (!props.model || props.elementMedia || isSelected(row)) return ''
+  if (selectingSource.value && references.value.some(r => r.mediaRole === role && row.assetVersionIds.includes(r.assetVersionId))) return ''
+  try {
+    selectCandidate(selectionBase(), selectReferenceMedia(row, selectedMedia(row)), role, props.model, props.protectedKeys)
+    return ''
+  } catch (cause) { return cause instanceof Error ? cause.message : '当前模式不能添加此素材' }
+}
+const canUpload = computed(() => {
+  if (!props.model || props.elementMedia) return true
+  const roles = frameRole.value ? [frameRole.value] : ['reference_image', 'reference_video', 'reference_audio']
+  return roles.some(role => {
+    if (pickerMediaType.value && !role.endsWith(pickerMediaType.value)) return false
+    const candidate: ReferenceCandidate = { kind: 'asset', id: 'new', projectId: props.projectId, displayName: '',
+      allowedMediaRoles: [role], assetVersionIds: ['new'],
+      files: {
+        new: { mimeType: role === 'reference_video' ? 'video/mp4' : role === 'reference_audio' ? 'audio/mpeg' : 'image/png', byteSize: '1',
+          width: 1280, height: 720, frameRate: 30, videoCodec: 'h264', audioCodecs: [],
+          seconds: role === 'reference_video' && props.model?.inputMethod === 'edit' ? 4 : 2 },
+      } }
+    return !selectionIssue(candidate, role)
+  })
+})
+async function validateUpload(files: File[]) {
+  if (!props.model || props.elementMedia) return ''
+  let pending = selectionBase()
+  try {
+    for (const [i, file] of files.entries()) {
+      const mime = assetUploadMime(file)
+      const role = frameRole.value || ({ image: 'reference_image', audio: 'reference_audio', video: 'reference_video' } as Record<string, string>)[mime.split('/')[0]!]
+      if (!role) return '当前模型不支持该素材格式'
+      const id = 'upload-' + i
+      const fileInfo = props.model.kind === 'video' ? await inspectReferenceFile(file) : { mimeType: mime, byteSize: String(file.size) }
+      pending = selectCandidate(pending, { kind: 'asset', id, projectId: props.projectId, displayName: file.name,
+        assetVersionIds: [id], allowedMediaRoles: [role], files: { [id]: fileInfo } },
+        role, props.model, props.protectedKeys, true)
+    }
+    return ''
+  } catch (cause) { return cause instanceof Error ? cause.message : '当前模式不能添加这些素材' }
+}
 const options = (row: ReferenceCandidate) => compatibleReferenceRoles(row, props.model).filter(role =>
+  !selectionIssue(row, role) &&
   (!props.elementMedia || role !== 'reference_audio') &&
   (!frameRole.value || role === frameRole.value) &&
   (role !== 'last_frame' || !props.model?.videoReferenceMode?.adaptiveFrameRatio || references.value.some(item => item.mediaRole === 'first_frame')))
+
+function blockedReason(row: ReferenceCandidate) {
+  if (isSelected(row) || options(row).length) return ''
+  if (!row.assetVersionIds.length) return '该元素还没有素材'
+  const role = compatibleReferenceRoles(row, props.model).find(role => !frameRole.value || role === frameRole.value)
+  return (role && selectionIssue(row, role)) || '当前创作方式不支持此素材'
+}
+
+const blockedReasons = computed(() => new Map(rows.value.map(row => [identity(row), blockedReason(row)])))
 
 function selectedRole(row: ReferenceCandidate) {
   const available = options(row)
@@ -179,18 +254,25 @@ async function applyImagePurpose(row: ReferenceCandidate, portrait: boolean) {
 
   }
 }
-function uploaded(asset?: Asset) {
+async function uploaded(asset?: Asset) {
   emit('uploaded')
   if (!open.value || props.disabled) return
   if (asset?.currentVersionId && props.linkPrompt && !props.elementMedia && props.model && asset.mediaType !== 'document') {
     const role = frameRole.value || (asset.mediaType === 'audio' ? 'reference_audio' : asset.mediaType === 'video' ? 'reference_video' : 'reference_image')
     const candidate: ReferenceCandidate = { kind: 'asset', projectId: props.projectId, id: asset.id,
-      displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }
+      displayName: asset.name, files: { [asset.currentVersionId]: asset.file }, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }
     try {
-      references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
+      if (asset.mediaType === 'video') {
+        const revision = contextRevision.value
+        const { data } = await readAssetVersion(asset.currentVersionId, new AbortController().signal)
+        if (!open.value || props.disabled || revision !== contextRevision.value) return
+        candidate.files = { [asset.currentVersionId]: data.file }
+      }
+      if (selectingSource.value) props.chooseSource?.(candidate)
+      else references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
       if (frameRole.value) { close(); return }
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : '素材已保存，当前模式无法引用'
+      ElMessage.warning(cause instanceof Error ? cause.message : '素材已保存，当前模式无法引用')
       return
     }
   }
@@ -212,13 +294,14 @@ async function add(row: ReferenceCandidate) {
     const candidate = ['reference_image', 'reference_person'].includes(role) ? selectReferenceMedia(resolved, media) : resolved
     if (props.elementMedia) emit('mediaSelect', candidate)
     else {
-      if (props.linkPrompt && candidate.kind === 'element') emit('elementSelect', candidate, role)
+      if (selectingSource.value) props.chooseSource?.(candidate)
+      else if (props.linkPrompt && candidate.kind === 'element') emit('elementSelect', candidate, role)
       else references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
       if (frameRole.value) close()
     }
     error.value = ''
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '添加引用失败'
+    ElMessage.warning(cause instanceof Error ? cause.message : '添加引用失败')
   }
 }
 function remove(index: number) {
@@ -256,13 +339,14 @@ watch([anchor, open], ([target, visible], _, onCleanup) => {
     window.removeEventListener('scroll', onScroll, true)
   })
 }, { flush: 'post' })
-function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame' | 'reference_video' | 'reference_image') {
+function show(tabKind?: 'asset' | 'element', target?: HTMLElement, frame?: 'first_frame' | 'last_frame' | 'reference_video' | 'reference_image', sourceSlot = false) {
   if (props.elementMedia) tabKind = 'asset'
   if (target) anchor.value = target
   if (open.value && kind.value === tabKind && frameRole.value === frame) { close(); return }
   const entry = JSON.stringify([contextRevision.value, props.folderId, props.model?.versionId, props.requiredMediaType, tabKind, frame])
   const resume = !open.value && entry === lastEntry
   lastEntry = entry
+  selectingSource.value = sourceSlot
   frameRole.value = frame
   if (resume) {
     restoreScroll = savedScroll
@@ -288,6 +372,7 @@ function filterMedia(value: '' | 'image' | 'video' | 'audio' | 'recent') {
 }
 function isSelected(row: ReferenceCandidate) {
   row = copiedCandidates[mediaIdentity(row)] || row
+  if (selectingSource.value) return !!props.sourceVersionId && row.assetVersionIds.includes(props.sourceVersionId)
   if (props.elementMedia) return row.assetVersionIds.some(id => props.selectedVersionIds?.includes(id))
   return references.value.some(item => (!frameRole.value || item.mediaRole === frameRole.value) && item.elementRevisionId === (row.elementRevisionId || null) && row.assetVersionIds.includes(item.assetVersionId))
 }
@@ -307,7 +392,7 @@ function toggleCandidate(row: ReferenceCandidate) {
   row = copiedCandidates[mediaIdentity(row)] || row
   const matches = references.value.filter(item => item.elementRevisionId === (row.elementRevisionId || null) && row.assetVersionIds.includes(item.assetVersionId))
   if (matches.some(item => props.protectedKeys.includes(item.referenceKey))) {
-    error.value = '提示词仍提及此引用，请先编辑提示词'
+    ElMessage.warning('提示词仍提及此引用，请先编辑提示词')
     return
   }
   references.value = references.value.filter(item => !matches.includes(item)).map((item, ordinal) => ({ ...item, ordinal }))
@@ -384,9 +469,9 @@ defineExpose({ show })
     </ul>
     </template>
     <ElPopover ref="popover" :visible="open" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="{ modifiers: [{ name: 'flip', options: { fallbackPlacements: ['bottom-start', 'top-end'] } }] }">
-      <section class="reference-picker-panel" :style="{ maxHeight: availableHeight === undefined ? undefined : availableHeight + 'px' }" role="dialog" :aria-label="frameRole ? '选择' + labels[frameRole] : '选择参考素材'" @keydown.esc.stop="close">
+      <section class="reference-picker-panel" :style="{ maxHeight: availableHeight === undefined ? undefined : availableHeight + 'px' }" role="dialog" :aria-label="frameRole ? '选择' + pickerRoleLabel : '选择参考素材'" @keydown.esc.stop="close">
       <header class="reference-picker-tabs">
-        <strong v-if="frameRole">选择{{ labels[frameRole] }}</strong>
+        <strong v-if="frameRole">选择{{ pickerRoleLabel }}</strong>
         <button type="button" :aria-pressed="kind !== 'element' && source !== 'generated'" @click="switchTab('asset')">项目素材</button>
         <button v-if="!elementMedia && pickerMediaType !== 'video'" type="button" :aria-pressed="kind === 'element'" @click="switchTab('element')">元素</button>
         <button type="button" :aria-pressed="kind !== 'element' && source === 'generated'" title="已归档到项目素材库的生成结果" @click="switchTab('generated')">生成素材</button>
@@ -427,10 +512,12 @@ defineExpose({ show })
       <p v-if="newElement.error.value" class="project-error" role="alert">{{ newElement.error.value }}</p>
       <ul class="reference-candidates" :aria-busy="loading || elementCopy.pending.value">
         <li v-if="kind === 'element'"><button class="reference-new-element" :disabled="disabled || newElement.loading.value" @click="newElement.show"><span class="reference-new-element-icon"><IconPlus :size="24" /></span>新建元素</button></li>
-        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :key="[projectId, folderId, model?.versionId, frameRole, contextRevision].join(':')" :single="!!frameRole" :use-as="linkPrompt ? ('上传并用作' + (labels[frameRole || ''] || '参考')) : undefined" :allow-audio="!!model?.referenceRules.roles.reference_audio && !pickerMediaType" :required-media-type="mediaType === 'audio' ? 'audio' : pickerMediaType" :project-id="projectId" :folder-id="folderId ?? null" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
+        <li v-show="kind !== 'element' && source !== 'generated'" class="reference-upload-cell"><ReferenceUploads :key="[projectId, folderId, model?.versionId, frameRole, contextRevision].join(':')" :validate-files="validateUpload" :image-slots="gptImage ? remainingImages : undefined" :single="!!frameRole" :use-as="linkPrompt ? ('上传并用作' + (selectingSource ? sourceLabel : labels[frameRole || ''] || '参考')) : undefined" :allow-audio="!!model?.referenceRules.roles.reference_audio && !pickerMediaType" :required-media-type="mediaType === 'audio' ? 'audio' : pickerMediaType" :project-id="projectId" :folder-id="folderId ?? null" :at-capacity="!canUpload" :disabled="disabled || !open" compact @uploaded="uploaded" /></li>
         <li v-for="row in rows" :key="identity(row)" class="reference-candidate" :class="{ selected: isSelected(row), 'empty-element': !row.assetVersionIds.length }">
           <div class="reference-candidate-media">
-            <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || (!isSelected(row) && !options(row).length)" :title="row.isFictionalPerson && !options(row).length ? '当前模式不支持虚拟人物引用' : undefined" @click="toggleCandidate(row)">
+            <ElTooltip :content="blockedReasons.get(identity(row))" :disabled="!blockedReasons.get(identity(row))" placement="top">
+            <span class="reference-choice" :tabindex="blockedReasons.get(identity(row)) ? 0 : undefined" :aria-label="blockedReasons.get(identity(row)) || undefined">
+            <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || Boolean(blockedReasons.get(identity(row)))" @click="toggleCandidate(row)">
               <span v-if="row.allowedMediaRoles.includes('reference_audio')" class="reference-audio-label">
                 <IconMusic :size="22" aria-hidden="true" />
                 <span class="reference-audio-name" :title="row.displayName">{{ row.displayName }}</span>
@@ -441,6 +528,8 @@ defineExpose({ show })
               <PortraitBadge v-if="row.kind === 'asset' ? (portraitSetting.pending.get(row.id) ?? row.isFictionalPerson) : row.isFictionalPerson" />
               <span class="reference-candidate-check"><IconCheck v-if="isSelected(row)" :size="16" /></span>
             </button>
+            </span>
+            </ElTooltip>
             <div v-if="row.assetVersionIds.length" class="reference-candidate-tools">
               <button type="button" :aria-label="`预览 ${row.displayName}`" title="预览" @click="preview.show(row)"><IconMaximize :size="16" /></button>
               <button v-if="row.kind === 'asset' && row.allowedMediaRoles.includes('reference_image')" type="button" :aria-label="`裁剪 ${row.displayName}`" title="裁剪后新增素材" :disabled="disabled" @click="showCrop(row)"><IconCrop :size="16" /></button>
@@ -461,8 +550,10 @@ defineExpose({ show })
                     <span>{{ labels[role] || role }}<small v-if="roleHints[role]">{{ roleHints[role] }}</small></span>
                   </label>
                 </fieldset>
-                <div v-if="row.kind === 'element' && ['reference_image', 'reference_person'].includes(selectedRole(row))" class="reference-media-options">
-                  <label v-for="id in row.assetVersionIds" :key="id"><input type="checkbox" :checked="selectedMedia(row).includes(id)" :disabled="disabled" :aria-label="`选择素材版本 ${id}`" @change="toggleMedia(row, id, ($event.target as HTMLInputElement).checked)" /><ReferenceThumbnail :version-id="id" /><span>{{ id === row.primaryAssetVersionId ? '主图' : '附图' }}</span></label>
+                <div v-if="row.kind === 'element' && ['reference_image', 'reference_person'].includes(selectedRole(row) || compatibleReferenceRoles(row, model)[0] || '')" class="reference-media-options">
+                  <ElTooltip v-for="id in row.assetVersionIds" :key="id" :content="elementMediaIssue(row, id)" :disabled="!elementMediaIssue(row, id)">
+                    <label :tabindex="elementMediaIssue(row, id) ? 0 : undefined"><input type="checkbox" :checked="selectedMedia(row).includes(id)" :disabled="disabled || Boolean(elementMediaIssue(row, id))" :aria-label="`选择素材版本 ${id}`" @change="toggleMedia(row, id, ($event.target as HTMLInputElement).checked)" /><ReferenceThumbnail :version-id="id" /><span>{{ id === row.primaryAssetVersionId ? '主图' : '附图' }}</span></label>
+                  </ElTooltip>
                 </div>
                 <Button :disabled="disabled || !options(row).length" @click="add(row)">加入引用</Button>
                 </div>
@@ -573,6 +664,8 @@ defineExpose({ show })
 .reference-candidates li { display: block; min-width: 0; padding: 0; border: 0; }
 .reference-candidate-media { position: relative; aspect-ratio: 1; border-radius: 11px; background: var(--picker-tile); }
 .reference-candidate-media :deep(.reference-thumbnail) { background:var(--picker-tile); }
+.reference-choice { display:block; width:100%; height:100%; border-radius:inherit; }
+.reference-choice > :disabled { pointer-events:none; }
 .reference-candidate-select { display: block; width: 100%; height: 100%; padding: 0; border: 1px solid transparent; border-radius: inherit; background: transparent; color: var(--foreground); cursor: pointer; overflow: hidden; }
 .reference-candidate.selected .reference-candidate-media { outline:1.5px solid var(--primary); outline-offset:2px; }
 .reference-candidate.selected :deep(.reference-thumbnail img) { filter:brightness(.65); }

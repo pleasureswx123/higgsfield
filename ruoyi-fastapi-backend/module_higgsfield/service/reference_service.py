@@ -1,5 +1,8 @@
 """候选检索只提供当前可用引用，正式生成仍须再次校验。"""
 
+import asyncio
+
+from module_higgsfield.service.reference_stream_service import reference_stream_fields
 from common.vo import PageModel
 from module_higgsfield.dao.reference_dao import ReferenceDao
 from module_higgsfield.dao.folder_dao import FolderDao
@@ -22,7 +25,17 @@ class ReferenceService:
         media = await ReferenceDao.revision_media(db, [row['version_id'] for row in rows if row['kind'] == 'element'])
         grouped = {}
         for item in media:
-            grouped.setdefault(item.element_revision_id, []).append(item)
+            grouped.setdefault(item.element_revision_id, []).append((item.asset_version_id, item.is_primary))
+        version_ids = {row['version_id'] for row in rows if row['kind'] == 'asset'}
+        version_ids.update(value.asset_version_id for value in media)
+        files = await ReferenceDao.file_specs(db, version_ids)
+        if any(f.mime_type.startswith('video/') for f in files):
+            await db.rollback()
+        streams = await asyncio.gather(*(reference_stream_fields(f.mime_type, f.storage_key) for f in files))
+        specs = {str(value.version_id): {**stream, 'mimeType': value.mime_type, 'byteSize': str(value.byte_size),
+                                        'width': value.width, 'height': value.height,
+                                        'seconds': str(value.seconds) if value.seconds is not None else None}
+                 for value, stream in zip(files, streams)}
         items = []
         for row in rows:
             item = {
@@ -51,10 +64,11 @@ class ReferenceService:
                 if not selected:
                     item['allowedMediaRoles'] = []
                 item['elementRevisionId'] = str(row['version_id'])
-                item['assetVersionIds'] = [str(value.asset_version_id) for value in selected]
+                item['assetVersionIds'] = [str(version) for version, _ in selected]
                 item['primaryAssetVersionId'] = next(
-                    (str(value.asset_version_id) for value in selected if value.is_primary == 'Y'), None
+                    (str(version) for version, primary in selected if primary == 'Y'), None
                 )
+            item['files'] = {key: specs[key] for key in item['assetVersionIds'] if key in specs}
             items.append(item)
         return PageModel(
             rows=items,

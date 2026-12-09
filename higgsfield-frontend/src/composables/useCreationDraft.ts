@@ -86,6 +86,15 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
   const form = computed(() => ({ prompt: prompt.value }))
   const frameRatioLocked = computed(() => !!selected.value?.videoReferenceMode?.adaptiveFrameRatio &&
     references.value.some(item => item.mediaRole === 'first_frame' || item.mediaRole === 'last_frame'))
+  const draftParameters = computed(() => {
+    const values = { ...parameters.value }
+    if (selected.value?.menuMeta?.aliases?.some(alias => ['mm-eva-sd-2.5', 'mm-nova-sd-2.5'].includes(alias)))
+      delete values.bitrate_mode
+    if (values.omni_reference_task_type === 'edit') values.duration = -1
+    if (['edit', 'extend'].includes(String(values.omni_reference_task_type)) || frameRatioLocked.value)
+      values.ratio = 'adaptive'
+    return values
+  })
   const body = computed<DraftBody>(() => ({
     ...preservedBody.value,
     schemaVersion: 1,
@@ -107,10 +116,16 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
             ],
           },
     modelVersionId: selectedVersion.value,
-    parameters: parameters.value.omni_reference_task_type === 'edit' ? { ...parameters.value, ratio: 'adaptive', duration: -1 }
-      : parameters.value.omni_reference_task_type === 'extend' ? { ...parameters.value, ratio: 'adaptive' }
-      : frameRatioLocked.value ? { ...parameters.value, ratio: 'adaptive' } : parameters.value,
+    parameters: draftParameters.value,
   }))
+  const imageEditSelection = computed<DraftBody['imageEditSelection']>({
+    get: () => preservedBody.value?.imageEditSelection,
+    set: value => { preservedBody.value = { ...body.value, imageEditSelection: value } },
+  })
+  const sourceVideoVersionId = computed<string | null>({
+    get: () => preservedBody.value?.sourceVideoVersionId ?? null,
+    set: value => { preservedBody.value = { ...body.value, sourceVideoVersionId: value } },
+  })
   const saved = ref('')
   const promptDocument = computed<PromptDocument>({
     get: () => body.value.prompt,
@@ -244,7 +259,10 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       kind.value = loaded.kind
       draft.value = loaded
       folderId.value = loaded.body.folderId ?? null
-      preservedBody.value = loaded.body
+      const legacySource = loaded.body.sourceVideoVersionId === undefined &&
+        ['edit', 'extend'].includes(String(loaded.body.parameters.omni_reference_task_type))
+        ? loaded.references.find(item => item.mediaRole === 'reference_video') : undefined
+      preservedBody.value = legacySource ? { ...loaded.body, sourceVideoVersionId: legacySource.assetVersionId } : loaded.body
       const savedReferences = loaded.references || []
       const restoredReferences = modelReferences(model, savedReferences)
       references.value = restoredReferences
@@ -609,6 +627,8 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     replaceConfirmationOpen,
     confirmReplacement,
     autoSaveError,
+    imageEditSelection,
+    sourceVideoVersionId,
     body,
     kind,
     drafts,

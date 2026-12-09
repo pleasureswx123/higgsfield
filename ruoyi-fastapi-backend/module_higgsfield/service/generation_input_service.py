@@ -24,6 +24,7 @@ from module_higgsfield.service.model_capability_service import ModelCapabilitySe
 from module_higgsfield.service.model_catalog_service import ModelCatalogService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.reference_compile_service import ReferenceCompileService
+from module_higgsfield.service.video_reference_adaptation import check_selected_visuals, selected_video_lengths
 from module_higgsfield.service.video_reference_padding import SEEDANCE_25, requires_copy, upload_policy
 from module_higgsfield.service.write_service import WriteService
 
@@ -84,6 +85,11 @@ class GenerationInputService:
                 )
             ):
                 WorkspaceService.conflict('DRAFT_INPUT_MISMATCH', '提交内容与草稿修订不一致，请先保存草稿')
+            image_edit = draft.body.get('imageEditSelection')
+            if payload.kind == 'image' and image_edit is not None:
+                first = min(payload.references, key=lambda item: item.ordinal, default=None)
+                if not first or str(first.asset_version_id) != image_edit.get('sourceVersionId'):
+                    WorkspaceService.conflict('DRAFT_INPUT_MISMATCH', '请先选择要编辑的原图')
         if payload.source_job_id:
             source = await GenerationReadDao.job(db, int(payload.source_job_id))
             if source is None or source.project_id != project_id:
@@ -133,9 +139,16 @@ class GenerationInputService:
         ModelCapabilityService.references(capabilities, compiled)
         if payload.kind == 'video' and not final:
             try:
+                if parameters.get('omni_reference_task_type') == 'edit' and not any(
+                    node['type'] == 'text' and node['text'].strip()
+                    for paragraph in compiled['promptParagraphs'] for node in paragraph
+                ):
+                    raise ValueError('请填写修改说明，例如要替换的背景或需要保留的动作')
                 if compiled['media']:
                     policy = upload_policy(row[1].gateway_alias, row[1].model_version_id)
                     if (native_video and row[1].gateway_alias in SEEDANCE_25) or row[1].gateway_alias == 'mm-eva-sd-2.5':
+                        check_selected_visuals(compiled['media'])
+                        selected_video_lengths(compiled['media'], parameters.get('omni_reference_task_type'))
                         compiled['videoAdaptation'] = 1
                     for item in compiled['media']:
                         if compiled.get('videoAdaptation') and item['mediaRole'] == 'reference_video':

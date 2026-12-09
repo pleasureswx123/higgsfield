@@ -5,7 +5,7 @@ import { createContext, SourceTextModule, SyntheticModule } from 'node:vm'
 import { computed, ref, reactive, watch, effectScope } from 'vue'
 import { randomUUID } from 'node:crypto'
 import { appendSetupRoute, setupPriceItems, sameSetupPrice, activeSetupPrice, setupRows } from '../../src/utils/modelSetup.js'
-import { findVideoModel, sdCapabilities, editedVideoItems, gatewayVideoPrices } from '../../src/utils/videoModels.js'
+import { findVideoModel, sdCapabilities, editedVideoItems, gatewayVideoPrices, gatewayH3Pricing } from '../../src/utils/videoModels.js'
 
 test('新版国内和国际标准版允许30张参考图和10段参考视频，首尾帧仍各限1张', () => {
   for (const alias of ['mm-eva-sd-2.5', 'mm-nova-sd-2.5']) {
@@ -290,7 +290,7 @@ test('非法汇率或价格在任何写入之前提示，不创建价格和付�
   h.close()
 })
 
-test('SD 换算不先舍入美元单价，H3 两档始终按官方秒价和图片阶梯配置', () => {
+test('SD 换算不先舍入美元单价，H3 两档使用目录返回的秒价与图片免费额度', () => {
   const sd = editedVideoItems('mm-eva-sd-2.5', { resolution: '720p', has_video_input: true }, {
     exchangeRate: '6.69', videoPrices: [{ resolution: '720p', withVideo: '42', withoutVideo: '70' }] })
   assert.equal(sd[0].unitQuantity, '6690000')
@@ -300,11 +300,20 @@ test('SD 换算不先舍入美元单价，H3 两档始终按官方秒价和图�
   assert.deepEqual(cap.parametersSchema.properties.generate_audio, { type: 'boolean' })
   assert.equal(cap.defaultParameters.generate_audio, true)
   assert.equal(cap.referenceRules.maxTotal, 12)
-  for (const [resolution, price] of [['768P', '0.08'], ['2K', '0.13']]) {
-    const items = editedVideoItems('mm-h3', { resolution }, { secondPrice: '99' }, true)
+  const rules = [['2K', '0.11'], ['768P', '0.07'], ['480P', '0.04']].map(([resolution, price]) => ({
+    per: 1, unit: 'second', price, component: 'video_output', usage_field: 'total_seconds', conditions: { resolution },
+  }))
+  rules.push({ per: 1, unit: 'image', price: '0.03', component: 'input_image', usage_field: 'input_image_count', free_quantity: 4 })
+  const resolutions = cap.variantDimensions.resolution.enum
+  const h3Quote = gatewayH3Pricing(rules, resolutions)
+  assert.equal(h3Quote.seconds['480P'], undefined)
+  assert.throws(() => gatewayH3Pricing(rules.slice(1), resolutions))
+  assert.throws(() => gatewayH3Pricing([...rules, rules[0]], resolutions))
+  for (const [resolution, price] of [['768P', '0.07'], ['2K', '0.11']]) {
+    const items = editedVideoItems('mm-h3', { resolution }, { h3Quote }, true)
     assert.equal(items[0].unitPrice, price)
-    assert.equal(items[1].quantityTo, '5')
-    assert.equal(items[2].unitPrice, '0.04')
+    assert.equal(items[1].quantityTo, '4')
+    assert.equal(items[2].unitPrice, '0.03')
   }
   assert.throws(() => editedVideoItems('mm-h3', { resolution: '4K' }, {}, true))
 })

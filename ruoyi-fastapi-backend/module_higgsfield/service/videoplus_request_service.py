@@ -12,6 +12,7 @@ from utils.output_source_util import validate_output_source
 
 VIDEO_PARAMETERS = {
     'resolution',
+    'output_format',
     'duration',
     'ratio',
     'generate_audio',
@@ -41,14 +42,23 @@ class VideoPlusRequestService:
         stage = snapshot.get('videoStage')
         if stage and (not native or gateway_alias not in SEEDANCE_25):
             raise ValueError('当前线路不支持样片模式')
+        output_format = snapshot.get('parameters', {}).get('output_format')
+        if output_format is not None and (gateway_alias not in SEEDANCE_25 or output_format not in ('mp4', 'mov')):
+            raise ValueError('当前视频模型不支持指定的输出格式')
         if stage == 'final':
             resolution = snapshot['parameters']['resolution']
             if resolution not in ('1080p', '4k') or not snapshot.get('sampleReferenceId'):
                 raise ValueError('样片引用或成片清晰度无效')
             return {'model': gateway_alias, 'content': [
                 {'type': 'draft_task', 'draft_task': {'id': snapshot['sampleReferenceId']}}
-            ], 'resolution': resolution}
-        parameters = ModelCapabilityService.parameters(capabilities, snapshot['parameters'])
+            ], 'resolution': resolution, **({'output_format': output_format} if output_format else {})}
+        supplied = dict(snapshot['parameters'])
+        if gateway_alias in SEEDANCE_25:
+            supplied.pop('bitrate_mode', None)
+        parameters = ModelCapabilityService.parameters(capabilities, supplied)
+        if gateway_alias in SEEDANCE_25:
+            # 已发布的旧能力版本仍可能补回默认码率。
+            parameters.pop('bitrate_mode', None)
         # 平台能力中的audio开关对应网关generate_audio，禁止两个名称产生歧义。
         if 'audio' in parameters:
             if 'generate_audio' in parameters:
@@ -73,7 +83,8 @@ class VideoPlusRequestService:
         check_audio_inputs(media, task_type)
         check_image_roles(gateway_alias, media, capabilities.reference_rules)
         standard_25 = (native and gateway_alias in SEEDANCE_25) or gateway_alias == 'mm-eva-sd-2.5'
-        if standard_25 and any(item['mediaRole'] == 'first_frame' for item in media):
+        seedance_frames = standard_25 and any(item['mediaRole'] == 'first_frame' for item in media)
+        if seedance_frames:
             parameters['ratio'] = 'adaptive'
         if standard_25:
             if compiled.get('videoAdaptation') == 1:
@@ -84,9 +95,7 @@ class VideoPlusRequestService:
                 parameters['ratio'] = 'adaptive'
                 if task_type == 'edit':
                     parameters['duration'] = -1
-                # 新网关通过提示词引导编辑或延长，仅发送网关列出的输出参数。
-                if not native:
-                    parameters['omni_reference_task_type'] = task_type
+                parameters['omni_reference_task_type'] = task_type
             elif not native and any(item['mediaRole'].startswith('reference_') for item in media):
                 parameters['omni_reference_task_type'] = 'reference'
         if gateway_alias == 'mm-h3':
@@ -132,7 +141,9 @@ class VideoPlusRequestService:
             if parameters.get('resolution') != '480p':
                 raise ValueError('样片只能生成 480p')
             parameters['draft'] = True
+        if not seedance_frames or prompt.strip():
+            contents.insert(0, {'type': 'text', 'text': prompt})
         if native:
-            return {'model': gateway_alias, 'content': [{'type': 'text', 'text': prompt}, *contents], **parameters}
-        content = [{'type': 'text', 'text': prompt}, *contents] if contents else prompt
+            return {'model': gateway_alias, 'content': contents, **parameters}
+        content = contents if media else prompt
         return {'model': gateway_alias, 'messages': [{'role': 'user', 'content': content}], **parameters}

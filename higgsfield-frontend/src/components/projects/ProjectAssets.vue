@@ -33,7 +33,7 @@ import { IconUser, IconZoomIn, IconZoomOut, IconLoader2, IconInfoCircle, IconMes
 import { assetAccept } from '@/utils/assetFormats'
 import { useVideoAssetMenu, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
 import { useAssetPortrait } from '@/composables/useAssetPortrait'
-import type { Asset, VideoOrigin } from '@/api/assets'
+import { readAssetVersion, type Asset, type VideoOrigin } from '@/api/assets'
 import Button from '@/components/ui/Button.vue'
 import { useAssetPreviewRoute } from '@/composables/useAssetPreviewRoute'
 import { useAssetLibrary } from '@/composables/useAssetLibrary'
@@ -157,20 +157,26 @@ function downloadPreview() {
   previewDownloadIds.value = [selected.value.id]
   void previewDownload.download()
 }
+const videoActions = ['edit', 'extend'] as const
 const videoMenuOpen = ref(false)
-const videoMenu = useVideoAssetMenu(() => props.projectId, () => videoMenuOpen.value && selected.value?.mediaType === 'video')
+const videoMenu = useVideoAssetMenu(() => props.projectId, () => Boolean(props.visible !== false && props.canGenerate && props.useAsset && props.projectActions?.includes('asset:reference') && (rows.value.some(entry => entry.asset.mediaType === 'video') || (videoMenuOpen.value && selected.value?.mediaType === 'video'))))
+async function sendAssetToComposer(asset: Asset, kind: 'image' | 'video', action?: 'edit' | 'extend') {
+  try {
+    if (!props.useAsset) throw new Error('创作栏尚未就绪，请稍后再试。')
+    const source = asset.mediaType === 'video' ? (await readAssetVersion(asset.currentVersionId, new AbortController().signal)).data : asset
+    props.useAsset(source, kind, action, videoMenu.modelFor(action))
+    return true
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '素材带入失败，请重试。')
+    return false
+  }
+}
 async function usePreview(kind: 'image' | 'video', action?: 'edit' | 'extend') {
   const asset = selected.value
   if (!asset || !props.canGenerate || !props.projectActions?.includes('asset:reference')) return
   if (comments.value && !(await comments.value.confirmLeave())) return
   if (selected.value !== asset) return
-  try {
-    if (!props.useAsset) throw new Error('创作栏尚未就绪，请稍后再试。')
-    props.useAsset(asset, kind, action, videoMenu.modelFor(action))
-  } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : '素材带入失败，请重试。')
-    return
-  }
+  if (!await sendAssetToComposer(asset, kind, action)) return
   videoMenuOpen.value = false
   await restorePreviewFullscreen()
   await closePreview()
@@ -523,6 +529,9 @@ defineExpose({ includeDescendants })
         <strong class="asset-name" :title="entry.name"><span v-if="stageLabel(entry.asset.videoOrigin)" class="asset-stage">{{ stageLabel(entry.asset.videoOrigin) }}</span>{{ entry.name }}</strong>
         <AssetCardMenu :compact="compact" :name="entry.name">
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="openMedia(entry.asset)"><IconMaximize :size="18" />打开</component>
+          <template v-if="entry.asset.mediaType === 'video' && canGenerate && projectActions?.includes('asset:reference')">
+            <component v-for="action in videoActions.filter(action => videoMenu.modelFor(action))" :key="action" :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="sendAssetToComposer(entry.asset, 'video', action)"><IconMovie :size="18" />{{ action === 'edit' ? '编辑此视频' : '延长此视频' }}</component>
+          </template>
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="selection.toggle(entry.asset.id, !selection.selected.value.includes(entry.asset.id))"><IconCheckbox :size="18" />{{ selection.selected.value.includes(entry.asset.id) ? '取消选择' : '选择' }}</component>
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canCreateElement || !['image', 'video'].includes(entry.asset.mediaType)" :title="!['image', 'video'].includes(entry.asset.mediaType) ? '元素支持图片和视频素材' : !canCreateElement ? '暂无创建元素权限' : '从当前素材创建元素'" @[menuAction]="elementSource = entry.asset"><IconAt :size="18" />创建元素</component>
           <component :is="compact ? DropdownMenuItem : 'button'" v-if="entry.asset.mediaType === 'image' && entry.asset.allowedActions?.includes('asset:edit')" class="asset-menu-item" :disabled="actionsLocked || portraitSetting.pending.has(entry.asset.id)" @[menuAction]="togglePortrait(entry.asset)"><IconUser :size="18" />{{ entry.asset.isFictionalPerson ? '取消虚拟人物标记' : '标记为虚拟人物' }}</component>
