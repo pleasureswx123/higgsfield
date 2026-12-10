@@ -138,11 +138,11 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
             Image.new('RGB', (400, 400), 'red').save(tail, 'PNG')
             video = Path(self.temporary.name) / 'reference.mp4'
             await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
-                '-i', 'color=c=green:s=640x480:r=24', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+                '-i', 'color=c=green:s=854x480:r=24', '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
                 str(video)], check=True, capture_output=True, timeout=30)
             await db.execute(text("UPDATE hf_stored_file SET width=400,height=400 WHERE storage_key=:key"), {'key': self.key})
             tail_version = await self.add_sample_asset(db, 'image', tail.getvalue(), 400, 400)
-            video_version = await self.add_sample_asset(db, 'video', video.read_bytes(), 640, 480, 4)
+            video_version = await self.add_sample_asset(db, 'video', video.read_bytes(), 854, 480, 4)
             audio = Path(self.temporary.name) / 'reference.wav'
             await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-f', 'lavfi',
                 '-i', 'sine=frequency=440:duration=3', str(audio)], check=True, capture_output=True, timeout=30)
