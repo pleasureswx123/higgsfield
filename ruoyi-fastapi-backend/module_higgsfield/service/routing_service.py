@@ -112,7 +112,7 @@ class RoutingService:
                 {
                     'credentialId': str(policy.credential_id),
                     'priority': policy.priority,
-                    'maxConcurrency': policy.max_concurrency,
+                    'maxConcurrency': policy.max_concurrency or 1,
                 }
             )
         return {

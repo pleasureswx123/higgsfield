@@ -1,6 +1,6 @@
 """整组路由查询与聚合锁。"""
 
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, text
 from module_higgsfield.entity.do.model_do import HfProviderConnection, HfModelProfile, HfModelProfileVersion
 from module_higgsfield.entity.do.provider_do import HfProviderAccount
 from module_higgsfield.entity.do.credential_do import HfProviderCredential, HfCredentialVersion
@@ -64,6 +64,11 @@ class RoutingDao:
 
     @staticmethod
     async def replace(db, project_id, routes, revision, audit):
+        # 第 93 版使用 1，第 100 版起同一旧界面默认值须写为空。
+        nullable_limit = await db.scalar(text("""
+            SELECT NOT attnotnull FROM pg_attribute
+            WHERE attrelid = 'hf_routing_policy'::regclass AND attname = 'max_concurrency'
+        """))
         ids = select(HfProjectProviderConfig.config_id).where(HfProjectProviderConfig.project_id == project_id)
         await db.execute(delete(HfRoutingPolicy).where(HfRoutingPolicy.project_provider_config_id.in_(ids)))
         await db.execute(delete(HfProjectProviderConfig).where(HfProjectProviderConfig.project_id == project_id))
@@ -85,7 +90,7 @@ class RoutingDao:
                         project_provider_config_id=row.config_id,
                         credential_id=int(candidate.credential_id),
                         priority=candidate.priority,
-                        max_concurrency=candidate.max_concurrency,
+                        max_concurrency=None if nullable_limit and candidate.max_concurrency == 1 else candidate.max_concurrency,
                         enabled='Y' if item.enabled else 'N',
                         **audit,
                     )

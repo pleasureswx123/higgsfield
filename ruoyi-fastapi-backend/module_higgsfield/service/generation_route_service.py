@@ -89,13 +89,15 @@ class GenerationRouteService:
                 ]
                 if not eligible:
                     continue
-                if sum(counts.get(item.credential_version_id, 0) for item in identity_keys) >= policy.max_concurrency:
+                # 旧版工作器继续按串行策略处理新库中的不限并发路由。
+                maximum = policy.max_concurrency or 1
+                if sum(counts.get(item.credential_version_id, 0) for item in identity_keys) >= maximum:
                     capacity_full = True
                     if not allow_queue:
                         continue
                 selected = max(eligible, key=lambda item: (item.version_no, item.credential_version_id))
                 choice = {
-                    'maxConcurrency': policy.max_concurrency,
+                    'maxConcurrency': maximum,
                     'routingRevision': str(platform_group.revision if route.project_id is None else group.revision),
                     'routeId': str(route.config_id),
                     'policyId': str(policy.policy_id),
@@ -105,7 +107,7 @@ class GenerationRouteService:
                     'region': account.region,
                     'upstreamProject': account.upstream_project,
                 }
-                if sum(counts.get(item.credential_version_id, 0) for item in identity_keys) < policy.max_concurrency:
+                if sum(counts.get(item.credential_version_id, 0) for item in identity_keys) < maximum:
                     return choice
                 if queued_route is None:
                     queued_route = choice
