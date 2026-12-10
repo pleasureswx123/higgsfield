@@ -4,7 +4,7 @@ import * as api from '@/api/auth'
 import { clearCommentRecovery } from '@/utils/commentRecovery'
 import { clearGenerationRecovery } from '@/utils/generationRecovery'
 
-import { readDeviceSession, removeDeviceSession, writeDeviceSession } from '@/utils/rememberedLogin'
+import { pauseAutomaticLogin, readDeviceSession, readRememberedLogin, removeDeviceSession, writeDeviceSession } from '@/utils/rememberedLogin'
 
 // 普通登录保存在标签页；主动记住的设备会话单独加密保存。
 const sessionKey = 'higgsfield.studio.session-token'
@@ -24,6 +24,7 @@ export const useAuthStore = defineStore('studio-auth', () => {
   const isAuthenticated = computed(() => Boolean(token.value && user.value))
   let epoch = 0
   let restoration: Promise<void> | undefined
+  let renewal: Promise<void> | undefined
   let deviceId = ''
   let deadline = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -103,11 +104,41 @@ export const useAuthStore = defineStore('studio-auth', () => {
     }
   }
   async function signOut() {
+    try { pauseAutomaticLogin() } catch { /* 存储不可用时继续退出。 */ }
     // 先使旧恢复请求失效，保留令牌直到退出请求发送完成。
     const stamp = ++epoch
     discardDevice()
     saveSession('')
     try { await api.logout() } finally { if (stamp === epoch) clear() }
   }
-  return { token, user, isAuthenticated, restoreError, restoreSession, clear, signIn, signOut, rememberSession, usesDeviceSession: () => Boolean(deviceId) }
+  async function handleExpiredSession() {
+    if (renewal) return renewal
+    const previous = user.value
+    if (!previous || !deviceId) { clear(); return }
+    const stamp = epoch
+    const expiredToken = token.value
+    renewal = (async () => {
+      try {
+        const saved = await readRememberedLogin()
+        if (epoch !== stamp) return
+        if (!saved || saved.username !== previous.user.userName || (await api.getCaptcha()).captchaEnabled !== false
+          || epoch !== stamp || !saved.claimAutoLogin()) return
+        const result = await api.login({ username: saved.username, password: saved.password, code: '', uuid: '' })
+        if (epoch !== stamp || !result.token) return
+        const info = await api.getUserInfo(result.token)
+        if (epoch !== stamp || String(info.user.userId) !== String(previous.user.userId) || !saved.releaseAutoLogin()) return
+        // 确认仍是同一用户后原地更新身份，保留页面、创作输入与进行中的操作记录。
+        user.value = info
+        token.value = result.token
+        saveSession(result.token)
+        await rememberSession(saved.expires)
+      } catch {
+        // 未能恢复时交给登录页处理；已被拒绝的业务请求始终由用户决定是否重试。
+      } finally {
+        if (epoch === stamp && token.value === expiredToken) clear()
+      }
+    })()
+    try { await renewal } finally { renewal = undefined }
+  }
+  return { token, user, isAuthenticated, restoreError, restoreSession, clear, signIn, signOut, rememberSession, handleExpiredSession, usesDeviceSession: () => Boolean(deviceId) }
 })

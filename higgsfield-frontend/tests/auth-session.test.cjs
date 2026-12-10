@@ -10,6 +10,7 @@ function setup(storage = new Map(), api = {}, device = new Map()) {
   runInNewContext(code, { exports, Error, setTimeout, clearTimeout, sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}, require(id) {
     if(id==='@/utils/rememberedLogin') return {
       readDeviceSession:async()=>device.get('active'),
+      readRememberedLogin:async()=>device.get('credentials'),
       writeDeviceSession:async(token,expires)=>{device.set('active',{id:token,token,expires});return token},
       removeDeviceSession:id=>{if(device.get('active')?.id===id)device.delete('active')},
     }
@@ -31,6 +32,29 @@ test('登录后刷新恢复令牌并重新读取权限，不保存密码或用�
  await second.restoreSession()
  assert.equal(reads,1);assert.equal(second.isAuthenticated.value,true)
  assert.equal(second.user.value.permissions[0],'new-permission')
+})
+
+test('创作中并发收到过期响应，只恢复一次并在原会话中更新用户权限', async () => {
+ const device = new Map(), expires = Date.now() + 60000
+ const saved = { username:'user', password:'fixture', expires, claimAutoLogin:()=>true, releaseAutoLogin:()=>true }
+ device.set('credentials', saved)
+ let logins = 0
+ const state = setup(new Map(), {
+   login:async()=>({token:++logins === 1 ? 'old' : 'new'}),
+   getCaptcha:async()=>({captchaEnabled:false}),
+   getUserInfo:async(token)=>({user:{userId:1,userName:'user'},permissions:[token ? 'updated' : 'old']}),
+ }, device)
+ await state.signIn({})
+ await state.rememberSession(expires)
+ const tokens = []
+ const stop = vue.watch(state.token, token=>tokens.push(token), {flush:'sync'})
+ await Promise.all([state.handleExpiredSession(), state.handleExpiredSession()])
+ stop()
+ assert.deepEqual(tokens,['new'])
+ assert.equal(logins,2)
+ assert.equal(state.user.value.permissions[0],'updated')
+ assert.equal(device.get('active').expires,expires)
+ state.clear()
 })
 test('并发恢复只请求一次，退出后迟到响应不能复活会话',async()=>{
  const storage=new Map([[key,'old']]);let resolve,calls=0

@@ -77,7 +77,7 @@ export function useProjectWorkspace(id: string) {
       draft.value = copy(result.data.body)
     } catch (cause) {
       if (current.signal.aborted || ticket !== readSequence) return
-      if (cause instanceof ApiError && [401, 403].includes(cause.code)) invalidate(true)
+      if (cause instanceof ApiError && cause.code === 403) invalidate(true)
       else if (brief.value) brief.value.allowedActions = []
       error.value = message(cause)
     } finally {
@@ -123,7 +123,7 @@ export function useProjectWorkspace(id: string) {
       notice.value = dirty.value ? '项目说明已保存；后续修改尚未保存' : '项目说明已保存'
     } catch (cause) {
       if (stamp !== epoch || current.signal.aborted) return
-      if (cause instanceof ApiError && [401, 403].includes(cause.code)) invalidate(true)
+      if (cause instanceof ApiError && cause.code === 403) invalidate(true)
       error.value = message(cause)
     } finally {
       if (stamp === epoch) saving.value = false
@@ -161,7 +161,11 @@ export function useProjectWorkspace(id: string) {
     if (initialized && resume) void load()
   })
   onDeactivated(() => { active = false; invalidate() })
-  watch(() => useAuthStore().token, () => invalidate(true), { flush: 'sync' })
+  const auth = useAuthStore()
+  watch(() => auth.token && (auth.user?.user.userId ?? auth.token), () => invalidate(true), { flush: 'sync' })
+  watch(() => auth.token, (next, prior) => {
+    if (next && prior && brief.value && active) void load()
+  })
   onBeforeUnmount(() => {
     alive = false
     invalidate(true)

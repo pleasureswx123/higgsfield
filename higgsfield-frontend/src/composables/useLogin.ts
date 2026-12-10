@@ -4,12 +4,12 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { getCaptcha } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
-import { forgetLogin, readRememberedLogin, rememberLogin, rememberPeriod } from '@/utils/rememberedLogin'
+import { forgetLogin, readRememberedLogin, readRememberPreference, rememberLogin, rememberPeriod, saveRememberPreference } from '@/utils/rememberedLogin'
 
 export function useLogin() {
   const form = ref<FormInstance>()
   const values = reactive({ username: '', password: '', code: '', uuid: '' })
-  const remember = ref(false)
+  const remember = ref(readRememberPreference())
   let savedIdentity: { username: string; expires: number } | undefined
   let rememberTouched = false
   function setRemember(checked: boolean | 'indeterminate') {
@@ -19,8 +19,11 @@ export function useLogin() {
       savedIdentity = undefined
       try { forgetLogin() } catch { ElMessage.warning('浏览器限制存储，请在浏览器设置中清除本网站数据。') }
     }
+    try { saveRememberPreference(remember.value) }
+    catch { ElMessage.warning('浏览器未能保存此选择，下次打开时请重新确认。') }
   }
   async function restoreCredentials() {
+    if (!remember.value) return
     try {
       const saved = await readRememberedLogin()
       if (saved && !rememberTouched && !pending.value && (!values.username || values.username === saved.username)
@@ -28,7 +31,7 @@ export function useLogin() {
         savedIdentity = { username: saved.username, expires: saved.expires }
         values.username = saved.username
         values.password = saved.password
-        remember.value = true
+        return saved
       }
     } catch { /* 禁用浏览器存储时仍可手动登录。 */ }
   }
@@ -70,9 +73,17 @@ export function useLogin() {
     }
   }
   async function submit() {
+    await submitLogin()
+  }
+  async function submitLogin(saved?: NonNullable<Awaited<ReturnType<typeof readRememberedLogin>>>) {
     if (pending.value || !ready.value) return
     if (!(await form.value?.validate().catch(() => false))) return
     if (pending.value) return
+    if (saved) {
+      if (rememberTouched || !remember.value || captchaEnabled.value !== false
+        || values.username !== saved.username || values.password !== saved.password) return
+      try { if (!saved.claimAutoLogin()) return } catch { return }
+    }
     pending.value = true
     rememberTouched = true
     error.value = ''
@@ -83,7 +94,12 @@ export function useLogin() {
       await auth.signIn(input)
       try {
         if (remember.value) {
-          await rememberLogin({ username: input.username, password: input.password }, expires)
+          if (saved) {
+            // 其他标签页退出或取消记住时，迟到的自动登录不能重新写入设备会话。
+            if (!saved.releaseAutoLogin()) { auth.clear(); return }
+          } else {
+            await rememberLogin({ username: input.username, password: input.password }, expires)
+          }
           await auth.rememberSession(expires)
         }
         else forgetLogin()
@@ -116,8 +132,12 @@ export function useLogin() {
       }
     } finally { pending.value = false }
   }
-  onMounted(restoreCredentials)
-  onMounted(refreshCaptcha)
+  onMounted(async () => {
+    const [saved] = await Promise.all([restoreCredentials(), refreshCaptcha()])
+    if (!saved || rememberTouched || !remember.value || !ready.value || captchaEnabled.value || auth.restoreError
+      || values.username !== saved.username || values.password !== saved.password || !form.value) return
+    await submitLogin(saved)
+  })
   return {
     form,
     values,

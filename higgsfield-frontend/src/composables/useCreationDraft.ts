@@ -550,7 +550,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
     opening.value = false
   }
   watch(
-    () => auth.token,
+    () => auth.token && (auth.user?.user?.userId ?? auth.token),
     () => {
       epoch++
       stopReads()

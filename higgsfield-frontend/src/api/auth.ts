@@ -27,7 +27,9 @@ export interface UserInfo extends Base {
   isPasswordExpired?: boolean
 }
 export const getCaptcha = () => request<Captcha>({ url: '/captchaImage' }, false)
-export const getUserInfo = () => request<UserInfo>({ url: '/getInfo' })
+export const getUserInfo = (newToken?: string) => newToken
+  ? request<UserInfo>({ url: '/getInfo', headers: { Authorization: `Bearer ${newToken}` } }, false)
+  : request<UserInfo>({ url: '/getInfo' })
 export const logout = () => request<Base>({ url: '/logout', method: 'POST' })
 export async function login(input: LoginInput) {
   return request<Base & { token: string }>(

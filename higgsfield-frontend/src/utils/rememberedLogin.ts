@@ -1,5 +1,15 @@
-/** 仅在用户主动勾选后保存。账号与密码一同加密，密钥保存在本浏览器的 IndexedDB 中。 */
+/** 登录成功且勾选记住时保存。账号与密码一同加密，密钥保存在本浏览器的 IndexedDB 中。 */
 const recordKey = 'higgsfield.studio.remembered-login'
+const preferenceKey = 'higgsfield.studio.remember-login-preference'
+
+export function readRememberPreference(): boolean {
+  try { return localStorage.getItem(preferenceKey) !== 'false' }
+  catch { return true }
+}
+
+export function saveRememberPreference(enabled: boolean) {
+  localStorage.setItem(preferenceKey, String(enabled))
+}
 export const rememberPeriod = 7 * 24 * 60 * 60 * 1000
 
 interface Credentials {
@@ -68,7 +78,19 @@ export async function rememberLogin(credentials: Credentials, expires: number) {
   localStorage.setItem(recordKey, JSON.stringify({ ...envelope, version: 2, expires }))
 }
 
-export async function readRememberedLogin(): Promise<(Credentials & { expires: number }) | undefined> {
+// 主动退出后保留表单回填，直到下一次手动登录成功再允许自动登录。
+export function pauseAutomaticLogin() {
+  const raw = localStorage.getItem(recordKey)
+  if (raw) localStorage.setItem(recordKey, JSON.stringify({ ...JSON.parse(raw), manualOnly: true, attempt: null }))
+}
+
+interface RememberedLogin extends Credentials {
+  expires: number
+  claimAutoLogin(): boolean
+  releaseAutoLogin(): boolean
+}
+
+export async function readRememberedLogin(): Promise<RememberedLogin | undefined> {
   const raw = localStorage.getItem(recordKey)
   if (!raw) return
   try {
@@ -77,7 +99,28 @@ export async function readRememberedLogin(): Promise<(Credentials & { expires: n
     const expires = record.version === 2 ? record.expires : record.expires - 23 * 86400000
     if (Number.isFinite(expires) && expires > Date.now()) {
       const data = await unseal(record)
-      if (typeof data.username === 'string' && typeof data.password === 'string') return { ...data, expires }
+      // 解密期间其他标签页可能已取消记住或更换账号。
+      if (localStorage.getItem(recordKey) !== raw) return
+      if (expires > Date.now() && typeof data.username === 'string' && typeof data.password === 'string') {
+        let claimed: string | undefined
+        return {
+          username: data.username,
+          password: data.password,
+          expires,
+          claimAutoLogin() {
+            if (record.manualOnly || expires <= Date.now() || !readRememberPreference() || localStorage.getItem(recordKey) !== raw) return false
+            // 尝试前标记，密码失效时刷新页面也不会反复提交。
+            claimed = JSON.stringify({ ...record, manualOnly: true, attempt: crypto.randomUUID() })
+            localStorage.setItem(recordKey, claimed)
+            return true
+          },
+          releaseAutoLogin() {
+            if (!claimed || expires <= Date.now() || localStorage.getItem(recordKey) !== claimed || !readRememberPreference()) return false
+            localStorage.setItem(recordKey, raw)
+            return true
+          },
+        }
+      }
     }
   } catch {
     // 清除过期或无法解密的记录，保留正常登录入口。

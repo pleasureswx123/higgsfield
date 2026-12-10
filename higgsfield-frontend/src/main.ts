@@ -39,7 +39,7 @@ app.use(createPinia())
 const auth = useAuthStore()
 configureAuth(
   () => auth.token,
-  () => auth.clear(),
+  () => { void auth.handleExpiredSession() },
 )
 // 其他标签页退出或切换设备会话时，重新读取当前凭据与权限。
 window.addEventListener('storage', event => {

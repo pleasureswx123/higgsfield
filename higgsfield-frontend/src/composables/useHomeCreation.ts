@@ -147,7 +147,7 @@ export function useHomeCreation(inline = false) {
     controller?.abort()
   })
   watch(
-    () => [auth.token, auth.user?.user.userId, JSON.stringify(auth.user?.permissions ?? [])],
+    [() => auth.token && (auth.user?.user.userId ?? auth.token), () => JSON.stringify(auth.user?.permissions ?? [])],
     () => {
       epoch++
       controller?.abort()

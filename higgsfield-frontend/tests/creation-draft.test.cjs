@@ -87,6 +87,15 @@ function harness(api = {}, confirm = () => true, autoSave = false) {
   return { state, auth, calls, hooks, folder }
 }
 
+test('同一用户自动登录换发令牌时保留未保存的创作提示词', () => {
+  const { state, auth, hooks } = harness()
+  auth.user.user = { userId: '9' }
+  state.prompt.value = '保留这个镜头的自然光'
+  auth.token = 'renewed'
+  assert.equal(state.prompt.value, '保留这个镜头的自然光')
+  hooks.unmount()
+})
+
 const validImage = { mimeType: 'image/png', byteSize: '1024', width: 1280, height: 720 }
 const validVideo = { ...validImage, mimeType: 'video/mp4', videoCodec: 'h264', frameRate: 24, audioCodecs: [], seconds: 2 }
 
