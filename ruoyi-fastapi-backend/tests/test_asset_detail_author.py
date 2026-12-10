@@ -18,7 +18,8 @@ class AssetDetailAuthorTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name=name), \
                  patch.object(AssetDao, 'project_id', AsyncMock(return_value=2)), \
                  patch.object(AssetDao, 'asset', AsyncMock(return_value=asset)), \
-                 patch.object(WorkspaceService, 'authorize', AsyncMock()), \
+                 patch.object(WorkspaceService, 'authorize', AsyncMock(return_value=(SimpleNamespace(status='0'), 'member', {'asset:read'}))), \
+                 patch.object(WorkspaceDao, 'permission_scopes', AsyncMock(return_value={'asset:read': 'project'})), \
                  patch.object(AssetService, 'result', AsyncMock(return_value={'id': '23'})), \
                  patch.object(WorkspaceDao, 'user', AsyncMock(return_value=author)) as lookup:
                 result = await AssetService.get(None, object(), 23)

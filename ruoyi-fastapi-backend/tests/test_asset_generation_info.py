@@ -21,7 +21,7 @@ class AssetGenerationInfoTests(unittest.IsolatedAsyncioTestCase):
         with patch('module_higgsfield.dao.generated_output_dao.GeneratedOutputDao.get', AsyncMock(return_value=SimpleNamespace(job_id=4))), \
              patch('module_higgsfield.dao.generation_read_dao.GenerationReadDao.job', AsyncMock(return_value=job)), \
              patch('module_higgsfield.dao.generation_read_dao.GenerationReadDao.model', AsyncMock(return_value=SimpleNamespace(display_name='mm-imagen2'))), \
-             patch('module_higgsfield.service.asset_service.WorkspaceService.authorize', AsyncMock()) as authorize:
+             patch('module_higgsfield.service.asset_service.WorkspaceService.authorize', AsyncMock(return_value=(None, 'member', {'generation:read'}))) as authorize:
             result = await AssetService.generation_info(None, None, version)
             self.assertEqual(result['prompt'], '雨夜街头')
             self.assertEqual(result['jobId'], '4')
