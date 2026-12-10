@@ -26,6 +26,13 @@ const testText = computed(() => test.value?.state === 'passed' ? '测试通过' 
   test.value?.state === 'pending' ? (test.value.progress?.stage === 'archiving' || test.value.progress?.stage === 'archive_retry' ? '视频已生成，正在保存结果' : '正在执行生成测试，请等待结果') : test.value?.result?.issue === 'QUEUE_BLOCKED' ? '测试未发送，请查看占位记录' :
   test.value?.result?.issue === 'QUEUE_CANCELLED' ? '排队测试已撤回' : test.value ? '测试未通过，需要核查' : '尚未测试')
 const nativeGateway = computed(() => connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw')
+const imagePriceRows = computed(() => {
+  const split = form.imageInputPrice !== null
+  const rows = [{ label: split ? '文本输入' : '输入', price: form.inputPrice }]
+  if (split) rows.push({ label: '图片输入', price: form.imageInputPrice })
+  rows.push({ label: '输出', price: form.outputPrice })
+  return rows
+})
 const probeFields = computed(() => {
   const fields = modelVersion.value?.capabilities?.parametersSchema?.properties ?? {}
   return [
@@ -153,22 +160,27 @@ const confirmRetest = () => prepareTest(true)
           </el-table>
           <H3Pricing v-if="modelName === 'mm-h3' && form.h3Quote" :quote="form.h3Quote" />
           <p v-if="!isVideo" class="setup-hint pricing-heading">
-            <span>图片输入与输出单价</span>
+            <span>{{ nativeGateway ? 'VideoPlus 模型列表报价，按实际 Token 用量计费。' : '图片输入与输出单价' }}</span>
             <el-link href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener noreferrer" type="primary">OpenAI 官方定价 ↗</el-link>
           </p>
-          <div v-if="!isVideo" class="setup-grid">
-            <el-form-item label="输入单价（USD / 百万 Token）"><el-input v-model="form.inputPrice" /></el-form-item>
+          <el-table v-if="!isVideo && nativeGateway" :data="imagePriceRows" aria-label="GPT Image 2 供应商报价">
+            <el-table-column prop="label" label="计费项" />
+            <el-table-column prop="price" label="单价（USD / 百万 Token）" align="right" />
+          </el-table>
+          <div v-else-if="!isVideo" class="setup-grid">
+            <el-form-item :label="form.imageInputPrice === null ? '输入单价（USD / 百万 Token）' : '文本输入（USD / 百万 Token）'"><el-input v-model="form.inputPrice" /></el-form-item>
+            <el-form-item v-if="form.imageInputPrice !== null" label="图片输入（USD / 百万 Token）"><el-input v-model="form.imageInputPrice" /></el-form-item>
             <el-form-item label="输出单价（USD / 百万 Token）"><el-input v-model="form.outputPrice" /></el-form-item>
           </div>
           <p class="setup-hint">项目与采购同价，分别记录 USD；不配置预算、不预占。未启用的模型先保存价格草稿；已启用的模型保存后立即同步生效，无需重新付费测试。历史费用与已提交任务仍用原价格。</p>
-          <el-form-item v-if="!isVideo" label="供应商价格依据">
+          <el-form-item v-if="!isVideo && !nativeGateway" label="供应商价格依据">
             <el-select v-model="selection.source" filterable :disabled="priceReady" placeholder="选择当前模型的价格依据">
               <el-option label="填写新的确认依据" value="" />
               <el-option v-for="row in availableSources" :key="row.id" :value="row.id" :label="row.label" />
             </el-select>
           </el-form-item>
-          <p v-if="!isVideo && source" class="setup-evidence">{{ source.description }}</p>
-          <el-input v-else-if="!isVideo" v-model="form.priceEvidence" :disabled="priceReady" type="textarea" :rows="4" placeholder="填写供应商确认价格的依据" />
+          <p v-if="!isVideo && !nativeGateway && source" class="setup-evidence">{{ source.description }}</p>
+          <el-input v-else-if="!isVideo && !nativeGateway" v-model="form.priceEvidence" :disabled="priceReady" type="textarea" :rows="4" placeholder="填写供应商确认价格的依据" />
         </template>
 
         <template v-else-if="currentStep === 2">
@@ -184,31 +196,36 @@ const confirmRetest = () => prepareTest(true)
             <p class="test-description">{{ enabled ? '需要验证生成效果或费用记录时，可发起一次新测试。' : '先完成一次生成测试，再启用模型。' }}{{ isVideo ? '可先预览创建和查询请求。开始测试后，后台创建一次任务，再自动轮询结果。' : '点击后先预览请求。' }}</p>
             <div v-if="test && test.state !== 'pending'" class="last-test"><span>最近一次测试</span><el-tag size="small" :type="test.state === 'passed' ? 'success' : 'warning'" effect="plain">{{ test.state === 'passed' ? '通过' : '未通过' }}</el-tag><span v-if="test.state === 'failed'">请从模型列表的“测试记录”查看原因。</span></div>
             <TestProgress v-if="test?.state === 'pending'" :message="test.progress?.message || (test.providerCallId ? '后台已开始执行测试…' : '测试已登记，等待后台执行…')" />
+            <el-collapse v-if="nativeGateway && !isVideo" class="image-test-settings">
+              <el-collapse-item name="parameters">
+                <template #title>测试参数 · {{ form.imageTest.operation === 'edit' ? '图片编辑' : '文生图' }}</template>
+                <div class="image-test-grid">
+                  <el-form-item label="测试方式"><el-radio-group v-model="form.imageTest.operation" :disabled="pending || uncertain || test?.state === 'pending'">
+                    <el-radio-button value="generate">文生图</el-radio-button><el-radio-button value="edit">图片编辑</el-radio-button>
+                  </el-radio-group></el-form-item>
+                  <p v-if="form.imageTest.operation === 'edit'" class="setup-hint image-test-wide">请求会附带一张白底蓝色方块图。完成后请在结果中核对方块是否变红。</p>
+                  <el-form-item class="image-test-wide" label="测试提示词"><el-input v-model="form.imageTest.prompt" type="textarea" maxlength="32000" :rows="2" placeholder="留空使用当前测试方式的示例提示词" :disabled="pending || uncertain || test?.state === 'pending'" /></el-form-item>
+                  <el-form-item v-for="field in probeFields" :key="field.key" :label="field.label">
+                    <el-select v-model="form.imageTest[field.key]" :disabled="pending || uncertain || test?.state === 'pending'">
+                      <el-option v-for="option in field.options" :key="option" :value="option" :label="option" :disabled="field.key === 'format' && option === 'jpeg' && form.imageTest.background === 'transparent'" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item v-if="form.imageTest.ratio === 'Custom'" label="宽高像素"><el-input v-model="form.imageTest.customSize" maxlength="12" placeholder="1536x864" :disabled="pending || uncertain || test?.state === 'pending'" /></el-form-item>
+                  <el-form-item v-if="modelVersion?.capabilities?.parametersSchema?.properties?.moderation?.enum?.length > 1" label="内容审核">
+                    <el-select v-model="form.imageTest.moderation" :disabled="pending || uncertain || test?.state === 'pending'">
+                      <el-option v-for="v in modelVersion.capabilities.parametersSchema.properties.moderation.enum" :key="v" :value="v" :label="v === 'auto' ? '自动' : '较宽松'" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item v-if="modelVersion?.capabilities?.parametersSchema?.properties?.background" label="背景">
+                    <el-select v-model="form.imageTest.background" :disabled="pending || uncertain || test?.state === 'pending'">
+                      <el-option v-for="v in modelVersion.capabilities.parametersSchema.properties.background.enum" :key="v" :value="v" :label="({auto:'自动', opaque:'不透明', transparent:'透明'})[v]" :disabled="v === 'transparent' && form.imageTest.format === 'jpeg'" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item v-if="['webp','jpeg'].includes(form.imageTest.format)" label="压缩质量"><el-input-number v-model="form.imageTest.compression" :disabled="pending || uncertain || test?.state === 'pending'" :min="0" :max="100" /></el-form-item>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
             <div class="test-controls">
-              <template v-if="nativeGateway && !isVideo">
-                <el-form-item label="测试方式"><el-radio-group v-model="form.imageTest.operation" :disabled="pending || uncertain || test?.state === 'pending'">
-                  <el-radio-button value="generate">文生图</el-radio-button><el-radio-button value="edit">图片编辑</el-radio-button>
-                </el-radio-group></el-form-item>
-                <p v-if="form.imageTest.operation === 'edit'" class="setup-hint">请求会附带一张白底蓝色方块图。完成后请在结果中核对方块是否变红。</p>
-                <el-form-item label="测试提示词"><el-input v-model="form.imageTest.prompt" type="textarea" maxlength="32000" :rows="2" placeholder="留空使用当前测试方式的示例提示词" :disabled="pending || uncertain || test?.state === 'pending'" /></el-form-item>
-                <el-form-item v-for="field in probeFields" :key="field.key" :label="field.label">
-                  <el-select v-model="form.imageTest[field.key]" :disabled="pending || uncertain || test?.state === 'pending'">
-                    <el-option v-for="option in field.options" :key="option" :value="option" :label="option" :disabled="field.key === 'format' && option === 'jpeg' && form.imageTest.background === 'transparent'" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item v-if="form.imageTest.ratio === 'Custom'" label="宽高像素"><el-input v-model="form.imageTest.customSize" maxlength="12" placeholder="1536x864" :disabled="pending || uncertain || test?.state === 'pending'" /></el-form-item>
-                <el-form-item v-if="modelVersion?.capabilities?.parametersSchema?.properties?.moderation?.enum?.length > 1" label="内容审核">
-                  <el-select v-model="form.imageTest.moderation" :disabled="pending || uncertain || test?.state === 'pending'">
-                    <el-option v-for="v in modelVersion.capabilities.parametersSchema.properties.moderation.enum" :key="v" :value="v" :label="v === 'auto' ? '自动' : '较宽松'" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item v-if="modelVersion?.capabilities?.parametersSchema?.properties?.background" label="背景">
-                  <el-select v-model="form.imageTest.background" :disabled="pending || uncertain || test?.state === 'pending'">
-                    <el-option v-for="v in modelVersion.capabilities.parametersSchema.properties.background.enum" :key="v" :value="v" :label="({auto:'自动', opaque:'不透明', transparent:'透明'})[v]" :disabled="v === 'transparent' && form.imageTest.format === 'jpeg'" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item v-if="['webp','jpeg'].includes(form.imageTest.format)" label="压缩质量"><el-input-number v-model="form.imageTest.compression" :disabled="pending || uncertain || test?.state === 'pending'" :min="0" :max="100" /></el-form-item>
-              </template>
               <el-form-item label="测试费用归属"><el-select v-model="selection.center" :disabled="test?.state === 'pending'" placeholder="选择费用归属"><el-option v-for="row in centers" :key="row.id" :value="row.id" :label="row.name" /></el-select></el-form-item>
               <el-button v-if="test?.state !== 'pending'" :type="enabled ? 'default' : 'primary'" :disabled="!selection.center || pending || uncertain" @click="test ? confirmRetest() : beginTest()">{{ test ? '预览重新测试请求' : '预览测试请求' }}</el-button>
               <el-button v-if="test" text @click="testEvidence?.show()">查看本次测试</el-button>
@@ -252,6 +269,10 @@ const confirmRetest = () => prepareTest(true)
 .service-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--el-text-color-placeholder); }
 .service-status.ready i { background: var(--el-color-success); }
 .last-test { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; font-size: 13px; color: var(--el-text-color-secondary); }
+.image-test-settings { margin-top: 16px; }
+.image-test-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px 16px; }
+.image-test-grid .el-form-item, .image-test-grid p { min-width: 0; margin: 0; }
+.image-test-wide { grid-column: 1 / -1; }
 .test-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
 .test-controls .el-form-item { width: 260px; max-width: 100%; margin-bottom: 0; }
 .test-controls .el-button + .el-button { margin-left: 0; }

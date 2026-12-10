@@ -54,11 +54,9 @@ class CredentialTestBillingService:
             items = PriceVersionService.calculation_items(rules)
             if not items or any(item.item_code not in PriceCalculationService.sources for item in items):
                 raise ValueError('采购价格分项不受支持')
-            required = {PriceCalculationService.sources[item.item_code][0] for item in items}
-            if any(getattr(usage, BillingCalculationService.fields[name]) is None for name in required):
+            quantities = BillingCalculationService.quantities(items, usage)
+            if quantities is None:
                 return event, created
-            quantities = {name: (getattr(usage, BillingCalculationService.fields[name]) if name == 'imageCount'
-                else str(getattr(usage, BillingCalculationService.fields[name]))) for name in required}
             result = PriceCalculationService.calculate(items, quantities, calculation_scale=version.calculation_scale,
                                                        rounding_mode=version.rounding_mode)
             for line in result['lines']:

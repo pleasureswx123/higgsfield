@@ -18,6 +18,32 @@ class BillingCalculationService:
     }
 
     @classmethod
+    def quantities(cls, items, usage):
+        """按固定价格选择用量；缺少所需明细时保留待计价状态。"""
+        required = {PriceCalculationService.sources[item.item_code][0] for item in items}
+        details = {'textInputTokens': 'text_tokens', 'imageInputTokens': 'image_tokens'}
+        result = {}
+        for name in required:
+            if name in details:
+                counts = (usage.raw_usage or {}).get('input_tokens_details')
+                value = counts.get(details[name]) if isinstance(counts, dict) else None
+                if type(value) is not int or not 0 <= value <= 9223372036854775807:
+                    return None
+            else:
+                value = getattr(usage, cls.fields[name])
+            if value is None:
+                return None
+            if name.endswith('Tokens'):
+                value = str(value)
+            elif name != 'imageCount':
+                value = format(value, 'f')
+            result[name] = value
+        if required.issuperset(details) and usage.input_tokens is not None:
+            if sum(int(result[name]) for name in details) != usage.input_tokens:
+                return None
+        return result
+
+    @classmethod
     async def calculate(cls, db, *, job, subject_id, purpose, now, worker):
         """内部事务组件：调用方持有任务锁，负责聚合版本、事件及提交回滚。"""
         if purpose not in {'platform', 'procurement'}:
@@ -84,19 +110,9 @@ class BillingCalculationService:
             ]
             if not items or any(item.item_code not in PriceCalculationService.sources for item in items):
                 raise ValueError('固定价格缺少受支持的计费分项')
-            required = {PriceCalculationService.sources[item.item_code][0] for item in items}
-            if any(getattr(usage, cls.fields[name]) is None for name in required):
+            quantities = cls.quantities(items, usage)
+            if quantities is None:
                 return event, created
-            quantities = {
-                name: (
-                    getattr(usage, cls.fields[name])
-                    if name == 'imageCount'
-                    else str(getattr(usage, cls.fields[name]))
-                    if name.endswith('Tokens')
-                    else format(getattr(usage, cls.fields[name]), 'f')
-                )
-                for name in required
-            }
             result = PriceCalculationService.calculate(
                 items, quantities, calculation_scale=version.calculation_scale, rounding_mode=version.rounding_mode
             )

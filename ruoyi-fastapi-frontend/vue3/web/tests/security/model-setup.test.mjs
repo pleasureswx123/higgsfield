@@ -4,7 +4,7 @@ import test from 'node:test'
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm'
 import { computed, ref, reactive, watch, effectScope } from 'vue'
 import { randomUUID } from 'node:crypto'
-import { appendSetupRoute, setupPriceItems, sameSetupPrice, activeSetupPrice, setupRows } from '../../src/utils/modelSetup.js'
+import { appendSetupRoute, imageCatalogPrices, setupPriceItems, sameSetupPrice, activeSetupPrice, setupRows } from '../../src/utils/modelSetup.js'
 import { findVideoModel, sdCapabilities, editedVideoItems, gatewayVideoPrices, gatewayH3Pricing } from '../../src/utils/videoModels.js'
 
 test('新版国内和国际标准版允许30张参考图和10段参考视频，首尾帧仍各限1张', () => {
@@ -57,7 +57,7 @@ test('读取所有分页，不把后页已有配置判断为缺失', async () =>
   assert.deepEqual(result, [1, 2]); assert.deepEqual(pages, [1, 2])
 })
 
-async function harness({ existing = false, failTest = false, fresh = false, options = {}, noVersions = false, video = false } = {}) {
+async function harness({ existing = false, failTest = false, fresh = false, options = {}, noVersions = false, video = false, catalogQuote } = {}) {
   const hooks = {}, writes = [], timers = []
   const user = reactive({ id: 101, token: 'session-a', permissions: ['*:*:*'] })
   const db = {
@@ -71,6 +71,7 @@ async function harness({ existing = false, failTest = false, fresh = false, opti
     sources: [{ id: '6', excerpt: 'mm-imagen2 供应商确认价格' }], books: [], prices: [], tests: [], routes: { revision: '2', routes: [] },
   }
   const page = values => ({ rows: values, total: values.length, hasNext: false })
+  if (catalogQuote) db.connection.currentVersion.baseUrl = 'https://mode-gw.videoplus.cc/gw/'
   if (video) {
     const preset = findVideoModel('mm-eva-sd-2.5')
     db.model = { ...db.model, code: preset.code, displayName: preset.name, kind: 'video' }
@@ -80,6 +81,7 @@ async function harness({ existing = false, failTest = false, fresh = false, opti
   const videoVariants = []
   const present = { connection: !fresh, account: !fresh, credential: !fresh, model: !fresh, version: !fresh && !noVersions, variant: !fresh }
   const api = {
+    readModelCatalog: async () => ({ data: [{ requestModelName: db.model.code, billingConfig: catalogQuote }] }),
     listProviderConnections: async () => page(present.connection ? [db.connection] : []), getProviderConnection: async () => ({ data: db.connection }),
     listProviderAccounts: async () => page(present.account ? [db.account] : []), listCredentials: async () => page(present.credential ? [db.credential] : []),
     listCredentialVersions: async () => page([db.credentialVersion]), listModels: async () => page(present.model ? [db.model] : []),
@@ -340,4 +342,37 @@ test('新版视频使用目录美元总量单价，重复报价无法发布', ()
   assert.equal(item.unitQuantity, '1000000')
   assert.throws(() => gatewayVideoPrices([...rules, rule], ['720p']))
   assert.throws(() => gatewayVideoPrices(rules, ['1080p']))
+})
+
+test('图片目录的文本和图片输入分别保存，拒绝缺项或重复报价', () => {
+  const rule = (usage_field, price) => ({ usage_field, price, per: 1000000, unit: 'token' })
+  const rules = [rule('output_tokens', '30.00'), rule('input_tokens_details.image_tokens', '8.00'),
+    rule('input_tokens_details.text_tokens', '5.00')]
+  const quote = imageCatalogPrices(rules)
+  assert.deepEqual(setupPriceItems(quote.inputPrice, quote.outputPrice, quote.imageInputPrice)
+    .map(item => [item.itemCode, item.unitPrice]), [['text_input', '5.00'], ['image_input', '8.00'], ['output', '30.00']])
+  assert.throws(() => imageCatalogPrices(rules.slice(0, 2)))
+  assert.throws(() => imageCatalogPrices([...rules, rules[0]]))
+  assert.equal(imageCatalogPrices([rule('input_tokens', '5'), rules[0]]).imageInputPrice, null)
+})
+
+test('供应商报价变更币种后阻止保存，修正后双账采用最新报价并登记目录来源', async () => {
+  const quote = { currency: 'USD', rules: ['input_tokens_details.text_tokens', 'input_tokens_details.image_tokens', 'output_tokens']
+    .map((usage_field, i) => ({ usage_field, price: String(i + 1), per: 1000000, unit: 'token' })) }
+  const h = await harness({ catalogQuote: quote })
+  try {
+    await h.state.next()
+    quote.currency = 'CNY'
+    await h.state.changePriceVersion()
+    await h.state.next()
+    assert.match(h.state.error.value, /币种/)
+    assert.equal(h.db.prices.length, 0)
+    quote.currency = 'USD'
+    quote.rules[0].price = '4.25'
+    await h.state.next()
+    assert.equal(h.state.error.value, '')
+    assert.equal(h.db.prices.length, 2)
+    for (const row of h.db.prices) assert.equal(row.items.find(item => item.itemCode === 'text_input').unitPrice, '4.25')
+    assert.equal(h.writes.find(row => row.name === 'source').args[0].sourceUrl, 'https://mode-gw.videoplus.cc/gw/v1/models')
+  } finally { h.close() }
 })

@@ -69,6 +69,11 @@ class UsageNormalizationService:
                 quantities[target] = value
             elif source in values:
                 issues.append(source.upper() + '_INVALID')
+        details = values.get('input_tokens_details')
+        if 'input_tokens' in mapping and isinstance(details, dict):
+            evidence['input_tokens_details'] = {
+                key: cls._safe_value(details[key]) for key in ('text_tokens', 'image_tokens') if key in details
+            }
         complete = 'available' if len(quantities) == len(mapping) else 'partial' if quantities else 'unknown'
         payload = {
             'source_path': path,

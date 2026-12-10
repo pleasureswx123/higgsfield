@@ -14,6 +14,8 @@ MAX_TOKEN_COUNT = 9223372036854775807
 
 class UsageUpperBounds(WorkspaceInput):
     input_tokens: Count | None = None
+    text_input_tokens: Count | None = None
+    image_input_tokens: Count | None = None
     output_tokens: Count | None = None
     video_tokens: Count | None = None
     image_count: StrictInt | None = Field(default=None, ge=0, le=2147483647)

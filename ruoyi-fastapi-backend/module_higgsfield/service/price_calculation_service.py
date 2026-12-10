@@ -33,6 +33,8 @@ class PriceCalculationService:
     # 未定义缓存及字符计费模板前不开放对应项。
     sources = {
         'input': ('inputTokens', 'token'),
+        'text_input': ('textInputTokens', 'token'),
+        'image_input': ('imageInputTokens', 'token'),
         'output': ('outputTokens', 'token'),
         'video_tokens': ('videoTokens', 'token'),
         'output_seconds': ('outputSeconds', 'second'),
@@ -84,6 +86,8 @@ class PriceCalculationService:
                 if end is not None and end <= start:
                     raise ValueError('阶梯上限必须大于下限')
                 groups[item.item_code].append((start, end, item, base, price))
+            if 'input' in groups and ('text_input' in groups or 'image_input' in groups):
+                raise ValueError('总输入和拆分输入不能同时计费')
             lines = []
             quantum = Decimal(1).scaleb(-calculation_scale)
             for code, tiers in groups.items():

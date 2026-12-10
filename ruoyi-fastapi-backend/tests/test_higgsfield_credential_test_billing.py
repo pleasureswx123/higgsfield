@@ -35,7 +35,7 @@ class CredentialTestBillingTests(unittest.IsolatedAsyncioTestCase):
             await db.execute(text("DELETE FROM hf_price_rule_item WHERE item_code='input'"))
             await db.execute(text("UPDATE hf_price_rule_item SET item_code='video_tokens',unit_quantity=6690000,unit_price=70"))
             await db.commit()
-        await executors.CredentialTestExecutorTests.test_video_waits_for_poll_and_archive_without_resubmission(self)
+        await executors.CredentialTestExecutorTests.check_video_recovery(self, native=False)
         async with self.sessions() as db:
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_billing_event')), 1)
             self.assertEqual(await db.scalar(text('SELECT amount FROM hf_billing_event')), Decimal('0.808401'))
@@ -68,6 +68,22 @@ class CredentialTestBillingTests(unittest.IsolatedAsyncioTestCase):
             await add(HfPriceActivation(price_book_id=book.price_book_id, price_version_id=version.price_version_id, effective_from=now-timedelta(days=1)))
             await db.commit()
         self.executor.procurement_currency = 'USD'
+
+    async def test_split_image_usage_settles_three_lines(self):
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_price_rule_item SET item_code='text_input' WHERE item_code='input'"))
+            version_id = await db.scalar(text('SELECT price_version_id FROM hf_price_version'))
+            db.add(HfPriceRuleItem(price_version_id=version_id, item_code='image_input', unit='token',
+                                   unit_quantity=Decimal('1000'), unit_price=Decimal('2'), formula_template='linear'))
+            await db.commit()
+        self.response = probes.CredentialImageProbeTests().response(usage={
+            'input_tokens': 100, 'output_tokens': 200, 'input_tokens_details': {'text_tokens': 20, 'image_tokens': 80},
+        })
+        receipt, _ = await self.request(modelVersionId=str(self.model_version_id))
+        await self.executor.execute(int(receipt['data']['id']))
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text('SELECT amount FROM hf_billing_event')), Decimal('0.644'))
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_billing_line_item')), 3)
 
     async def test_exact_amount_idempotence_and_conflicting_usage_preserves_amount(self):
         self.response = probes.CredentialImageProbeTests().response(usage={'input_tokens': 100, 'output_tokens': 200})

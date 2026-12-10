@@ -83,6 +83,8 @@ UsageSeconds = Annotated[str, Field(pattern=r'^(0|[1-9][0-9]{0,17})(\.[0-9]{1,6}
 
 class SimulationUsage(WorkspaceInput):
     input_tokens: UsageCount | None = None
+    text_input_tokens: UsageCount | None = None
+    image_input_tokens: UsageCount | None = None
     output_tokens: UsageCount | None = None
     video_tokens: UsageCount | None = None
     characters: UsageCount | None = None
@@ -97,7 +99,7 @@ class SimulationUsage(WorkspaceInput):
             if value is None:
                 raise ValueError('已提供用量不能为 null；未知用量请省略')
             if (
-                name in ('input_tokens', 'output_tokens', 'video_tokens', 'characters')
+                name in ('input_tokens', 'text_input_tokens', 'image_input_tokens', 'output_tokens', 'video_tokens', 'characters')
                 and int(value) > 9223372036854775807
             ):
                 raise ValueError('整数用量超出 bigint 范围')

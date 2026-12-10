@@ -2,6 +2,8 @@ import { validRoutingId } from './routing'
 
 export const simulationFields = [
   ['inputTokens', '输入Token'],
+  ['textInputTokens', '文本输入 Token'],
+  ['imageInputTokens', '图片输入 Token'],
   ['outputTokens', '输出Token'],
   ['videoTokens', '视频Token'],
   ['characters', '字符数'],
@@ -38,7 +40,7 @@ export function priceSimulationPayload(form) {
   const usage = {}
   for (const [name, label] of simulationFields) {
     const value = form[name]
-    if (value === '') continue
+    if (value === '' || value === undefined) continue
     if (typeof value !== 'string') throw new Error(`${label}格式错误`)
     if (name.endsWith('Seconds')) {
       if (!/^(0|[1-9]\d{0,17})(\.\d{1,6})?$/.test(value))

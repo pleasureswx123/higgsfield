@@ -2,10 +2,29 @@
 
 import unittest
 
+from module_higgsfield.service.billing_calculation_service import BillingCalculationService
+from module_higgsfield.service.price_calculation_service import CalculationItem, PriceCalculationService
 from module_higgsfield.service.usage_normalization_service import UsageNormalizationService
 
 
 class UsageNormalizationTests(unittest.TestCase):
+    def test_image_split_prices_require_both_input_counts(self) -> None:
+        items = [CalculationItem(i, code, 'token', '1000000', price, '0', None, 'linear')
+                 for i, (code, price) in enumerate([('text_input', '5'), ('image_input', '8'), ('output', '30')], 1)]
+        raw = {'input_tokens': 100, 'output_tokens': 10}
+        self.assertIsNone(BillingCalculationService.quantities(items, UsageNormalizationService.image(raw)))
+        raw['input_tokens_details'] = {'text_tokens': 20, 'image_tokens': 80}
+        quantities = BillingCalculationService.quantities(items, UsageNormalizationService.image(raw))
+        result = PriceCalculationService.calculate(items, quantities, calculation_scale=10, rounding_mode='half_up')
+        self.assertEqual(result['total'], '0.0010400000')
+        with self.assertRaisesRegex(ValueError, '不能同时计费'):
+            PriceCalculationService.calculate(
+                [*items, CalculationItem(4, 'input', 'token', '1000000', '5', '0', None, 'linear')],
+                quantities | {'inputTokens': '100'}, calculation_scale=10, rounding_mode='half_up',
+            )
+        raw['input_tokens_details']['text_tokens'] = 21
+        self.assertIsNone(BillingCalculationService.quantities(items, UsageNormalizationService.image(raw)))
+
     def test_image_request_usage_not_multiplied_and_zero_is_available(self) -> None:
         fact = UsageNormalizationService.image({'input_tokens': 0, 'output_tokens': 12, 'image_count': 8})
         self.assertEqual((fact.input_tokens, fact.output_tokens, fact.completeness), (0, 12, 'available'))

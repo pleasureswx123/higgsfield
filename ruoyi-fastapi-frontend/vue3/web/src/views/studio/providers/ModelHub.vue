@@ -12,7 +12,7 @@ import ModelTestHistory from './ModelTestHistory.vue'
 import ModelProfileEditor from '../models/ModelProfileEditor.vue'
 import ModelVersionEditor from '../models/ModelVersionEditor.vue'
 import ModelVersionActions from '../models/ModelVersionActions.vue'
-const usageLabels = { input_tokens: '输入用量', output_tokens: '输出用量', total_tokens: '总用量', total_seconds: '视频时长', input_image_count: '输入图片数' }
+const usageLabels = { input_tokens: '输入用量', 'input_tokens_details.text_tokens': '文本输入用量', 'input_tokens_details.image_tokens': '图片输入用量', output_tokens: '输出用量', total_tokens: '总用量', total_seconds: '视频时长', input_image_count: '输入图片数' }
 const unitLabels = { token: 'Token', second: '秒', image: '张' }
 function describeConditions(conditions) {
   const labels = { resolution: '分辨率', model_family: '模型系列', has_video_input: '视频输入' }
