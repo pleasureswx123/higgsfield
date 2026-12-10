@@ -358,6 +358,14 @@ def backup():
         run("systemctl", "start", "higgsfield-backup.service")
 
 
+def compatible(older, newer, database_revision):
+    pair = [older["schema"], database_revision]
+    rules = newer.get("compatibility", [])
+    # 同一修订号可能对应多个后端，仅允许经过演练的过渡版承接回退。
+    backend = older.get("keys", {}).get("backend")
+    return pair in rules or (bool(backend) and [*pair, backend] in rules)
+
+
 def install(old, new, *, rollback=False, recovery=False):
     before, after = VERSIONS / old, VERSIONS / new
     a, b = manifest(old), manifest(new)
@@ -368,9 +376,9 @@ def install(old, new, *, rollback=False, recovery=False):
     migrate = False
     if db != b["schema"]:
         if rollback:
-            if [b["schema"], db] not in a.get("compatibility", []):
+            if not compatible(b, a, db):
                 raise RuntimeError("数据库版本与回退目标不兼容")
-        elif db == a["schema"] and [db, b["schema"]] in b.get("compatibility", []):
+        elif db == a["schema"] and compatible(a, b, b["schema"]):
             migrate = True
         else:
             raise RuntimeError("数据库版本变化需要已验证的向后兼容迁移声明")
