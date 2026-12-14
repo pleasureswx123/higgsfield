@@ -54,6 +54,27 @@ class VideoPlusResponseTests(unittest.TestCase):
                       'input_image_count': 7}}}, expected_task_id='h3', input_image_count=0)
         self.assertEqual(fact.usage_fact.output_seconds, Decimal('15'))
         self.assertEqual(fact.usage_fact.image_count, 7)
+        self.assertEqual(fact.usage_fact.raw_usage, {
+            'total_seconds': 15, 'image_count': 7, 'input_seconds': 5, 'output_seconds': 10,
+        })
+
+    def test_h3_seconds_evidence_does_not_change_billing_identity(self):
+        def parse(**usage):
+            return Parser.polling(200, {'task': {'id': 'h3', 'status': 'running',
+                'usage': {'image_count': 0, **usage}}}, expected_task_id='h3').usage_fact
+
+        original = parse(total_seconds=8)
+        self.assertEqual(original.raw_usage, {'total_seconds': 8, 'image_count': 0})
+        enriched = parse(total_seconds=8, input_seconds=4, output_seconds=4)
+        self.assertEqual(enriched.payload_hash, original.payload_hash)
+        self.assertEqual(enriched.output_seconds, Decimal('8'))
+        self.assertEqual(enriched.completeness, original.completeness)
+        missing = parse(input_seconds=4, output_seconds=4)
+        self.assertIsNone(missing.output_seconds)
+        self.assertEqual(missing.completeness, 'partial')
+        invalid = parse(total_seconds=8, input_seconds='unexpected', output_seconds=0)
+        self.assertEqual(invalid.raw_usage['input_seconds'], {'invalidType': 'str'})
+        self.assertEqual(invalid.raw_usage['output_seconds'], 0)
 
     def test_poll_business_error_never_becomes_success(self) -> None:
         for base in ({'status_code': 1}, {'status_code': False}, {}, None):

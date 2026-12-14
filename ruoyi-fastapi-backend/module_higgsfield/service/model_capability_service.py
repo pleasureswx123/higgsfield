@@ -1,12 +1,27 @@
 """模型配置与请求使用相同规则，未声明能力不默许。"""
 
 from collections import Counter
+from copy import deepcopy
 from module_higgsfield.entity.vo.model_capability_vo import scalar_equal
 from module_higgsfield.service.project_workspace_service import WorkspaceService
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25
 
 
 class ModelCapabilityService:
     fail = staticmethod(WorkspaceService.conflict)
+
+    @staticmethod
+    def effective_config(alias, config):
+        """已发布版本保留原文供审计，目录、管理表单及新版本不再沿用旧码率。"""
+        if alias not in SEEDANCE_25:
+            return config
+        result = deepcopy(config)
+        schema = result.get('parametersSchema', {})
+        schema.get('properties', {}).pop('bitrate_mode', None)
+        if 'required' in schema:
+            schema['required'] = [name for name in schema['required'] if name != 'bitrate_mode']
+        result.get('defaultParameters', {}).pop('bitrate_mode', None)
+        return result
 
     @classmethod
     def parameters(cls, capabilities, supplied, require_complete=True):

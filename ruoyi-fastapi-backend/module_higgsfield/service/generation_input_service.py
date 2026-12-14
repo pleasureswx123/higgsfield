@@ -109,7 +109,12 @@ class GenerationInputService:
                     or source.upstream_state != '3'):
                 WorkspaceService.conflict('SAMPLE_UNAVAILABLE', '请选择同一模型已成功生成的样片')
             reference = await SampleVideoService.require_reference(db, source)
-        parameters = ModelCapabilityService.parameters(capabilities, {**original.get('parameters', {}), **payload.parameters})
+        supplied = {**original.get('parameters', {}), **payload.parameters}
+        if row[1].gateway_alias in SEEDANCE_25:
+            supplied.pop('bitrate_mode', None)
+        parameters = ModelCapabilityService.parameters(capabilities, supplied)
+        if row[1].gateway_alias in SEEDANCE_25:
+            parameters.pop('bitrate_mode', None)
         provider_parameters = None
         if payload.kind == 'image':
             try:

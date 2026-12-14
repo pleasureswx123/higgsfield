@@ -1316,3 +1316,115 @@ test('已选视频切换到编辑模式后重算最低时长，修改或移除�
     assert.equal(check.checking.value, false)
   } finally { scope.stop() }
 })
+
+test('Seedance 2.5 双渠道按钮与明细按历史帧数、官方最低用量和实际参考时长联动', () => {
+  function loadUtil(name, dependencies = {}) {
+    const source = readFileSync(require('node:path').join(__dirname, '../src/utils/' + name + '.ts'), 'utf8')
+    const exports = {}
+    runInNewContext(ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText, { exports, require: key => dependencies[key] })
+    return exports
+  }
+  const { seedanceEstimate } = loadUtil('seedanceEstimate', { './seedanceVideoSize': loadUtil('seedanceVideoSize') })
+  const steps = []
+  function quote(rates, videoSeconds = [], resolution = '720p', duration = 5, ratio = '16:9', sample = false) {
+    steps.length = 0
+    const model = {
+      supportsVideoSample: true, parametersSchema: { properties: { duration: { enum: [-1, 4, 30] } } },
+      availableVariants: rates.map((unitPrice, i) => ({
+        dimensions: { resolution: sample ? '480p' : resolution, has_video_input: i === 1 },
+        platformRate: { unitPrice, unitQuantity: 1000000, currency: 'USD' },
+      })),
+    }
+    return seedanceEstimate({ model, parameters: { resolution, duration, ratio }, videoSeconds, sample }, steps)
+  }
+  const eva = [10.7, 6.4], nova = [10.47, 6.28]
+  assert.equal(quote(eva), '预计 US$1.17')
+  assert.match(steps.join(' '), /121 帧.*108,900 token.*1\.17 USD/)
+  assert.equal(quote(eva, [1, 2], '720p', 10), '预计 US$2.35')
+  assert.match(steps.join(' '), /280,800 token.*367,200 token，按最低用量估算.*2\.35 USD/)
+  assert.equal(quote(eva, [5]), '预计 US$1.38')
+  assert.match(steps.join(' '), /216,000 token，按普通用量估算/)
+  assert.equal(quote(eva, [4.5]), '预计 US$1.31')
+  assert.equal(quote(eva), '预计 US$1.17')
+  assert.equal(quote(nova, [2]), '预计 US$1.22')
+  assert.equal(quote([11.51], [], '1080p'), '预计 US$2.82')
+  assert.equal(quote([4.64], [], '4k'), '预计 US$4.55')
+  assert.equal(quote([11.7], [], '1080p', 4), '预计 US$2.30')
+  assert.equal(quote([4.7], [], '4k', 4), '预计 US$3.69')
+  assert.equal(quote([11.51, 6.88], [1, 2], '1080p'), '预计 US$3.01')
+  assert.match(steps.join(' '), /437,400 token，按最低用量估算/)
+  assert.equal(quote([4.7, 2.9], [5], '4k'), '预计 US$5.64')
+  assert.equal(quote([], [], '4k'), '暂无平台报价')
+  assert.equal(quote(eva, [], '720p', 5, '9:16'), '预计 US$1.17')
+  assert.match(steps.join(' '), /121 × 720 × 1280/)
+  assert.equal(quote(nova, [], '4k', 5, '16:9', true), '预计 US$0.51')
+  assert.match(steps.join(' '), /48,437 token/)
+  for (const [resolution, minimum] of [['480p', '86,468'], ['720p', '194,400'], ['1080p', '437,400'], ['4k', '1,749,600']]) {
+    quote(eva, [2], resolution)
+    assert.ok(steps.some(line => line.endsWith(minimum + ' token，按最低用量估算')))
+  }
+  assert.equal(quote(eva, [], '720p', -1, 'adaptive'), '预计 US$0.93～6.99')
+  assert.match(steps.join(' '), /下限帧数.*97 帧.*上限帧数.*721 帧/)
+  assert.equal(quote(eva, [undefined]), '参考时长未知，暂无法估价')
+  assert.equal(steps.length, 0)
+})
+
+test('H3 费用按总视频秒数与实际发送图片的阶梯累计', () => {
+  const helpers = {}
+  const source = readFileSync(require('node:path').join(__dirname, '../src/utils/h3Estimate.ts'), 'utf8')
+  runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: helpers })
+  const variant = (resolution, rate) => ({
+    dimensions: { resolution }, mediaPrice: { currency: 'USD', items: [
+      { code: 'output_seconds', unitPrice: rate, unitQuantity: '1', start: '0', end: null },
+      { code: 'input_images', unitPrice: '0', unitQuantity: '1', start: '0', end: '5' },
+      { code: 'input_images', unitPrice: '0.04', unitQuantity: '1', start: '5', end: null },
+    ] },
+  })
+  const model = { defaultParameters: { resolution: '2K', duration: 5 }, availableVariants: [variant('2K', '0.13'), variant('768P', '0.08')] }
+  const quote = (refs, params = {}, seconds = {}, reading = false) => helpers.h3Estimate(model, params, refs, seconds, reading)
+  const pictures = Array.from({ length: 6 }, (_, i) => ({ assetVersionId: String(i), mediaRole: 'reference_image' }))
+  const clip = { assetVersionId: 'clip', mediaRole: 'reference_video' }
+  assert.equal(quote([]), '预计 US$0.65')
+  assert.equal(quote(pictures.slice(0, 5)), '预计 US$0.65')
+  assert.equal(quote([...pictures, pictures[0]]), '预计 US$0.69')
+  assert.equal(quote([...pictures, clip, clip, { assetVersionId: 'audio', mediaRole: 'reference_audio' }], { resolution: '768P', duration: 10 }, { clip: 2.5 }), '预计 US$1.00～1.08')
+  const steps = []
+  assert.equal(helpers.h3Estimate(model, { duration: 4 }, [clip], { clip: 4.459 }, false, steps), '预计 US$1.04～1.17')
+  assert.match(steps.join(' '), /4\.459 秒.*下限时长.*8 秒.*下限合计.*1\.04 USD.*上限时长.*9 秒.*上限合计.*1\.17 USD/)
+  const second = { ...clip, assetVersionId: 'second' }
+  assert.equal(quote([clip, second], { duration: 10 }, { clip: 2.8, second: 3.8 }), '预计 US$1.95～2.21')
+  assert.equal(quote([clip, second], { duration: 10 }, { clip: 2, second: 3 }), '预计 US$1.95')
+  assert.equal(quote([clip, second], {}, { clip: 2.8 }, true), '正在读取视频时长…')
+  assert.equal(quote([clip], {}, {}, true), '正在读取视频时长…')
+  assert.equal(quote([clip]), '参考时长未知，暂无法估价')
+  assert.equal(quote([], { resolution: '480P' }), '暂无平台报价')
+})
+
+test('GPT Image 2 预估区分两种输入、整批输出、自动质量与缺失尺寸', () => {
+  function helpers(name) {
+    const source = readFileSync(require('node:path').join(__dirname, '../src/utils/' + name + '.ts'), 'utf8')
+    const exported = {}
+    runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+      { exports: exported, require: () => helpers('imageSize') })
+    return exported
+  }
+  const { image2Estimate, estimatedReferenceTokens } = helpers('image2Estimate')
+  const model = { availableVariants: [{ dimensions: {}, imageTokenPrice: { currency: 'USD', perToken: { text_input: '0.000005', image_input: '0.000008', output: '0.00003' } } }] }
+  const params = { aspect_ratio: '1:1', resolution: '1K', quality: 'low', n: 1 }
+  const image = {width: 1024, height: 1024}
+  const quote = (overrides, refs = []) => image2Estimate(model, 'test', {...params, ...overrides}, refs, false).label
+  assert.equal(quote({}), '预计 US$0.0059')
+  assert.equal(quote({}, [image]), '预计 US$0.0141')
+  assert.equal(quote({n: 2}, [image]), '预计 US$0.0200')
+  assert.equal(estimatedReferenceTokens({width: 2048, height: 1024}), 1458)
+  const auto = image2Estimate(model, 'test', {...params, quality: 'auto'}, [image, image], false)
+  assert.match(auto.steps.join(' '), /输入图 1.*输入图 2.*2048 token.*下限 · 低画质.*195\.108864.*196 token.*上限 · 高画质/)
+  const adaptive = image2Estimate(model, 'test', {...params, aspect_ratio: 'Auto'}, [], false)
+  assert.match(adaptive.steps.join(' '), /下限 · 低画质 · \d+ × \d+.*上限 · 低画质 · \d+ × \d+/)
+  assert.match(quote({quality: 'auto'}), /～/)
+  assert.match(quote({aspect_ratio: 'Auto'}), /～/)
+  assert.match(quote({aspect_ratio: 'Custom', custom_size: '17x17'}), /规格/)
+  assert.match(quote({}, [undefined]), /尺寸未知/)
+})

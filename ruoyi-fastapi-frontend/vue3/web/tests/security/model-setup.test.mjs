@@ -100,7 +100,11 @@ async function harness({ existing = false, failTest = false, fresh = false, opti
   api.createProviderAccount = write('account', () => { present.account = true; return db.account })
   api.saveCredential = write('credential', () => { present.credential = true; return db.credential })
   api.createModelProfile = write('model', () => { present.model = true; return db.model })
-  api.createModelVersion = write('modelVersion', () => { present.version = true; return db.version })
+  api.createModelVersion = write('modelVersion', (modelId, data) => {
+    if (present.version) return { ...data, modelId, id: '51', status: 'draft', versionNo: 2, revision: '1' }
+    present.version = true
+    return db.version
+  })
   api.createModelVariant = write('variant', (_id, data) => {
     if (video) { const row = { id: String(100 + videoVariants.length), dimensions: data.dimensions }; videoVariants.push(row); return row }
     present.variant = true; db.version = { ...db.version, revision: '3' }; return db.variant
@@ -154,6 +158,29 @@ async function harness({ existing = false, failTest = false, fresh = false, opti
   assert.equal(state.error.value, '')
   return { state, db, writes, user, hooks, close() { hooks.unmount(); scope.stop() } }
 }
+
+test('只创建透明背景草稿，不改变原版本、价格、路由或发起生成', async () => {
+  const catalogQuote = { currency: 'USD', rules: ['input_tokens', 'output_tokens']
+    .map(usage_field => ({ usage_field, price: '5', per: 1000000, unit: 'token' })) }
+  const h = await harness({ existing: true, catalogQuote })
+  try {
+    Object.assign(h.db.version.capabilities, {
+      defaultParameters: { n: 1, output_format: 'png' },
+      parametersSchema: { properties: { n: { maximum: 3 }, output_format: { enum: ['png', 'jpeg'] } } },
+    })
+    await h.state.next()
+    await h.state.createBackgroundDraft()
+    assert.equal(h.state.error.value, '')
+    assert.equal(h.state.selection.version, '51')
+    assert.equal(h.state.enabled.value, false)
+    const { capabilities } = h.state.modelVersion.value
+    assert.equal(capabilities.defaultParameters.background, 'auto')
+    assert.equal(capabilities.parametersSchema.properties.background.enum.join(','), 'auto,opaque,transparent')
+    assert.equal(capabilities.parametersSchema.properties.n.maximum, 3)
+    assert.equal(h.db.version.capabilities.parametersSchema.properties.background, undefined)
+    assert.deepEqual(h.writes.map(row => row.name), ['modelVersion'])
+  } finally { h.close() }
+})
 
 test('已有配置一路复用，启用全平台默认模型，无重复价格或付费测试', async () => {
   const h = await harness({ existing: true })

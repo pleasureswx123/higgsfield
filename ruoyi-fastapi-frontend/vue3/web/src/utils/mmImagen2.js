@@ -17,8 +17,20 @@ export function mmImagen2Capabilities(native = false) {
       required: ['aspect_ratio', 'resolution', 'quality', 'n', 'output_format'], conditions: [],
     },
     referenceRules: { roles: { reference_image: { mediaTypes: ['image'], minCount: 0, maxCount: 16 } }, maxTotal: 16 },
-    defaultParameters: { aspect_ratio: 'Auto', resolution: '2K', quality: 'auto', n: 1, output_format: 'png', moderation: 'auto' },
+    defaultParameters: { aspect_ratio: 'Auto', resolution: '2K', quality: 'auto', n: 1, output_format: 'png', moderation: 'auto', ...(native ? { background: 'auto' } : {}) },
     presentation: { aliases: ['mm-imagen2'], family: 'gpt-image-2', releaseLabel: '尺寸映射 v1', market: 'unspecified', tier: 'standard' },
     estimatePolicy: null,
   }
+}
+
+/** 只扩展背景，不用新模型预设覆盖原有尺寸、张数或参考图限制。 */
+export function transparentImageDraft(version) {
+  const { region, gatewayAlias, underlyingModelId, schemaVersion } = version
+  const capabilities = JSON.parse(JSON.stringify(version.capabilities))
+  const fields = capabilities.parametersSchema.properties
+  if (gatewayAlias !== 'mm-imagen2' || fields.background || !fields.output_format?.enum?.some(v => ['png', 'webp'].includes(v)))
+    throw new Error('请核对当前版本的背景和图片格式配置')
+  fields.background = mmImagen2Capabilities(true).parametersSchema.properties.background
+  capabilities.defaultParameters.background = 'auto'
+  return { region, gatewayAlias, underlyingModelId, schemaVersion, capabilities }
 }

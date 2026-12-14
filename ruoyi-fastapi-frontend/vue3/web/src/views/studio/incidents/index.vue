@@ -1,5 +1,8 @@
 <script setup>
 import { computed } from 'vue'
+import { ElMessage } from 'element-plus'
+import SupplierReviewDrawer from './SupplierReviewDrawer.vue'
+import { acceptanceLabels, outcomeLabels, chargeLabels, reviewAdvice } from '@/utils/supplierReview'
 import { useIncidents } from '@/composables/studio/useIncidents'
 import { useIncidentRecovery } from '@/composables/studio/useIncidentRecovery'
 import { formatBusinessTime } from '@/utils/time'
@@ -7,9 +10,27 @@ import useSettingsStore from '@/store/modules/settings'
 const settings = useSettingsStore()
 const displayTime = value => formatBusinessTime(value, 'YYYY-MM-DD HH:mm:ss', 'Asia/Shanghai') || '—'
 const { allowed, filters, rows, page, total, loading, error, selectedId, detail, detailLoading, detailError, load, search, inspect, close } = useIncidents()
-const { allowed: canRecover, target, pending, uncertain, error: actionError, form, formRef, start, close: closeRecovery, submit } = useIncidentRecovery(load)
+const { allowed: canRecover, target, pending, uncertain, error: actionError, form, formRef, start, close: closeRecovery, submit } = useIncidentRecovery(async saved => {
+  if (saved.action !== 'supplier_review') return load()
+  ElMessage.success('核查记录已追加，任务和账单未变更')
+  if (selectedId.value === saved.jobId) await inspect(saved.jobId)
+})
+function saveReview(instance) {
+  formRef.value = instance
+  return submit()
+}
+async function copySummary() {
+  const text = detail.value?.supplierSummary
+  if (!text || !canRecover.value) return
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制脱敏核查信息')
+  } catch {
+    ElMessage.warning('无法访问剪贴板，请展开核查信息手动复制')
+  }
+}
 const open = computed({ get: () => !!selectedId.value, set: value => { if (!value) close() } })
-const actionOpen = computed({ get: () => !!target.value, set: value => { if (!value) closeRecovery() } })
+const actionOpen = computed({ get: () => !!target.value && target.value.action !== 'supplier_review', set: value => { if (!value) closeRecovery() } })
 const states = { tracking_paused:'已暂停追踪', submission_unknown:'提交未知', blocked:'编排阻塞', upstream_unknown:'上游未知', upstream_failed:'上游失败', archive_failed:'归档失败', source_expired:'归档源过期', billing_disputed:'费用争议' }
 const actionLabels = { retry_archive: '重试归档', requery: '重新查询', close_tracking: '结束追踪并释放名额', confirm_not_accepted: '确认未受理' }
 </script>
@@ -43,6 +64,23 @@ const actionLabels = { retry_archive: '重试归档', requery: '重新查询', c
           <p>{{ detail.lastKnownFact }}</p><p>修订号：{{ detail.revision }} · 最近更新时间：{{ displayTime(detail.updateTime) }}（上海）</p>
           <p>归档：共 {{ detail.archiveSummary.total }} 项，已就绪 {{ detail.archiveSummary.ready }} 项，失败或过期 {{ detail.archiveSummary.failed }} 项，待处理 {{ detail.archiveSummary.pending }} 项。</p>
           <p>证据定位：{{ detail.evidenceRefs.join('、') || '暂无调用证据' }}</p>
+          <section v-if="canRecover && (detail.supplierSummary || detail.supplierReviews?.length)" class="supplier">
+            <header><strong>供应商核查</strong>
+              <div v-if="detail.supplierSummary">
+                <el-button @click="copySummary">复制核查信息</el-button>
+                <el-button type="primary" :disabled="pending || uncertain" @click="start(detail, 'supplier_review')">添加核查记录</el-button>
+              </div>
+            </header>
+            <details v-if="detail.supplierSummary"><summary>查看脱敏核查信息</summary><pre>{{ detail.supplierSummary }}</pre></details>
+            <p v-if="!detail.supplierReviews?.length">暂无核查记录。可复制上方信息向供应商查询，收到回复后再登记。</p>
+            <details v-for="(entry, index) in detail.supplierReviews" :key="entry.id" :open="index === 0">
+              <summary>{{ displayTime(entry.time) }} · {{ entry.operator }} · {{ acceptanceLabels[entry.review.acceptance] }} · {{ outcomeLabels[entry.review.outcome] }} · {{ chargeLabels[entry.review.charge] }}</summary>
+              <p>凭证 {{ entry.evidenceRef }} · 调用 #{{ entry.callId }} <span v-if="entry.review.supplierRequestId"> · 供应商请求号 {{ entry.review.supplierRequestId }}</span></p>
+              <p v-if="entry.review.amount">登记扣费 {{ entry.review.currency }} {{ entry.review.amount }} <span v-if="entry.review.refund"> · 退款 {{ entry.review.refund }}</span>（仅供核查）</p>
+              <p class="reply">{{ entry.reason }}</p>
+              <p v-if="index === 0">{{ reviewAdvice(entry.review) }}</p>
+            </details>
+          </section>
           <el-button v-if="canRecover && detail.allowedActions.includes('retry_archive')" :disabled="pending || uncertain" @click="start(detail)">重试归档</el-button>
           <el-button v-if="canRecover && detail.allowedActions.includes('requery')" :disabled="pending || uncertain" @click="start(detail, 'requery')">重新查询</el-button>
           <el-button v-if="canRecover && detail.allowedActions.includes('close_tracking')" :disabled="pending || uncertain" @click="start(detail, 'close_tracking')">结束追踪并释放名额</el-button>
@@ -50,6 +88,9 @@ const actionLabels = { retry_archive: '重试归档', requery: '重新查询', c
         </template>
       </div>
     </el-dialog>
+    <SupplierReviewDrawer v-if="target?.action === 'supplier_review'" :job-id="target.jobId" :form="form"
+      :pending="pending" :uncertain="uncertain" :error="actionError" @close="closeRecovery"
+      @save="saveReview" @change="values => Object.assign(form, values)" />
     <el-dialog v-model="actionOpen" :title="actionLabels[target?.action] || '异常处理'" width="min(620px, 92vw)" :close-on-click-modal="!pending && !uncertain" :close-on-press-escape="!pending && !uncertain" :show-close="!pending && !uncertain">
       <p v-if="target?.action === 'confirm_not_accepted'">必须引用同一提交的明确拒绝调用证据（provider-call:编号）。确认后结束本地任务，不覆盖原未知调用、不重新生成、不宣称免费或释放费用预占。</p>
       <p v-else-if="target?.action === 'close_tracking'">核实供应商任务已停止或未运行后，结束本地追踪并释放共享名额。此操作不会取消供应商任务，不修改原生成结果与费用，独立归档仍可继续。请填写核查依据。</p>
@@ -68,6 +109,12 @@ const actionLabels = { retry_archive: '重试归档', requery: '重新查询', c
   </div>
 </template>
 <style scoped>
+.supplier { padding:16px; margin:16px 0; border:1px solid var(--el-border-color); border-radius:8px; }
+.supplier header { flex-wrap:wrap; gap:10px; }
+.supplier details { margin-top:14px; overflow-wrap:anywhere; }
+.supplier summary { cursor:pointer; }
+.supplier pre,.reply { white-space:pre-wrap; line-height:1.6; user-select:text; }
+
 .incident-fact { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; white-space:normal; overflow-wrap:anywhere; line-height:1.5; }
 .actor-account { color:var(--el-text-color-secondary); font-size:12px; }
 .supplier-confirmation { height:auto; align-items:flex-start; }

@@ -5,6 +5,7 @@ import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_higgsfield.service.generation_duplicate_service import previous_unknown
 from module_higgsfield.dao.generation_accept_dao import GenerationAcceptDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
@@ -56,6 +57,9 @@ class GenerationAcceptService:
                 WorkspaceService.conflict('GENERATION_RECEIPT_INCONSISTENT', '受理回执缺少对应任务，请联系管理员核查')
             await ProductionPolicyService.admit(db, user.user.user_id, int(payload.project_id))
             prepared = await GenerationPreparationService.prepare(db, user, payload, currencies=currencies)
+            previous = await previous_unknown(db, user, payload, prepared)
+            if previous and previous != payload.confirmed_unknown_job_id:
+                WorkspaceService.conflict('GENERATION_DUPLICATE_UNKNOWN', '相同请求有新的未决任务，请重新检查并确认是否再次生成')
             now = prepared['acceptedAt']
             department = user.user.dept
             audit = WriteService.audit(user)

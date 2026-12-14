@@ -30,7 +30,9 @@ const imageSummary = computed(() => {
   if (!req?.url?.includes('/v1/content/models/image/') || !req.body) return ''
   const body = req.body
   return [body.images?.length ? `图片编辑 · ${body.images.length} 张参考图` : '文生图',
-    body.size, body.quality, body.output_format?.toUpperCase(), `生成 ${body.n ?? 1} 张`].filter(Boolean).join(' · ')
+    body.size, body.quality, body.output_format?.toUpperCase(),
+    ({ auto: '自动背景', opaque: '不透明背景', transparent: '透明背景' })[body.background],
+    `生成 ${body.n ?? 1} 张`].filter(Boolean).join(' · ')
 })
 const waiting = computed(() => !!testId.value && (!detail.value || String(detail.value.testState) === '0'))
 const waitingMessage = computed(() => {

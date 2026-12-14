@@ -86,6 +86,24 @@ class GenerationAcceptTests(unittest.IsolatedAsyncioTestCase):
                     missing_budget_policy='reject',
                 )
 
+    async def test_duplicate_unknown_needs_specific_confirmation(self):
+        self.prepared['inputSnapshot']['compiled']['promptParagraphs'] = [[{'type': 'text', 'text': '重复核查'}]]
+        first, _ = await self.accept(str(uuid4()))
+        job_id = first['data']['id']
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_creation_job SET orchestration_state='3' WHERE job_id=:job"),
+                             {'job': int(job_id)})
+            await db.commit()
+        self.payload = self.payload.model_copy(update={'folder_id': '99'})
+        with self.assertRaises(ServiceWarning) as caught:
+            await self.accept(str(uuid4()))
+        self.assertEqual(caught.exception.data['errorCode'], 'GENERATION_DUPLICATE_UNKNOWN')
+        self.payload = self.payload.model_copy(update={'confirmed_unknown_job_id': str(job_id)})
+        key = str(uuid4())
+        second, _ = await self.accept(key)
+        self.assertNotEqual(second['data']['id'], job_id)
+        self.assertTrue((await self.accept(key))[1])
+
     async def test_permanent_replay_without_estimate_reservation(self) -> None:
         key = str(uuid4())
         first = await self.accept(key)

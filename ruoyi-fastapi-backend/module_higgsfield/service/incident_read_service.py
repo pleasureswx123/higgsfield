@@ -4,6 +4,7 @@ from exceptions.exception import PermissionException, ServiceWarning
 from module_higgsfield.dao.incident_read_dao import IncidentReadDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.dao.job_lease_dao import JobLeaseDao
+from module_higgsfield.service.incident_supplier_service import IncidentSupplierService
 from module_higgsfield.service.incident_requery_service import IncidentRequeryService
 from module_higgsfield.service.incident_tracking_service import IncidentTrackingService
 from module_higgsfield.service.incident_rejection_service import IncidentRejectionService
@@ -56,6 +57,7 @@ class IncidentReadService:
             else:
                 if await IncidentReadDao.retryable_archive(db, row.job_id):
                     result['allowedActions'] = ['retry_archive']
+                await IncidentSupplierService.describe(db, row, result)
                 if IncidentRequeryService.eligible(row, await JobLeaseDao.now(db)):
                     result['allowedActions'].append('requery')
                 if IncidentTrackingService.eligible(row, await JobLeaseDao.now(db)):

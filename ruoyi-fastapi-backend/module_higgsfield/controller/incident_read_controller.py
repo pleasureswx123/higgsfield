@@ -7,6 +7,7 @@ from common.annotation.log_annotation import Log
 from common.enums import BusinessType
 from module_higgsfield.entity.vo.incident_action_vo import IncidentAction
 from module_higgsfield.service.generation_archive_retry_service import GenerationArchiveRetryService
+from module_higgsfield.service.incident_supplier_service import IncidentSupplierService
 from module_higgsfield.service.incident_requery_service import IncidentRequeryService
 from module_higgsfield.service.incident_tracking_service import IncidentTrackingService
 from module_higgsfield.service.incident_rejection_service import IncidentRejectionService
@@ -29,8 +30,10 @@ async def detail(request: Request, job_id: ProjectId, db: Db, user: User):
 
 
 @incident_read_controller.post('/{job_id}/actions', summary='重新调度状态核查或归档，不重新生成')
-@Log(title='异常任务恢复', business_type=BusinessType.UPDATE)
+@Log(title='异常任务恢复', business_type=BusinessType.UPDATE, request_log_mode='none')
 async def action(request: Request, job_id: ProjectId, payload: IncidentAction, key: Key, db: Db, user: User):
+    if payload.action == 'supplier_review':
+        return mutation_response(await IncidentSupplierService.record(db, user, job_id, payload, key))
     if payload.action == 'confirm_not_accepted':
         return mutation_response(await IncidentRejectionService.confirm(db, user, job_id, payload, key))
     if payload.action == 'close_tracking':

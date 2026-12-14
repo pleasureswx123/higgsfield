@@ -8,7 +8,9 @@ export function useIncidentRecovery(onSaved) {
   const allowed = computed(() => !!user.token && (user.permissions.includes('*:*:*') ||
     (user.permissions.includes('operations:read') && user.permissions.includes('operations:recover'))))
   const target = ref(), pending = ref(false), uncertain = ref(false), error = ref(''), formRef = ref()
-  const form = reactive({ reason: '', evidenceRef: '', acknowledgeSupplierStopped: false })
+  const initialReview = () => ({ acceptance: 'unknown', outcome: 'unknown', charge: 'unknown', currency: 'USD',
+    amount: '', refund: '', supplierRequestId: '' })
+  const form = reactive({ review: initialReview(), reason: '', evidenceRef: '', acknowledgeSupplierStopped: false })
   let epoch = 0, attempt, controller
   function reset() {
     controller?.abort()
@@ -17,10 +19,11 @@ export function useIncidentRecovery(onSaved) {
     pending.value = false
     uncertain.value = false
     error.value = ''
+    form.review = initialReview()
     form.reason = ''; form.evidenceRef = ''; form.acknowledgeSupplierStopped = false; attempt = undefined
   }
   function start(detail, action = 'retry_archive') {
-    if (!['retry_archive', 'requery', 'close_tracking', 'confirm_not_accepted'].includes(action) || pending.value || uncertain.value || !allowed.value || !detail?.allowedActions?.includes(action)) return
+    if (!['retry_archive', 'requery', 'close_tracking', 'confirm_not_accepted', 'supplier_review'].includes(action) || pending.value || uncertain.value || !allowed.value || !detail?.allowedActions?.includes(action)) return
     reset()
     target.value = { jobId: detail.jobId, revision: detail.revision, action }
   }
@@ -35,6 +38,14 @@ export function useIncidentRecovery(onSaved) {
         if (!(await formRef.value?.validate().catch(() => false))) return
         if (current !== epoch || !allowed.value) return
         const data = { revision: target.value.revision, action: target.value.action, reason: form.reason.trim() }
+        if (data.action === 'supplier_review') {
+          if (!form.evidenceRef.trim()) throw new Error('请填写工单号或凭证编号')
+          const { acceptance, outcome, charge, currency, amount, refund, supplierRequestId } = form.review
+          data.review = { acceptance, outcome, charge, currency }
+          if (supplierRequestId.trim()) data.review.supplierRequestId = supplierRequestId.trim()
+          if (['charged', 'refunding', 'refunded'].includes(charge)) data.review.amount = amount.trim()
+          if (charge === 'refunded') data.review.refund = refund.trim()
+        }
         if (data.action === 'close_tracking') {
           if (!form.acknowledgeSupplierStopped) throw new Error('请先核实供应商任务已停止或未运行')
           data.acknowledgeSupplierStopped = true
@@ -51,7 +62,11 @@ export function useIncidentRecovery(onSaved) {
       uncertain.value = true
       controller = new AbortController()
       await recoverIncident(attempt.jobId, attempt.data, attempt.key, controller.signal)
-      if (current === epoch && allowed.value) { reset(); await onSaved() }
+      if (current === epoch && allowed.value) {
+        const saved = target.value
+        reset()
+        await onSaved(saved)
+      }
     } catch (cause) {
       if (current === epoch) {
         const code = cause?.response?.status ?? cause?.code

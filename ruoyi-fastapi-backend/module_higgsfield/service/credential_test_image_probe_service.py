@@ -33,6 +33,8 @@ class CredentialTestImageProbeService:
                 choice = ImageTestOptions.model_validate(options)
                 editing = choice.operation == 'edit'
                 prompt = '将参考图里的蓝色方块改为红色，保留白色背景和构图。' if editing else '白色摄影棚中的蓝色立方体，侧面柔光。'
+                if choice.background == 'transparent':
+                    prompt = '将蓝色方块改为红色，保留构图，去掉白底，背景透明。' if editing else '蓝色立方体，侧面柔光，背景透明。'
                 prompt = choice.prompt.strip() or prompt
                 params = choice.parameters()
                 media, urls = [], {}

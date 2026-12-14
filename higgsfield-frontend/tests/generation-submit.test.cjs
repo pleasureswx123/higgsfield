@@ -281,7 +281,11 @@ test('相同图片任务未决时先停在预检，明确选择新建才提交',
   await run
   assert.equal(h.calls.length, 1)
   assert.equal(h.state.quote.value.unresolvedJobId, '30')
-  const sending = h.state.submit()
+  await h.state.submit()
+  await h.state.submit('29')
+  assert.equal(h.calls.length, 1)
+  const sending = h.state.submit('30')
+  assert.equal(h.calls[1].args[0].confirmedUnknownJobId, '30')
   assert.equal(h.calls[1].type, 'submit')
   h.calls[1].resolve({ data: { id: '31' } })
   await sending
@@ -328,6 +332,59 @@ test('自动检查期间输入变化不会提交旧请求', async () => {
   assert.equal(h.calls.length, 1)
   assert.equal(h.state.generating.value, false)
   h.cleanup()
+})
+
+test('样片成片报价绑定原版本，切换清晰度及素材后重算，旧目录迟到不能覆盖', async () => {
+  const pending = []
+  function load(path, imports) {
+    const source = readFileSync(require('node:path').join(__dirname, '../src/' + path + '.ts'), 'utf8')
+    const exports = {}
+    runInNewContext(ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText, { exports, require: name => imports[name], AbortController })
+    return exports
+  }
+  const { useSampleEstimate } = load('composables/useSampleEstimate', {
+    vue,
+    '@/api/creation': { getModelCatalog: () => new Promise(resolve => pending.push(resolve)) },
+    '@/utils/seedanceEstimate': load('utils/seedanceEstimate', { './seedanceVideoSize': load('utils/seedanceVideoSize') }),
+  })
+  const rate = (resolution, has_video_input, unitPrice) => ({
+    dimensions: { resolution, has_video_input }, platformRate: { unitPrice, unitQuantity: 1000000, currency: 'USD' },
+  })
+  const sample = vue.reactive({ id: '37', projectId: '34', model: { versionId: '5' },
+    sampleEstimate: { ratio: '16:9', duration: 5, references: [] } })
+  const resolution = vue.ref('1080p')
+  const enabled = vue.ref(true)
+  const scope = vue.effectScope()
+  try {
+    const { quote } = scope.run(() => useSampleEstimate(() => sample, () => resolution.value, () => enabled.value))
+    const nova = { versionId: '5', supportsVideoSample: true, availableVariants: [
+      rate('1080p', false, 11.51), rate('4k', false, 4.64), rate('4k', true, 2.85),
+    ] }
+    pending.shift()({ rows: [{ ...nova, versionId: '6', availableVariants: [] }, nova], total: 2 })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(quote.value.label, '预计 US$2.82')
+    resolution.value = '4k'
+    assert.equal(quote.value.label, '预计 US$4.55')
+    sample.sampleEstimate.references.push({ role: 'reference_video' })
+    assert.match(quote.value.label, /时长未知/)
+    sample.sampleEstimate.references[0].seconds = '5'
+    assert.equal(quote.value.label, '预计 US$5.54')
+    assert.match(quote.value.steps.join(' '), /1,944,000.*5\.54 USD/)
+    sample.model.versionId = '6'
+    await vue.nextTick()
+    sample.model.versionId = '7'
+    await vue.nextTick()
+    pending.pop()({ rows: [], total: 0 })
+    pending.pop()({ rows: [{ ...nova, versionId: '7' }], total: 1 })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.match(quote.value.label, /暂无报价/)
+    enabled.value = false
+    await vue.nextTick()
+    assert.equal(quote.value.label, '')
+    assert.equal(pending.length, 0)
+  } finally { scope.stop() }
 })
 
 test('样片预览选择 1080p、4K 分别提交同一样片，再次查看打开已有任务', async () => {

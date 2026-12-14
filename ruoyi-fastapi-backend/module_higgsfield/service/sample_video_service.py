@@ -13,6 +13,24 @@ from module_higgsfield.service.videoplus_response_service import HTTP_SUCCESS_ST
 
 class SampleVideoService:
     @staticmethod
+    async def estimate_inputs(db, job):
+        """自动画幅及时长优先取样片成功回执，输入视频沿用提交时固定的素材版本。"""
+        snapshot = job.input_snapshot or {}
+        params = snapshot.get('parameters') or {}
+        actual = await ProviderCallDao.sample_parameters(db, job.job_id) or {}
+        media = (snapshot.get('compiled') or {}).get('media')
+        if not isinstance(media, list):
+            return None
+        return {
+            'ratio': actual.get('ratio') or params.get('ratio'),
+            'duration': actual.get('duration') or params.get('duration'),
+            'references': [
+                {'role': item.get('mediaRole'), 'seconds': item.get('seconds')}
+                for item in media
+            ],
+        }
+
+    @staticmethod
     def reference(body, fallback_time, *, expected_task_id=None):
         if not isinstance(body, dict):
             return None

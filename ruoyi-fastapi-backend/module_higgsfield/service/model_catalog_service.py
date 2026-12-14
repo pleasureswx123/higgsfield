@@ -7,6 +7,7 @@ from exceptions.exception import ServiceWarning
 from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
 from module_higgsfield.service.generation_policy_service import GenerationPolicyService
+from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.gateway_image_test import BASE
 from module_higgsfield.service.video_reference_padding import SEEDANCE_25, reference_mode_policy
@@ -56,9 +57,21 @@ class ModelCatalogService:
         native_connections = await ModelCatalogDao.sample_connections(db, {
             model.connection_id for model, version in rows if version.gateway_alias in preview_models
         }, BASE)
+        rate_versions = {version.model_version_id for model, version in rows
+                         if version.gateway_alias in preview_models and model.connection_id in native_connections}
+        rates = await ModelCatalogDao.generation_platform_rates(db, rate_versions)
+        for items in grouped.values():
+            for item in items:
+                rate = rates.get(int(item['id']))
+                if rate is not None:
+                    item.update(rate)
         values = []
         for model, version in rows:
             config = cls.capability(version)
+            public = ModelCapabilityService.effective_config(version.gateway_alias, {
+                'parametersSchema': config.parameters_schema.model_dump(by_alias=True),
+                'defaultParameters': config.default_parameters,
+            })
             values.append(
                 {
                     'id': str(model.model_id),
@@ -66,9 +79,8 @@ class ModelCatalogService:
                     'displayName': model.display_name,
                     'kind': model.kind,
                     'menuMeta': config.presentation.model_dump(by_alias=True),
-                    'parametersSchema': config.parameters_schema.model_dump(by_alias=True),
+                    **public,
                     'referenceRules': config.reference_rules.model_dump(by_alias=True),
-                    'defaultParameters': config.default_parameters,
                     'gptImageEdit': model.kind == 'image' and version.gateway_alias == 'mm-imagen2',
                     'supportsVideoSample': version.gateway_alias in SEEDANCE_25 and model.connection_id in native_connections,
                     'requestPreview': {

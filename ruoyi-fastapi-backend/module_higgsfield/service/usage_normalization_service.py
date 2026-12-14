@@ -40,7 +40,12 @@ class UsageNormalizationService:
                 issues.append(source.upper() + '_MISSING_OR_INVALID')
         payload = dict(source_path='task.usage', parser_version='videoplus-h3-usage-v1', raw_usage=evidence,
                        completeness='available' if len(result) == 2 else 'partial' if result else 'unknown', **result)
-        return UsageFact(**payload, issues=issues, payload_hash=hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest())
+        # 分项只用于核对，保持原计费去重键，避免同一总用量因补充分项而重复登记。
+        payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+        for field in ('input_seconds', 'output_seconds'):
+            if field in values:
+                evidence[field] = cls._safe_value(values[field])
+        return UsageFact(**payload, issues=issues, payload_hash=payload_hash)
 
     @staticmethod
     def _safe_value(value: object) -> object:
@@ -90,12 +95,31 @@ class UsageNormalizationService:
 
     @classmethod
     def image(cls, inner_usage: object) -> UsageFact:
-        return cls._normalize(
+        fact = cls._normalize(
             inner_usage,
             {'input_tokens': 'input_tokens', 'output_tokens': 'output_tokens'},
             path='choices[0].message.content.usage',
             parser='videoplus-image-usage-v1',
         )
+        if not isinstance(inner_usage, dict):
+            return fact
+
+        # 附加计数仅用于核对，沿用原计费字段生成的去重摘要和完整性状态。
+        evidence = dict(fact.raw_usage)
+        if 'total_tokens' in inner_usage:
+            evidence['total_tokens'] = cls._safe_value(inner_usage['total_tokens'])
+        inputs = inner_usage.get('input_tokens_details')
+        if isinstance(inputs, dict) and 'cached_tokens' in inputs:
+            evidence['input_tokens_details'] = {
+                **evidence['input_tokens_details'],
+                'cached_tokens': cls._safe_value(inputs['cached_tokens']),
+            }
+        outputs = inner_usage.get('output_tokens_details')
+        if isinstance(outputs, dict):
+            counts = {key: cls._safe_value(outputs[key]) for key in ('text_tokens', 'image_tokens') if key in outputs}
+            if counts:
+                evidence['output_tokens_details'] = counts
+        return fact.model_copy(update={'raw_usage': evidence})
 
     @classmethod
     def video(cls, task_usage: object, *, native=False) -> UsageFact:

@@ -5,8 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceWarning
 from module_admin.entity.vo.user_vo import CurrentUserModel
-from module_higgsfield.dao.generation_accept_dao import GenerationAcceptDao
-from module_higgsfield.service.write_service import WriteService
+from module_higgsfield.service.generation_duplicate_service import previous_unknown
 from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
 from module_higgsfield.entity.vo.generation_policy_vo import GenerationPolicy
 from module_higgsfield.service.estimate_token_service import EstimateTokenService
@@ -34,12 +33,9 @@ class GenerationValidationService:
                 'normalizedParameters': prepared['inputSnapshot']['parameters'],
                 'estimateVisibility': 'hidden',
             }
-            if payload.kind == 'image':
-                previous = await GenerationAcceptDao.unresolved_image(
-                    db, user.user.user_id, int(payload.project_id), WriteService.digest(payload.model_dump(by_alias=True))
-                )
-                if previous is not None:
-                    result['unresolvedJobId'] = str(previous)
+            previous = await previous_unknown(db, user, payload, prepared)
+            if previous:
+                result['unresolvedJobId'] = previous
             return result
         except ServiceWarning as error:
             return {

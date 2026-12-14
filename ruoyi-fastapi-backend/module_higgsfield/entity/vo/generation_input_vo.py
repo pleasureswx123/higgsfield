@@ -29,6 +29,7 @@ class GenerationInput(ReferenceInput):
     video_stage: Literal['sample', 'final'] | None = None
     source_job_id: BigId | None = None
     target_element_id: BigId | None = None
+    confirmed_unknown_job_id: BigId | None = None
     estimate_token: str | None = Field(default=None, min_length=1, max_length=4096)
 
     @model_validator(mode='after')
@@ -52,6 +53,9 @@ class GenerationInput(ReferenceInput):
     def serialize_request(self, handler):
         # 新增可选上下文不能改变未使用此能力的历史幂等/估价签名。
         data = handler(self)
+        if self.confirmed_unknown_job_id is None:
+            data.pop('confirmedUnknownJobId', None)
+            data.pop('confirmed_unknown_job_id', None)
         if self.video_stage is None:
             data.pop('videoStage', None)
             data.pop('video_stage', None)

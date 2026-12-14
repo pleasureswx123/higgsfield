@@ -3,7 +3,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import useUserStore from '@/store/modules/user'
 import * as api from '@/api/studio/modelSetup'
 import { modelPriceSources } from '@/utils/modelPriceSources'
-import { mmImagen2Capabilities } from '@/utils/mmImagen2'
+import { mmImagen2Capabilities, transparentImageDraft } from '@/utils/mmImagen2'
 import { gatewayH3Pricing, findVideoModel, sdCapabilities, sdPriceItems, editedVideoItems, gatewayVideoPrices, supportsGatewayModel } from '@/utils/videoModels'
 import { setupRows, imageCatalogPrices, setupPriceItems, sameSetupPrice, activeSetupPrice, activeSetupActivation, appendSetupRoute } from '@/utils/modelSetup'
 
@@ -235,9 +235,31 @@ export function useModelSetup(options = {}) {
       }
     }
   }
+  const createBackgroundDraft = () => run(async () => {
+    const current = modelVersion.value
+    if (current?.status !== 'published' || current.id !== selection.version || isVideo.value ||
+        connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') !== 'https://mode-gw.videoplus.cc/gw') return
+    const modelId = current.modelId
+    const draft = await write(`创建透明背景草稿 ${current.id}`,
+      (data, key) => api.createModelVersion(modelId, data, key), transparentImageDraft(current))
+    modelVersions.value.push(draft)
+    selection.version = draft.id
+    modelVersion.value = draft
+    resetVersionState()
+  })
+  function resetVersionState() {
+    stopPoll()
+    test.value = variant.value = undefined
+    priceReady.value = priceSaved.value = platformEnabled.value = false
+    form.extendImageCapabilities = false
+    delete form.imageTest.background
+  }
   const changePriceVersion = () => run(async () => {
+    resetVersionState()
+    modelVersion.value = undefined
     editorModel = null
     await loadPriceEditor()
+    if (modelVersion.value) await loadTests()
     editorModel = model.value.id
   })
   async function saveConnection(createMissing = true) {
@@ -320,6 +342,7 @@ export function useModelSetup(options = {}) {
       fields.n = { ...fields.n, maximum: form.imageMax }
       fields.custom_size ??= preset.custom_size
       fields.background ??= preset.background
+      capabilities.defaultParameters.background ??= 'auto'
       if (!fields.aspect_ratio.enum.includes('Custom')) fields.aspect_ratio.enum.push('Custom')
       capabilities.defaultParameters.n = Math.min(capabilities.defaultParameters.n ?? 1, form.imageMax)
       modelVersion.value = await write(`保存图片参数 ${current.id} ${current.revision} ${form.imageMax}`,
@@ -494,5 +517,5 @@ export function useModelSetup(options = {}) {
   }, { flush: 'sync' })
   return { step, pending, error, progress, uncertain, loaded, connectionSaved, missing, connections, accounts, credentials, sources, centers,
     modelVersions, platformEnabled, selection, form, connection, account, credentialVersion,
-    modelVersion, modelName, isVideo, videoPreset, test, enabled, priceReady, priceSaved, changePriceVersion, next, back, retry, startTest, retest, refreshTest, changeConnection, changeAccount }
+    modelVersion, modelName, isVideo, videoPreset, test, enabled, priceReady, priceSaved, createBackgroundDraft, changePriceVersion, next, back, retry, startTest, retest, refreshTest, changeConnection, changeAccount }
 }

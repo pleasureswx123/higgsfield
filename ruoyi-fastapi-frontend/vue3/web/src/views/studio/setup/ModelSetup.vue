@@ -26,6 +26,14 @@ const testText = computed(() => test.value?.state === 'passed' ? '测试通过' 
   test.value?.state === 'pending' ? (test.value.progress?.stage === 'archiving' || test.value.progress?.stage === 'archive_retry' ? '视频已生成，正在保存结果' : '正在执行生成测试，请等待结果') : test.value?.result?.issue === 'QUEUE_BLOCKED' ? '测试未发送，请查看占位记录' :
   test.value?.result?.issue === 'QUEUE_CANCELLED' ? '排队测试已撤回' : test.value ? '测试未通过，需要核查' : '尚未测试')
 const nativeGateway = computed(() => connection.value?.currentVersion?.baseUrl?.replace(/\/+$/, '') === 'https://mode-gw.videoplus.cc/gw')
+const backgroundOptions = computed(() => modelVersion.value?.capabilities?.parametersSchema?.properties?.background?.enum)
+const backgroundDraft = computed(() => modelVersions.value.find(row => row.status === 'draft' &&
+  row.capabilities?.parametersSchema?.properties?.background?.enum?.includes('transparent')))
+watch(backgroundOptions, options => {
+  if (!options?.length) delete form.imageTest.background
+  else if (!options.includes(form.imageTest.background))
+    form.imageTest.background = modelVersion.value.capabilities.defaultParameters.background ?? options[0]
+}, { immediate: true })
 const imagePriceRows = computed(() => {
   const split = form.imageInputPrice !== null
   const rows = [{ label: split ? '文本输入' : '输入', price: form.inputPrice }]
@@ -131,7 +139,7 @@ const confirmRetest = () => prepareTest(true)
           <div class="setup-model"><strong>{{ modelName === 'mm-h3' ? videoPreset.name : modelName }}</strong><span>{{ modelName === 'mm-h3' ? '文生视频 · 首尾帧生视频 · 参考生成' : nativeGateway && isVideo ? (videoPreset.market === 'nova' ? 'M-Seedance 国内站 · 视频生成' : 'M-Seedance 国际站 · 视频生成') : isVideo ? '视频生成 · 支持普通参考图、虚拟人物与参考视频' : '图片生成与编辑 · 底层 gpt-image-2' }}</span></div>
           <p v-if="!modelVersions.length" class="setup-note">确认价格后自动保存模型参数配置，无需填写版本号。</p>
           <el-form-item v-else label="模型能力版本">
-            <el-select v-model="selection.version" @change="changePriceVersion" placeholder="选择现有版本">
+            <el-select v-model="selection.version" :disabled="pending || uncertain" @change="changePriceVersion" placeholder="选择现有版本">
               <el-option v-for="row in modelVersions" :key="row.id" :value="row.id" :label="`第 ${row.versionNo} 版 · ${row.region} · ${row.status === 'published' ? '已发布' : row.status === 'verified' ? '已验证' : '待验证'}`" />
             </el-select>
           </el-form-item>
@@ -141,6 +149,18 @@ const confirmRetest = () => prepareTest(true)
             最多使用 {{ modelVersion.capabilities.referenceRules.maxTotal }} 张参考图。
             输出格式：{{ modelVersion.capabilities.parametersSchema.properties.output_format?.enum?.join(' / ') || '默认' }}。
           </p>
+          <template v-if="nativeGateway && modelName === 'mm-imagen2' && modelVersion">
+            <p v-if="backgroundOptions?.includes('transparent')" class="setup-hint">
+              支持透明背景（PNG、WebP）。{{ modelVersion.status === 'published' ? '制作端可在「输出设置」中选择背景。' : '测试通过并启用后，制作端可在「输出设置」中选择背景。' }}
+            </p>
+            <template v-else-if="!backgroundOptions && modelVersion.status === 'published'">
+              <p v-if="backgroundDraft" class="setup-hint">已有透明背景草稿，请选择第 {{ backgroundDraft.versionNo }} 版继续配置。</p>
+              <div v-else>
+                <el-button :disabled="pending || uncertain" @click="state.createBackgroundDraft">创建透明背景草稿</el-button>
+                <p class="setup-hint">沿用当前版本的尺寸、张数和参考图限制。创建草稿不会发起生成，原版本继续可用。</p>
+              </div>
+            </template>
+          </template>
           <ModelMaterialLimits :model="modelName" />
           <template v-if="nativeGateway && !isVideo && modelVersion?.status === 'draft'">
             <el-checkbox v-model="form.extendImageCapabilities">为当前草稿配置自定义尺寸、背景和生成张数</el-checkbox>
@@ -221,6 +241,9 @@ const confirmRetest = () => prepareTest(true)
                       <el-option v-for="v in modelVersion.capabilities.parametersSchema.properties.background.enum" :key="v" :value="v" :label="({auto:'自动', opaque:'不透明', transparent:'透明'})[v]" :disabled="v === 'transparent' && form.imageTest.format === 'jpeg'" />
                     </el-select>
                   </el-form-item>
+                  <p v-if="backgroundOptions?.includes('transparent')" class="setup-hint image-test-wide">
+                    {{ form.imageTest.format === 'jpeg' ? '如需透明背景，请先选择 PNG 或 WebP。' : form.imageTest.background === 'transparent' ? '透明背景不支持 JPEG。请在测试后检查原图是否有透明区域。' : '透明背景支持 PNG 和 WebP。' }}
+                  </p>
                   <el-form-item v-if="['webp','jpeg'].includes(form.imageTest.format)" label="压缩质量"><el-input-number v-model="form.imageTest.compression" :disabled="pending || uncertain || test?.state === 'pending'" :min="0" :max="100" /></el-form-item>
                 </div>
               </el-collapse-item>

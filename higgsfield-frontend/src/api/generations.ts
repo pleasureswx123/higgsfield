@@ -20,6 +20,7 @@ export const retryGenerationArchive = (
   })
 
 export interface GenerationSubmission {
+  confirmedUnknownJobId?: string
   videoStage?: 'sample' | 'final'
   projectId: string
   kind: 'image' | 'video'
@@ -139,6 +140,11 @@ export const updateOutputStatus = (
   headers: { 'Idempotency-Key': key },
 })
 export interface SampleFinalSource {
+  sampleEstimate?: {
+    ratio: string | null
+    duration: number | null
+    references: { role: string; seconds?: string | number | null }[]
+  } | null
   id: string
   projectId: string
   model: { versionId: string }
@@ -146,6 +152,7 @@ export interface SampleFinalSource {
   sampleFinals?: { id: string; resolution: string; failed: boolean; inProgress?: boolean; assetVersionId?: string | null }[]
 }
 export interface GenerationSnapshot extends GenerationSummary {
+  sampleEstimate?: SampleFinalSource['sampleEstimate']
   sampleExpiresAt?: SampleFinalSource['sampleExpiresAt']
   sampleFinals?: SampleFinalSource['sampleFinals']
   execution?: {
@@ -184,6 +191,12 @@ export interface GenerationSnapshot extends GenerationSummary {
   billingVisibility: 'unavailable' | 'hidden' | 'visible'
   billing?: {
     platform: { amount: string | null; currency: string; state: GenerationSummary['billingState'] }
+    resolution: string | null
+    requestedSeconds: number | null
+    hasReferenceVideo: boolean | null
+    totalTokens: string | null
+    adjustment: string
+    lines: { id: string; itemCode: string; quantity: string; unitQuantity: string; unitPrice: string; amount: string }[]
     usage: {
       subjects: {
         subjectId: string

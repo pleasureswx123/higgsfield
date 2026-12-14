@@ -37,6 +37,15 @@ export interface ModelCapability {
   inputMethod?: 'free' | 'frames' | 'edit' | 'extend'
   referenceSeconds?: Record<string, number>
   gptImageEdit?: boolean
+  availableVariants?: {
+    dimensions: { resolution?: string; has_video_input?: boolean }
+    imageTokenPrice?: { currency: string; perToken: Record<'text_input' | 'image_input' | 'output', string> }
+    mediaPrice?: {
+      currency: string
+      items: { code: 'output_seconds' | 'input_images'; unit: string; unitPrice: string; unitQuantity: string; start: string; end: string | null }[]
+    }
+    platformRate?: { currency: string; unitPrice: string; unitQuantity: string }
+  }[]
   supportsVideoSample?: boolean
   videoReferenceMode?: { maxReferenceImages: number | null; maxReferenceVideos?: number; adaptiveFrameRatio: boolean } | null
   id: string

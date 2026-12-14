@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import type { GenerationSnapshot } from '@/api/generations'
-import { formatBillingDecimal } from '@/utils/billing'
+import { formatBillingDecimal, formatBudgetDecimal } from '@/utils/billing'
 
 defineProps<{ detail: GenerationSnapshot }>()
+const items: Record<string, [string, string]> = {
+  input: ['输入 Token', 'Token'], output: ['输出 Token', 'Token'], video_tokens: ['视频 Token', 'Token'],
+  text_input: ['文本输入', 'Token'], image_input: ['图片输入', 'Token'],
+  output_seconds: ['计费时长', '秒'], reference_seconds: ['参考时长', '秒'], input_images: ['计费图片', '张'],
+}
 const states = { pending: '待确认', calculated: '已计算', confirmed: '已确认', disputed: '有争议' }
 const completeness = {
   unknown: '用量待确认',
@@ -27,6 +32,24 @@ const completeness = {
         <span class="muted"> · {{ states[detail.billing.platform.state] }}</span>
       </p>
       <p class="muted">{{ completeness[detail.usageState] }}</p>
+      <dl>
+        <div><dt>生成模型</dt><dd>{{ detail.model.displayName }}</dd></div>
+        <div v-if="detail.kind !== 'chat'"><dt>请求分辨率</dt><dd>{{ detail.billing.resolution || '未记录' }}</dd></div>
+        <div v-if="detail.kind === 'video'"><dt>参考视频</dt><dd>{{ detail.billing.hasReferenceVideo == null ? '未记录' : detail.billing.hasReferenceVideo ? '有' : '无' }}</dd></div>
+        <div v-if="detail.kind === 'video' && detail.billing.requestedSeconds != null"><dt>请求时长</dt><dd>{{ detail.billing.requestedSeconds === -1 ? '自动' : detail.billing.requestedSeconds + ' 秒' }}</dd></div>
+        <div><dt>总 Token</dt><dd>{{ detail.billing.totalTokens ?? '暂无完整 Token 记录' }}</dd></div>
+      </dl>
+      <h4>费用计算</h4>
+      <p v-if="!detail.billing.lines.length" class="muted">尚无已入账的计费分项。</p>
+      <dl v-else>
+        <div v-for="line in detail.billing.lines" :key="line.id">
+          <dt>{{ items[line.itemCode]?.[0] || '计费分项' }}</dt>
+          <dd>{{ formatBillingDecimal(line.quantity) }} {{ items[line.itemCode]?.[1] }}
+            × {{ formatBillingDecimal(line.unitPrice) }} {{ detail.billing.platform.currency }} / {{ formatBillingDecimal(line.unitQuantity) }} {{ items[line.itemCode]?.[1] }}
+            = {{ formatBillingDecimal(line.amount) }} {{ detail.billing.platform.currency }}</dd>
+        </div>
+        <div v-if="formatBudgetDecimal(detail.billing.adjustment) !== '0'"><dt>费用调整</dt><dd>{{ formatBudgetDecimal(detail.billing.adjustment) }} {{ detail.billing.platform.currency }}</dd></div>
+      </dl>
       <dl v-for="subject in detail.billing.usage.subjects" :key="subject.subjectId">
         <div>
           <dt>计费对象</dt>
@@ -49,7 +72,7 @@ const completeness = {
           <dd>{{ subject.imageCount }}</dd>
         </div>
         <div v-if="subject.outputSeconds !== null">
-          <dt>输出时长</dt>
+          <dt>计费用量时长</dt>
           <dd>{{ formatBillingDecimal(subject.outputSeconds) }} 秒</dd>
         </div>
         <div v-if="subject.referenceSeconds !== null">

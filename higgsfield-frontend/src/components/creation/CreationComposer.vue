@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   saving?: boolean
   checking?: boolean
   jobBusy?: boolean
+  estimateDetail?: string
+  estimatedCost?: string
   jobLabel?: string
   jobSpinning?: boolean
   activeTask?: boolean
@@ -144,7 +146,8 @@ function seedanceName(model: ModelCapability) {
   return alias ? seedanceNames[alias] : undefined
 }
 function modelTitle(model: ModelCapability) {
-  if (model.kind === 'image' && model.menuMeta.family === 'gpt-image-2') return 'GPT Image 2'
+  if (model.kind === 'image' && model.menuMeta.family === 'gpt-image-2')
+    return model.parametersSchema.properties.background?.enum?.includes('transparent') ? 'GPT Image 2 · 支持透明背景' : 'GPT Image 2'
   return seedanceName(model) || model.displayName
 }
 const modelOptions = computed(() => {
@@ -484,7 +487,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
             </div>
           </StudioPopover>
           <StudioPopover v-if="advancedImageFields.length" placement="top" :width="264" :show-arrow="false" popper-class="creation-control-popover" :visible="menu === 'image-settings'" @update:visible="menu = $event ? 'image-settings' : ''">
-            <template #reference><button type="button" class="composer-tool" :disabled="disabled">输出设置</button></template>
+            <template #reference><button type="button" class="composer-tool" :disabled="disabled">输出设置{{ valueOf('background') === 'transparent' ? ' · 透明背景' : '' }}</button></template>
             <div class="image-settings image-output-settings">
               <div v-for="[name, rule] in advancedImageFields" :key="name" role="group" :aria-label="labels[name]">
                 <span class="parameter-label">{{ labels[name] }}</span>
@@ -495,7 +498,10 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
                     {{ imageOption(name, option) }}
                   </button>
                 </div>
-                <div v-else-if="name === 'output_compression'" class="duration-control">
+                <small v-if="name === 'background' && rule.enum?.includes('transparent')" class="background-hint">
+                  {{ valueOf('output_format') === 'jpeg' ? '如需透明背景，请先切换到 PNG 或 WebP。' : '透明背景仅支持 PNG 和 WebP。' }}
+                </small>
+                <div v-if="name === 'output_compression' && !rule.enum" class="duration-control">
                   <output>{{ valueOf(name) ?? 100 }}%</output>
                   <input type="range" :aria-label="labels[name]" :aria-valuetext="`${valueOf(name) ?? 100}%`"
                     :min="rule.minimum ?? 0" :max="rule.maximum ?? 100" step="1"
@@ -515,9 +521,12 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         <button v-if="needsSourceVideo && !jobBusy && !checking && !activeTask" type="button" class="composer-generate" :disabled="disabled || saving" @click="emit('sourceVideo', $event.currentTarget as HTMLElement)">
           <strong>{{ creationMethod === 'extend' ? '选择待延长视频' : '选择待编辑视频' }}</strong>
         </button>
-        <button v-else type="button" class="composer-generate" :title="generationBlock || (activeTask ? '本次内容已提交，请修改创作内容后再生成' : undefined)" :aria-busy="checking || jobBusy || checkingReferences" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
+        <div v-else class="generate-surface">
+        <button type="button" class="composer-generate" :title="generationBlock || (activeTask ? '本次内容已提交，请修改创作内容后再生成' : estimateDetail)" :aria-busy="checking || jobBusy || checkingReferences" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
           <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : checkingReferences ? '检查素材…' : needsEditInstructions ? '填写修改说明' : generationLabel }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
         </button>
+          <span v-if="estimatedCost && !projectRequired && !checking && !jobBusy && !activeTask" class="composer-estimate" aria-live="polite">{{ estimatedCost }} <slot name="estimate-info" /></span>
+        </div>
       </div>
       </div>
       <div v-if="sizeIssue" class="composer-size-error" role="alert">
@@ -573,6 +582,11 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
 .composer-video-reference { display:flex; flex-direction:column; justify-content:space-between; align-items:flex-start; flex:0 0 78px; height:90px; padding:10px; border:1px solid var(--border); border-radius:12px; color:var(--foreground); background:linear-gradient(var(--surface),var(--surface-hover)); cursor:pointer; font-size:12px; font-weight:650; }
 @media(max-width:650px) { .composer-video-reference { flex-basis:52px; padding:7px; font-size:10px; } }
 .composer-generate { display:grid; align-content:center; justify-items:center; gap:4px; width:100%; flex:1 0 auto; min-height:44px; border:0; border-radius:13px; background:var(--primary); color:var(--primary-foreground); box-shadow:0 3px 0 color-mix(in srgb,var(--primary) 65%,black); font-size:12px; cursor:pointer; }
+.generate-surface { position:relative; display:grid; flex:1; align-content:center; justify-items:center; gap:2px; border-radius:13px; background:var(--primary); color:var(--primary-foreground); box-shadow:0 3px 0 color-mix(in srgb,var(--primary) 65%,black); }
+.generate-surface .composer-generate { min-height:0; box-shadow:none; background:transparent; }
+.generate-surface .composer-generate::after { content:""; position:absolute; inset:0; border-radius:13px; }
+.composer-estimate { display:flex; align-items:center; justify-content:center; font-size:11px; gap:2px; pointer-events:none; }
+.composer-submit:has(.composer-estimate) { flex-basis:168px; }
 .composer-generate strong { display:flex; align-items:center; gap:6px; font-weight:700; }
 .composer-generate .generate-spinner { width:12px; height:12px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:generate-spin .7s linear infinite; }
 .composer-generate[aria-busy="true"] { cursor:wait; }
@@ -662,6 +676,7 @@ button:disabled { opacity:.45; cursor:not-allowed; }
   margin-top:1px; font-size:12px; line-height:16px;
 }
 .creation-control-popover .image-output-settings { gap:12px; }
+.background-hint { display:block; margin-top:6px; font-size:12px; line-height:1.5; color:var(--muted-foreground); }
 .creation-control-popover .image-output-settings .duration-control {
   padding:0 10px 4px; gap:8px;
 }

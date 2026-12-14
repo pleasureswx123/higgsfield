@@ -64,7 +64,7 @@ class GenerationReadService:
         job = await GenerationReadDao.job(db, identity, lock=True)
         if job is None:
             WorkspaceService.conflict('RESOURCE_NOT_FOUND', '任务不存在或无权访问')
-        _, _, allowed = await WorkspaceService.authorize(
+        _, role, allowed = await WorkspaceService.authorize(
             db, user, job.project_id, 'generation:read', owner_id=job.actor_id
         )
         model = await GenerationReadDao.model(db, job.model_version_id)
@@ -85,6 +85,8 @@ class GenerationReadService:
             'sampleFinals': await GenerationReadDao.sample_finals(db, job, user.user.user_id)
                             if stage == 'sample' and visible else [],
             'sampleExpiresAt': reference['expiresAt'] if reference else None,
+            'sampleEstimate': await SampleVideoService.estimate_inputs(db, job)
+                              if stage == 'sample' and visible and 'generation:create' in allowed else None,
             'id': str(job.job_id),
             'projectId': str(job.project_id),
             'promptExcerpt': cls.prompt_excerpt(job),
@@ -109,7 +111,7 @@ class GenerationReadService:
             'archiveSummary': summaries[job.job_id],
             'billingState': ('pending', 'calculated', 'confirmed', 'disputed')[int(job.billing_state)],
             'usageState': await cls.usage_state(db, job.job_id),
-            **await TaskBillingReadService.read(db, job, allowed),
+            **await TaskBillingReadService.detail(db, job, user, role),
             'outputs': outputs,
             'outputsVisibility': 'visible' if visible else 'hidden',
             'allowedActions': (

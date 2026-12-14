@@ -1,6 +1,7 @@
 """后台模型登记；所有新版本保持草稿，不暗示已完成联调或发布。"""
 
 from common.vo import PageModel
+from pydantic import ValidationError
 from exceptions.exception import PermissionException
 from module_higgsfield.dao.model_dao import ModelDao
 from module_higgsfield.entity.do.model_do import HfModelProfile, HfModelProfileVersion, HfModelVariant
@@ -13,6 +14,16 @@ from module_higgsfield.entity.do.audit_do import HfAuditLog
 
 class ModelAdminService:
     fail = staticmethod(WorkspaceService.conflict)
+
+    @classmethod
+    def draft_config(cls, alias, config):
+        cleaned = ModelCapabilityService.effective_config(alias, config)
+        try:
+            capabilities = ModelCapabilities.model_validate(cleaned)
+        except ValidationError:
+            cls.fail('MODEL_CAPABILITY_INVALID', '请检查模型参数和组合条件，移除对已停用参数的引用')
+        ModelCapabilityService.validate_configuration(capabilities)
+        return cleaned
 
     @classmethod
     async def rename(cls, db, user, model_id, payload, key):
@@ -87,11 +98,11 @@ class ModelAdminService:
                     cls.fail('MODEL_VERSION_IMMUTABLE', '只有草稿能力版本可编辑')
                 fields = payload.model_fields_set
                 if 'capabilities' in fields:
-                    ModelCapabilityService.validate_configuration(payload.capabilities)
                     cls.validate_variants(payload.capabilities, variants)
                     row.capabilities = payload.capabilities.model_dump(by_alias=True)
                 if 'gateway_alias' in fields:
                     row.gateway_alias = payload.gateway_alias
+                row.capabilities = cls.draft_config(row.gateway_alias, row.capabilities)
                 if 'underlying_model_id' in fields:
                     row.underlying_model_id = payload.underlying_model_id
             else:
@@ -175,7 +186,7 @@ class ModelAdminService:
             'gatewayAlias': row.gateway_alias,
             'underlyingModelId': row.underlying_model_id,
             'region': row.region,
-            'capabilities': row.capabilities,
+            'capabilities': ModelCapabilityService.effective_config(row.gateway_alias, row.capabilities),
             'schemaVersion': row.schema_version,
             'status': {'0': 'draft', '1': 'verified', '2': 'published', '3': 'disabled'}[row.status],
             'revision': str(row.revision),
@@ -241,7 +252,7 @@ class ModelAdminService:
                     **audit,
                 )
             elif kind == 'version':
-                ModelCapabilityService.validate_configuration(payload.capabilities)
+                config = cls.draft_config(payload.gateway_alias, payload.capabilities.model_dump(by_alias=True))
                 row = await ModelDao.add(
                     db,
                     HfModelProfileVersion,
@@ -250,7 +261,7 @@ class ModelAdminService:
                     gateway_alias=payload.gateway_alias,
                     underlying_model_id=payload.underlying_model_id,
                     region=payload.region,
-                    capabilities=payload.capabilities.model_dump(by_alias=True),
+                    capabilities=config,
                     schema_version=1,
                     status='0',
                     revision=1,

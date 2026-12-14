@@ -120,6 +120,19 @@ test('归档恢复保留修订和重试键，撤权忽略迟到写响应', async
   previous.resolve({})
   await stale
   assert.equal(refreshes, 3)
+  state.start({ ...row, allowedActions: ['supplier_review'] }, 'supplier_review')
+  state.form.reason = '已核实扣费'
+  state.form.evidenceRef = 'ticket:123'
+  Object.assign(state.form.review, { acceptance: 'accepted', outcome: 'lost', charge: 'charged', amount: '0.00125', refund: '500' })
+  const writing = state.submit()
+  await flush()
+  const request = calls.at(-1)
+  assert.equal(request.args[1].action, 'supplier_review')
+  assert.equal(request.args[1].review.amount, '0.00125')
+  assert.equal(request.args[1].review.refund, undefined)
+  request.resolve({})
+  await writing
+  assert.equal(refreshes, 4)
   user.token = ''
   state.start({ ...row, allowedActions: ['requery'] }, 'requery')
   assert.equal(state.allowed.value, false)

@@ -286,6 +286,7 @@ class AssetService:
             extra['sample'] = {
                 'id': str(job.job_id), 'projectId': str(job.project_id), 'model': {'versionId': str(job.model_version_id)},
                 'sampleExpiresAt': reference['expiresAt'] if reference else None,
+                'sampleEstimate': await SampleVideoService.estimate_inputs(db, job) if 'generation:create' in allowed else None,
                 'sampleFinals': await GenerationReadDao.sample_finals(db, job, user.user.user_id),
                 'canGenerate': 'generation:create' in allowed,
             }

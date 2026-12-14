@@ -10,6 +10,7 @@ import Button from '@/components/ui/Button.vue'
 import { useGenerationDetail } from '@/composables/useGenerationDetail'
 import { formatProjectDate } from '@/utils/projects'
 import SampleFinalControls from './SampleFinalControls.vue'
+import { formatBillingDecimal } from '@/utils/billing'
 import GenerationBilling from './GenerationBilling.vue'
 import GenerationOutputMetadata from './GenerationOutputMetadata.vue'
 import GenerationTimingSummary from './GenerationTimingSummary.vue'
@@ -102,7 +103,7 @@ const states = {
   accepted: '等待启动',
   preparing: '准备中',
   submitting: '提交中',
-  submission_unknown: '提交异常',
+  submission_unknown: '提交结果未知',
   running: '执行中',
   finished: '编排结束',
   blocked: '已阻塞',
@@ -149,7 +150,8 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
               <button type="button" :aria-pressed="chosenOutput?.id === output.id" :aria-label="`查看结果 ${output.ordinal + 1}`" @click="selectOutput(output.id)"><span>{{ output.ordinal + 1 }}</span></button>
             </div>
           </div>
-          <p v-if="detail.diagnostic" role="status" class="record-diagnostic">{{ detail.diagnostic.message }}</p>
+          <p v-if="detail.orchestrationState === 'submission_unknown'" class="record-diagnostic" role="status">供应商是否受理仍待核实，可能已经产生费用。系统不会自动重新生成，请联系管理员核查任务 #{{ detail.id }}。</p>
+          <p v-else-if="detail.diagnostic" role="status" class="record-diagnostic">{{ detail.diagnostic.message }}</p>
           <p v-else-if="summaryStatus === '生成失败'" class="muted">任务已失败，未记录具体原因。</p>
           <p v-else-if="summaryStatus === '异常'" class="muted">本次提交结果尚未确认。</p>
           <div v-if="chosenOutput" class="result-actions">
@@ -171,7 +173,6 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
             <p v-if="inputError" role="alert" class="project-error">{{ inputError }} <Button variant="ghost" @click="readInput">重新读取</Button></p>
             <template v-if="input"><pre>{{ prompt || '空提示词' }}</pre><Button variant="ghost" @click="copyPrompt">复制提示词</Button><p v-if="copied" role="status" class="muted">{{ copied }}</p><details class="parameter-details"><summary>生成参数与引用</summary><pre>{{ JSON.stringify(input.parameters, null, 2) }}</pre><p v-for="reference in input.references" :key="`${reference.referenceKey}:${reference.ordinal}`">引用 {{ reference.referenceKey }} · 素材版本 {{ reference.assetVersionId }} · {{ reference.mediaRole }}</p></details></template>
           </details>
-          <details v-if="detail.billingVisibility === 'visible'" class="detail-section"><summary>费用与用量</summary><GenerationBilling :detail="detail" /></details>
           <details class="detail-section">
             <summary>任务信息</summary>
             <p class="muted">任务编号 {{ detail.id }} · 更新于 {{ formatProjectDate(detail.updateTime) }}</p>
@@ -179,6 +180,10 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
             <p class="muted">{{ { connecting: '正在连接实时更新…', live: '实时更新已连接', reconnecting: '连接中断，正在重连', stopped: '实时更新已停止' }[liveState] }}</p>
             <p v-if="detail.diagnostic" class="muted">诊断代码：{{ detail.diagnostic.code }}</p>
             <Button v-if="detail.sourceJobId" variant="ghost" @click="openSource">查看来源任务</Button>
+          </details>
+          <details class="detail-section">
+            <summary>生成费用明细<span v-if="detail.billing?.platform.amount != null" class="cost-summary">{{ formatBillingDecimal(detail.billing.platform.amount) }} {{ detail.billing.platform.currency }}</span></summary>
+            <GenerationBilling :detail="detail" />
           </details>
         </section>
       </div>
@@ -207,6 +212,7 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
 .detail-section { border-top:1px solid var(--border); padding:18px 0; margin-top:12px; font-size:12px; }
 summary { cursor:pointer; font-size:13px; font-weight:500; }
 .generation-detail pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:320px; overflow:auto; padding:12px; background:var(--surface); border-radius:8px; font-size:12px; line-height:1.7; }
+.cost-summary { float:right; font-variant-numeric:tabular-nums; }
 .parameter-details { margin-top:12px; }
 .output-selector { display:flex; gap:8px; overflow-x:auto; padding:12px 2px 2px; }
 .output-thumbnail { position:relative; display:flex; align-items:center; justify-content:center; flex:0 0 60px; height:60px; border:2px solid transparent; border-radius:8px; overflow:hidden; background:var(--surface-raised); }

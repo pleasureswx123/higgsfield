@@ -5,6 +5,7 @@ from pydantic import ValidationError
 from exceptions.exception import ServiceWarning
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities, ParameterRule
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
+from module_higgsfield.service.model_admin_service import ModelAdminService
 
 
 def capability():
@@ -33,6 +34,22 @@ def capability():
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_seedance_legacy_bitrate_removed_only_from_effective_config(self):
+        config = capability().model_dump(by_alias=True)
+        config['parametersSchema']['properties']['bitrate_mode'] = {'type': 'string'}
+        config['defaultParameters']['bitrate_mode'] = 'standard'
+        for alias in ('mm-nova-sd-2.5', 'mm-eva-sd-2.5'):
+            cleaned = ModelCapabilityService.effective_config(alias, config)
+            self.assertEqual(ModelAdminService.draft_config(alias, config), cleaned)
+            self.assertNotIn('bitrate_mode', cleaned['parametersSchema']['properties'])
+            self.assertNotIn('bitrate_mode', cleaned['defaultParameters'])
+            ModelCapabilities.model_validate(cleaned)
+        self.assertIn('bitrate_mode', config['parametersSchema']['properties'])
+        self.assertEqual(ModelCapabilityService.effective_config('mm-eva-sd-2.0', config)['defaultParameters']['bitrate_mode'], 'standard')
+        config['parametersSchema']['conditions'][0]['require'] = ['bitrate_mode']
+        with self.assertRaises(ServiceWarning):
+            ModelAdminService.draft_config('mm-nova-sd-2.5', config)
+
     def test_defaults_do_not_modify_user_or_profile(self):
         cap = capability()
         ModelCapabilityService.validate_configuration(cap)

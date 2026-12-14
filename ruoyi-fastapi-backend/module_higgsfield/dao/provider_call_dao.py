@@ -17,6 +17,14 @@ class ProviderCallDao:
         ))
 
     @staticmethod
+    async def sample_parameters(db, job_id):
+        call = HfProviderCall
+        return await db.scalar(select(call.response_metadata['actualParameters']).where(
+            call.job_id == job_id, call.operation == 'video_poll', call.http_status.between(200, 299),
+            call.response_metadata['upstreamState'].astext == 'succeeded',
+        ).order_by(call.call_id.desc()).limit(1))
+
+    @staticmethod
     async def sample_reference(db, job_id):
         return await db.scalar(select(HfProviderCall.response_metadata['sampleReference']).where(
             HfProviderCall.job_id == job_id, HfProviderCall.operation == 'video_poll',

@@ -3,6 +3,9 @@ import EmptyState from '@/components/shared/EmptyState.vue'
 import type { VideoReferenceInput } from '@/api/generations'
 import { generationFeedback, generationSubmissionFeedback } from '@/utils/generationFeedback'
 import { collectReferenceLimits, referenceLimitNotice } from '@/utils/referenceLimitNotice'
+import { image2Estimate } from '@/utils/image2Estimate'
+import { h3Estimate } from '@/utils/h3Estimate'
+import { seedanceEstimate } from '@/utils/seedanceEstimate'
 import { generationRequestPreview } from '@/utils/generationRequestPreview'
 import GenerationFeedbackCard from './GenerationFeedbackCard.vue'
 import StudioPagination from '@/components/ui/StudioPagination.vue'
@@ -14,6 +17,7 @@ import { supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideo
 import { useMaterialReferenceCheck } from '@/composables/useMaterialReferenceCheck'
 import { useReferencePreparation } from '@/composables/useReferencePreparation'
 import { selectCandidate, seedanceDurationIssue } from '@/utils/draftReferences'
+import EstimateDetails from '../creation/EstimateDetails.vue'
 import CreationComposer from '@/components/creation/CreationComposer.vue'
 import CreationDestination from '@/components/creation/CreationDestination.vue'
 import { computed, ref, watch } from 'vue'
@@ -289,6 +293,44 @@ async function startCreation() {
 }
 const sample = ref(false)
 const requestPreview = computed(() => selected.value && generationRequestPreview(selected.value, body.value, references.value, sample.value))
+const imageQuote = computed(() => {
+  const model = selected.value
+  const request = requestPreview.value
+  if (model?.requestPreview?.model !== 'mm-imagen2' || !model.requestPreview.native || !request || !('prompt' in request)) return
+  if (imageEdit.value && !originalImage.value) return { label: '请选择要编辑的原图', detail: '', steps: [] }
+  const params = { ...model.defaultParameters, ...body.value.parameters }
+  const ids = [...new Set(references.value.map(ref => ref.assetVersionId))]
+  return image2Estimate(model, String(request.prompt), params, ids.map(id => mediaCheck.imageSizes.value[id]), mediaCheck.checking.value)
+})
+const quote = computed(() => {
+  const steps: string[] = []
+  if (imageQuote.value) return imageQuote.value
+  const label = selected.value?.requestPreview?.model === 'mm-h3'
+    ? h3Estimate(selected.value, body.value.parameters, references.value, referenceSeconds.value, mediaCheck.checking.value, steps)
+    : seedanceEstimate({
+    model: selected.value,
+    parameters: body.value.parameters,
+    sample: sample.value,
+    videoSeconds: videos.value.map(video => referenceSeconds.value[video.assetVersionId]),
+    editSourceSeconds: sourceVideo.value && referenceSeconds.value[sourceVideo.value.assetVersionId],
+    readingMedia: mediaCheck.checking.value,
+  }, steps)
+  return { label, steps }
+})
+const quoteMaterials = computed(() => {
+  const seen = new Set<string>()
+  return references.value.flatMap(item => {
+    const id = item.assetVersionId
+    const key = imageQuote.value ? id : id + '/' + item.mediaRole
+    if (seen.has(key)) return []
+    seen.add(key)
+    const size = mediaCheck.imageSizes.value[id]
+    const seconds = referenceSeconds.value[id]
+    const role = item === originalImage.value ? '编辑原图' : item === sourceVideo.value ? '源视频' :
+      ({ first_frame: '首帧', last_frame: '尾帧', reference_video: '参考视频', reference_audio: '参考音频' } as Record<string,string>)[item.mediaRole] || '参考图'
+    return [[role, mediaCheck.names.value[id], size && (size.width + ' × ' + size.height), seconds && (seconds + ' 秒')].filter(Boolean).join(' · ')]
+  })
+})
 watch(() => selected.value?.versionId, () => { sample.value = false }, { flush: 'sync' })
 const generation = useGenerationSubmit(() =>
   selected.value &&
@@ -421,11 +463,12 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <Dialog :open="Boolean(generation.quote.value?.unresolvedJobId)" @update:open="value => { if (!value) generation.invalidate() }">
       <DialogContent class="studio-dialog">
         <DialogHeader>
-          <DialogTitle>相同请求已有待核实的任务</DialogTitle>
-          <DialogDescription>任务 {{ generation.quote.value?.unresolvedJobId }} 的生成结果和费用尚未确认。再次生成会创建新任务，可能重复计费。</DialogDescription>
+          <DialogTitle>检测到相同的生成请求</DialogTitle>
+          <DialogDescription>任务 #{{ generation.quote.value?.unresolvedJobId }} 与本次生成内容相同，结果和费用仍待核实。系统不会自动重试。继续将创建新任务，可能重复计费。</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" :disabled="generation.submitting.value" @click="generation.submit()">仍要新建任务</Button>
+          <Button variant="outline" :disabled="generation.submitting.value" @click="generation.invalidate()">暂不生成</Button>
+          <Button variant="outline" :disabled="generation.submitting.value" @click="generation.submit(generation.quote.value?.unresolvedJobId)">确认再次生成</Button>
           <Button :disabled="generation.submitting.value" @click="taskId = generation.quote.value?.unresolvedJobId; generation.invalidate()">查看原任务</Button>
         </DialogFooter>
       </DialogContent>
@@ -460,11 +503,14 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <ElFormItem ref="promptField" prop="prompt" :show-message="false">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
       :needs-source-video="Boolean(operation && !sourceVideo)" @source-video="pickSource"
-      :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :checking-references="referenceCheck.checking.value || mediaCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :h3-text-only="h3TextOnly" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+      :estimated-cost="quote.label" :estimate-detail="imageQuote?.detail" :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :checking-references="referenceCheck.checking.value || mediaCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :h3-text-only="h3TextOnly" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
       @kind="changeKind" @model="choose" @parameter="setParameter" @reference="(source, anchor) => referencePicker?.show(source, anchor)"
       @generate="checkGeneration">
+      <template #estimate-info>
+        <EstimateDetails v-if="selected" :model="selected" :models="models" :amount="quote.label" :steps="quote.steps" :materials="quoteMaterials" />
+      </template>
       <template #prompt>
         <ComposerPrompt :video-action="operation ? (method === 'edit' ? 'edit' : body.parameters.extend_direction === 'before' ? 'before' : 'after') : undefined" :image-edit="imageEdit" :key="hasMethods ? method : kind" ref="promptEditor" v-model="promptDocument" :references="references" :project-id="projectId" :model="inputModel"
           :context="[kind, promptSession].join('-')" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"

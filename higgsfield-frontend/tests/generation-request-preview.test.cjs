@@ -19,6 +19,17 @@ function preview(model, parameters, roles, sample = false, text = '转头') {
   return generationRequestPreview({ kind: model === 'mm-imagen2' ? 'image' : 'video', requestPreview: { model, native: true } },
     { parameters, prompt: { content: [{ content: [{ type: 'text', text }] }] } }, references, sample)
 }
+test('透明背景在文生图与图片编辑预览中保留，旧版不补传', () => {
+  for (const roles of [[], ['reference_image']]) {
+    for (const output_format of ['png', 'webp']) {
+      const result = preview('mm-imagen2', { background: 'transparent', output_format }, roles)
+      assert.equal(result.background, 'transparent')
+      assert.equal(result.output_format, output_format)
+      assert.equal(result.images?.length ?? 0, roles.length)
+    }
+    assert.equal(preview('mm-imagen2', {}, roles).background, undefined)
+  }
+})
 for (const model of ['mm-eva-sd-2.5', 'mm-nova-sd-2.5']) {
   test(model + ' 延长方向与样片', () => {
     for (const [direction, prefix] of [['before', '向前'], ['after', '向后']]) {

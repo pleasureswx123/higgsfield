@@ -4,6 +4,8 @@ import { computed } from 'vue'
 import { useIntervalFn, useTimestamp } from '@vueuse/core'
 import type { SampleFinalSource } from '@/api/generations'
 import { useSampleFinal } from '@/composables/useSampleFinal'
+import { useSampleEstimate } from '@/composables/useSampleEstimate'
+import EstimateDetails from '@/components/creation/EstimateDetails.vue'
 import Button from '@/components/ui/Button.vue'
 
 const props = withDefaults(defineProps<{ sample: SampleFinalSource; canGenerate?: boolean }>(), { canGenerate: true })
@@ -20,6 +22,7 @@ function statusLabel(quality: typeof qualities[number]) {
 const now = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 const ready = computed(() => !!props.sample.sampleExpiresAt && Date.parse(props.sample.sampleExpiresAt) > now.value)
 const existing = computed(() => previous.value && !previous.value.failed ? previous.value : undefined)
+const { model, models, quote } = useSampleEstimate(() => props.sample, () => resolution.value, () => props.canGenerate)
 function activate() {
   if (existing.value?.assetVersionId) emit('play', existing.value.assetVersionId)
   else if (existing.value || (props.canGenerate && ready.value)) void submit()
@@ -39,11 +42,20 @@ function activate() {
         </ElRadioButton>
       </ElRadioGroup>
       <div class="final-action">
-        <Button :disabled="busy || (!existing && (!ready || !canGenerate))" @click="activate">{{
+        <Button type="button" :class="{ 'with-price': !existing && ready && canGenerate && !busy }"
+          :disabled="busy || (!existing && (!ready || !canGenerate))" @click="activate"><span>{{
           busy ? '正在提交…' : existing?.assetVersionId ? '播放' :
           existing?.inProgress === false ? '查看详情' : existing ? '查看进度' : previous?.failed ? '重试' : '生成'
-        }}</Button>
+        }}</span><span v-if="!existing && ready && canGenerate && !busy">{{ quote.label }}</span></Button>
+        <EstimateDetails v-if="!existing && ready && canGenerate && !busy && model" :model="model" :models="models"
+          :amount="quote.label" :steps="quote.steps" :materials="quote.materials" />
       </div>
+    </div>
+    <div v-if="canGenerate && quote.label && existing" class="final-estimate">
+      <span>同规格成片参考价 · 播放和查看免费</span>
+      <strong>{{ quote.label }}</strong>
+      <EstimateDetails v-if="model" :model="model" :models="models" :amount="quote.label"
+        :steps="quote.steps" :materials="quote.materials" reference-only />
     </div>
     <small v-if="!existing && (!canGenerate || !ready)">{{ !canGenerate ? '当前没有生成权限。' : sample.sampleExpiresAt ? '样片引用已过期，可重新制作样片。' : '缺少样片引用，请联系管理员核查。' }}</small>
     <p v-if="error" role="alert" class="project-error">{{ error }}</p>
@@ -85,7 +97,12 @@ function activate() {
 }
 .quality-state { display: block; font-size: 10px; line-height: 14px; font-weight: 400; }
 .final-action { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.final-estimate { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; border-top: 1px solid var(--border); padding-top: 6px; }
+.final-estimate span { color: var(--muted-foreground); margin-right: auto; }
+.final-estimate strong { font-variant-numeric: tabular-nums; }
 .final-action > .ui-button { height: 28px; min-height: 28px; padding-inline: 10px; font-size: 12px; }
+.final-action > .ui-button.with-price { height: auto; min-height: 40px; flex-direction: column; gap: 0; line-height: 16px; padding-block: 4px; white-space: normal; }
+.with-price span + span { font-size: 11px; font-variant-numeric: tabular-nums; }
 .sample-controls small, .sample-controls .project-error { font-size: 12px; line-height: 1.5; }
 .sample-controls small { color: var(--muted-foreground); }
 </style>

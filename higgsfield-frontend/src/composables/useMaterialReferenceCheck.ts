@@ -7,8 +7,9 @@ import { referenceFileIssue, isGptImage2 } from '@/utils/draftReferences'
 /** 以实际选中的固定版本检查素材，覆盖恢复草稿和切换模型的入口。 */
 export function useMaterialReferenceCheck(model: () => ModelCapability | null, references: () => DraftReference[]) {
   const files = new Map<string, ReferenceFile>()
-  const names = new Map<string, string>()
+  const names = ref<Record<string, string>>({})
   const checking = ref(false), issue = ref(''), retryable = ref(false), revision = ref(0)
+  const imageSizes = ref<Record<string, {width: number; height: number}>>({})
   const seconds = ref<Record<string, number>>({})
   const selection = computed(() => (isGptImage2(model()) || model()?.kind === 'video') ? JSON.stringify(references().map(item =>
     [item.assetVersionId, item.mediaRole])) : '')
@@ -41,7 +42,9 @@ export function useMaterialReferenceCheck(model: () => ModelCapability | null, r
         const { data } = await readAssetVersion(id, controller.signal)
         if (!controller.signal.aborted) {
           files.set(id, data.file)
-          names.set(id, data.name)
+          if (data.file.width && data.file.height)
+            imageSizes.value[id] = { width: data.file.width, height: data.file.height }
+          names.value[id] = data.name
           if (Number(data.file.seconds) > 0) seconds.value[id] = Number(data.file.seconds)
         }
       }))
@@ -50,7 +53,7 @@ export function useMaterialReferenceCheck(model: () => ModelCapability | null, r
         const file = files.get(id)!
         const reason = referenceFileIssue(file, current)
         if (reason) {
-          issue.value = `${names.get(id) || `第 ${index + 1} 项素材`}：${reason}`
+          issue.value = `${names.value[id] || `第 ${index + 1} 项素材`}：${reason}`
           files.delete(id)
           break
         }
@@ -61,5 +64,5 @@ export function useMaterialReferenceCheck(model: () => ModelCapability | null, r
       if (!controller.signal.aborted) checking.value = false
     }
   }, { immediate: true, flush: 'sync' })
-  return { seconds, checking, issue, retryable, retry: () => revision.value++ }
+  return { names, imageSizes, seconds, checking, issue, retryable, retry: () => revision.value++ }
 }

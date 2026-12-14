@@ -5,6 +5,14 @@ from module_higgsfield.dao.budget_dao import BudgetDao
 
 class IncidentReadDao:
     @staticmethod
+    async def supplier_reviews(db, identity):
+        return (await db.execute(text('''
+            SELECT audit_id, create_by, create_time, before_after, reason FROM hf_audit_log
+            WHERE object_type='creation_job' AND object_id=:identity AND action='supplier_review'
+            ORDER BY audit_id DESC
+        '''), {'identity': str(identity)})).all()
+
+    @staticmethod
     async def retryable_archive(db, identity):
         return bool(await db.scalar(text("""SELECT count(*)>0 AND bool_and(
             kind IN ('image','video') AND source_url_ciphertext IS NOT NULL

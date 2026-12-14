@@ -83,7 +83,7 @@ export function useGenerationSubmit(input: () => GenerationSubmission | undefine
       if (currentSession(ticket) && !current.signal.aborted) checking.value = false
     }
   }
-  async function submit() {
+  async function submit(confirmedId?: string) {
     if (submitting.value || !alive || !active || !auth.token) return
     restoreAttempt()
     const ticket = epoch
@@ -93,8 +93,11 @@ export function useGenerationSubmit(input: () => GenerationSubmission | undefine
         value = quote.value
       if (!payload || !value?.valid || signature.value !== quoteSignature)
         return
+      if (value.unresolvedJobId && value.unresolvedJobId !== confirmedId) return
+      const data = JSON.parse(JSON.stringify(payload))
+      if (value.unresolvedJobId) data.confirmedUnknownJobId = value.unresolvedJobId
       attempt = {
-        data: JSON.parse(JSON.stringify(payload)),
+        data,
         key: crypto.randomUUID(),
       }
       saveGenerationRecovery(token, project, attempt)
@@ -106,7 +109,7 @@ export function useGenerationSubmit(input: () => GenerationSubmission | undefine
       const result = await submitGeneration(sent.data, sent.key)
       finishGenerationRecovery(token, project, sent.key)
       if (!currentSession(ticket)) return
-      const { draftId, draftRevision, ...content } = sent.data
+      const { draftId, draftRevision, confirmedUnknownJobId, ...content } = sent.data
       acceptedSignature.value = JSON.stringify(content)
       acceptedId.value = result.data.id
       attempt = undefined

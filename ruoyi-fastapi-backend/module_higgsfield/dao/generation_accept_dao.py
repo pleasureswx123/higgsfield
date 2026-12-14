@@ -8,15 +8,15 @@ from module_higgsfield.entity.do.job_do import HfCreationJob, HfJobReference
 
 class GenerationAcceptDao:
     @staticmethod
-    async def unresolved_image(db, actor_id, project_id, request_hash):
-        """查找当前用户在本项目提交过的相同未决图片任务。"""
-        return await db.scalar(
-            select(HfCreationJob.job_id).where(
-                HfCreationJob.actor_id == actor_id, HfCreationJob.project_id == project_id,
-                HfCreationJob.kind == 'image', HfCreationJob.orchestration_state == '3',
-                HfCreationJob.request_hash == request_hash,
-            ).order_by(HfCreationJob.job_id.desc()).limit(1)
-        )
+    async def unresolved_inputs(db, actor_id, project_id, kind, version_id):
+        # 只取当前用户、项目和版本的未决生成输入，不返回提示词给客户端。
+        job = HfCreationJob
+        return (await db.execute(
+            select(job.job_id, job.input_snapshot).where(
+                job.actor_id == actor_id, job.project_id == project_id, job.kind == kind,
+                job.model_version_id == version_id, job.orchestration_state == '3',
+            ).order_by(job.job_id.desc())
+        )).all()
 
     @staticmethod
     async def existing(db: AsyncSession, actor_id: int, project_id: int, key: str) -> HfCreationJob | None:
