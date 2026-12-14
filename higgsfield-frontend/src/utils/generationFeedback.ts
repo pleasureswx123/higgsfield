@@ -1,10 +1,19 @@
 import type { GenerationSummary } from '@/api/generations'
 
+export function rejectedMedia(row: GenerationSummary) {
+  if (row.orchestrationState !== 'submission_unknown' && row.upstreamState !== 'failed') return ''
+  if (row.requestState === 'input_image_privacy_rejected') return '图片'
+  if (row.requestState === 'input_video_privacy_rejected') return '视频'
+  return ''
+}
+
 /** 展示真实执行阶段；等待超时仅提示延迟，不改写任务结果。 */
 export function generationFeedback(row: GenerationSummary, now = Date.now()) {
   const state = row.orchestrationState
   const age = Math.max(0, now - Date.parse(row.createTime))
   const result = (label: string, description: string, busy = false, tone = 'neutral', spinning = false) => ({ label, description, busy, tone, spinning })
+  const media = rejectedMedia(row)
+  if (media) return result(`输入${media}未通过审核`, `供应商因隐私审核拒绝了输入${media}。请检查素材是否涉及真人隐私，更换符合要求的素材后再提交。`, false, 'danger')
   if (state === 'submission_unknown' && row.requestState === 'gateway_timeout') {
     return result('供应商网关超时', '网关返回 HTTP 504，平台未取得生成结果。上游是否完成及是否扣费仍待核实。', false, 'warning')
   }

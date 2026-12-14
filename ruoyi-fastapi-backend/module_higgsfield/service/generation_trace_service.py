@@ -5,6 +5,7 @@ from hashlib import sha256
 from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
 from module_higgsfield.service.provider_exchange_service import ProviderExchangeService
 from module_higgsfield.service.provider_upload_crypto_service import ProviderUploadCryptoService
+from module_higgsfield.service.videoplus_response_service import VideoPlusResponseService
 from exceptions.exception import ServiceWarning
 
 
@@ -32,6 +33,13 @@ class GenerationTraceService:
         # PostgreSQL JSONB 不保留字典插入顺序，必须按实际开始时间选择。
         latest = max(exchanges.values(), key=lambda row: row.get('startedAt') or '')
         if latest.get('finishedAt'):
+            # 旧任务只投影已留存的拒绝证据，不修改任务状态或费用。
+            if (latest.get('transport') == 'response' and getattr(call, 'operation', None) == 'video_submit'
+                    and call.acceptance in ('unknown', 'rejected') and call.http_status == 400
+                    and call.request_metadata.get('nativeVideo') is True):
+                privacy = VideoPlusResponseService.privacy_rejection(latest.get('httpStatus'), latest.get('response'))
+                if privacy:
+                    return privacy.lower()
             if latest.get('transport') == 'response' and latest.get('httpStatus') == 504:
                 return 'gateway_timeout'
             return 'response_received' if latest.get('transport') == 'response' else 'transport_error'

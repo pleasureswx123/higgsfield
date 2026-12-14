@@ -30,8 +30,26 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 class VideoPlusResponseService:
     @staticmethod
+    def privacy_rejection(http_status, body):
+        """仅识别已核实的原生视频素材拒绝。有受理标识时继续核查。"""
+        if (http_status != 400 or not isinstance(body, dict) or body.get('id') != ''
+                or any(key in body for key in ('task', 'task_id', 'choices', 'data'))):
+            return None
+        base, error = body.get('base_resp'), body.get('error')
+        if not isinstance(base, dict) or base.get('status_code') != 1033 or not isinstance(error, dict):
+            return None
+        if error.get('code') == 'InputImageSensitiveContentDetected.PrivacyInformation':
+            return 'INPUT_IMAGE_PRIVACY_REJECTED'
+        if error.get('code') == 'InputVideoSensitiveContentDetected.PrivacyInformation':
+            return 'INPUT_VIDEO_PRIVACY_REJECTED'
+        return None
+
+    @staticmethod
     def submission(http_status: int, body: object, *, native=False, sample_flow=False, h3=False) -> ProviderSubmissionResult:
         facts = {'acceptance': 'unknown', 'transport': 'response', 'httpStatus': http_status}
+        privacy = VideoPlusResponseService.privacy_rejection(http_status, body) if native else None
+        if privacy:
+            return ProviderSubmissionResult(**(facts | {'acceptance': 'rejected', 'businessCode': privacy}))
         # 只识别已验证的输入拒绝，带有受理标识的响应仍需核查。
         error = body.get('error') if isinstance(body, dict) else None
         if (http_status == 400 and isinstance(error, dict)

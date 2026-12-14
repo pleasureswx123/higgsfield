@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
-import { generationElapsed, generationFeedback, generationStage } from '@/utils/generationFeedback'
+import { generationElapsed, generationFeedback, generationStage, rejectedMedia } from '@/utils/generationFeedback'
 const feedbackNow = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { IconLoader2, IconRefresh, IconPhoto, IconVideo } from '@tabler/icons-vue'
@@ -150,7 +150,8 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
               <button type="button" :aria-pressed="chosenOutput?.id === output.id" :aria-label="`查看结果 ${output.ordinal + 1}`" @click="selectOutput(output.id)"><span>{{ output.ordinal + 1 }}</span></button>
             </div>
           </div>
-          <p v-if="detail.orchestrationState === 'submission_unknown'" class="record-diagnostic" role="status">供应商是否受理仍待核实，可能已经产生费用。系统不会自动重新生成，请联系管理员核查任务 #{{ detail.id }}。</p>
+          <p v-if="rejectedMedia(detail)" class="record-diagnostic" role="status">本次请求未取得视频任务编号。费用以账单核查结果为准。</p>
+          <p v-else-if="detail.orchestrationState === 'submission_unknown'" class="record-diagnostic" role="status">供应商是否受理仍待核实，可能已经产生费用。系统不会自动重新生成，请联系管理员核查任务 #{{ detail.id }}。</p>
           <p v-else-if="detail.diagnostic" role="status" class="record-diagnostic">{{ detail.diagnostic.message }}</p>
           <p v-else-if="summaryStatus === '生成失败'" class="muted">任务已失败，未记录具体原因。</p>
           <p v-else-if="summaryStatus === '异常'" class="muted">本次提交结果尚未确认。</p>
@@ -176,7 +177,7 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           <details class="detail-section">
             <summary>任务信息</summary>
             <p class="muted">任务编号 {{ detail.id }} · 更新于 {{ formatProjectDate(detail.updateTime) }}</p>
-            <p>{{ states[detail.orchestrationState] }} · {{ upstream[detail.upstreamState] }} · 费用{{ billing[detail.billingState] }}</p>
+            <p>{{ rejectedMedia(detail) ? '供应商拒绝提交' : states[detail.orchestrationState] + ' · ' + upstream[detail.upstreamState] }} · 费用{{ billing[detail.billingState] }}</p>
             <p class="muted">{{ { connecting: '正在连接实时更新…', live: '实时更新已连接', reconnecting: '连接中断，正在重连', stopped: '实时更新已停止' }[liveState] }}</p>
             <p v-if="detail.diagnostic" class="muted">诊断代码：{{ detail.diagnostic.code }}</p>
             <Button v-if="detail.sourceJobId" variant="ghost" @click="openSource">查看来源任务</Button>

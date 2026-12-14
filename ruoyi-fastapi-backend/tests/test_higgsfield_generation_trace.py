@@ -2,9 +2,27 @@
 import unittest
 from types import SimpleNamespace
 from module_higgsfield.service.generation_trace_service import GenerationTraceService
+from module_higgsfield.service.videoplus_response_service import VideoPlusResponseService
 
 
 class GenerationTraceTests(unittest.TestCase):
+    def test_native_privacy_rejection_for_new_and_historical_submissions(self):
+        for media in ('Image', 'Video'):
+            body = {'id': '', 'base_resp': {'status_code': 1033},
+                    'error': {'code': f'Input{media}SensitiveContentDetected.PrivacyInformation'}}
+            exchange = {'transport': 'response', 'finishedAt': 'end', 'httpStatus': 400, 'response': body}
+            call = SimpleNamespace(operation='video_submit', http_status=400, acceptance='unknown',
+                                   request_metadata={'nativeVideo': True, 'exchanges': {'one': exchange}})
+            fact = VideoPlusResponseService.submission(400, body, native=True)
+            self.assertEqual(fact.acceptance, 'rejected')
+            self.assertEqual(fact.business_code, f'INPUT_{media.upper()}_PRIVACY_REJECTED')
+            self.assertEqual(GenerationTraceService.request_state(call), fact.business_code.lower())
+            self.assertEqual(call.acceptance, 'unknown')
+            for change in ({'id': 'accepted'}, {'task': {}}, {'base_resp': {}}, {'error': {'code': 'other'}}):
+                exchange['response'] = body | change
+                self.assertEqual(GenerationTraceService.request_state(call), 'response_received')
+                self.assertEqual(VideoPlusResponseService.submission(400, body | change, native=True).acceptance, 'unknown')
+
     def test_headers_then_timeout_is_transport_error(self):
         for transport in ('timeout', 'network_error'):
             call = SimpleNamespace(request_metadata={'exchanges': {'a': {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GenerationStepStatus, { type StepState } from './GenerationStepStatus.vue'
-import { generationStage } from '@/utils/generationFeedback'
+import { generationStage, rejectedMedia } from '@/utils/generationFeedback'
 import { computed } from 'vue'
 import type { GenerationSnapshot } from '@/api/generations'
 import { formatProjectDate } from '@/utils/projects'
@@ -31,6 +31,7 @@ const createCalls = computed(() => (props.detail.execution?.calls ?? []).filter(
 const poll = computed(() => props.detail.execution?.pollSummary)
 const imageWaits = computed(() => props.detail.execution?.supplierWaits?.filter(wait => wait.operation === 'image') ?? [])
 const phase = computed(() => generationStage(props.detail))
+const rejected = computed(() => rejectedMedia(props.detail))
 const generating = computed(() => !pausedAt.value && phase.value >= 0 && phase.value < 3)
 const videoTrace = computed(() => props.detail.kind === 'video' && !!props.detail.execution)
 function createStatus(call: NonNullable<GenerationSnapshot['execution']>['calls'][number]): StepState {
@@ -56,6 +57,11 @@ const stages = computed(() => {
   const rows: Stage[] = []
   const poll = trace.pollSummary
   const points = trace.events.map(event => ({ ...event }))
+  if (rejected.value) {
+    for (const point of points) {
+      if (point.code === 'submission_unknown') point.label = '供应商拒绝提交'
+    }
+  }
   if (poll?.firstQueryAt) {
     points.push({ id: 'first-poll', code: 'first_poll', time: poll.firstQueryAt, label: '开始首次查询' })
   }
@@ -70,7 +76,10 @@ const stages = computed(() => {
     const next = main[index + 1]
     const code = point.code || ''
     const named = intervalTitles[code]
-    if (code === 'submission_unknown') {
+    if (rejected.value && (code === 'submission_unknown' || code === 'finished')) {
+      rows.push({ id: point.id, start: point.time, state: 'attention', statusLabel: '已拒绝',
+        title: `输入${rejected.value}未通过隐私审核`, note: '请更换符合要求的素材。' })
+    } else if (code === 'submission_unknown') {
       const timeout = props.detail.requestState === 'gateway_timeout'
       const resolved = ['succeeded', 'failed', 'cancelled'].includes(props.detail.upstreamState)
       rows.push({ id: point.id, start: point.time, state: resolved ? 'recovered' : 'attention',
@@ -80,7 +89,7 @@ const stages = computed(() => {
     } else if (code === 'manual_review_required') {
       const resumed = main.slice(index + 1).some(item => item.code === 'manual_requery')
       rows.push({ id: point.id, start: point.time, state: resumed ? 'recovered' : 'attention',
-        statusLabel: resumed ? '已恢复' : '已暂停', title: '自动核查', note: pausedAt.value && !resumed
+        statusLabel: resumed ? '已恢复' : '已暂停', title: '自动核查', note: pausedAt.value && !resumed && !rejected.value
           ? '请联系管理员向供应商核实生成结果和费用。平台不会自动重新生成。' : '' })
     } else if (code === 'unknown_capacity_released') {
       rows.push({ id: point.id, start: point.time, title: '释放平台并发名额', note: '' })
@@ -155,7 +164,7 @@ function timestamp(value: string, other: string) {
     <h3>视频接口耗时</h3>
     <div v-if="!createCalls.length" class="api-step"><strong>创建任务</strong><GenerationStepStatus v-if="phase < 2 && phase >= 0" state="pending" /><b v-else>暂无调用记录</b></div>
     <div v-for="(call, index) in createCalls" :key="call.id" class="api-step">
-      <strong>创建任务<template v-if="createCalls.length > 1"> · 第 {{ index + 1 }} 次</template></strong><GenerationStepStatus :state="createStatus(call)" />
+      <strong>创建任务<template v-if="createCalls.length > 1"> · 第 {{ index + 1 }} 次</template></strong><GenerationStepStatus :state="createStatus(call)" :label="rejected && call.httpStatus === 400 ? '已拒绝' : undefined" />
       <template v-for="(exchange, attempt) in call.exchanges" :key="attempt">
         <b>{{ exchange.timingsMs?.total != null ? elapsed(exchange.timingsMs.total) : exchange.finishedAt ? '耗时未记录' : '等待响应' }}</b>
         <span>{{ exchange.responseBodyAt && call.acceptance === 'accepted' ? '开始调用至收完创建响应，取得任务编号' : '从开始调用至本次请求结束' }}</span>

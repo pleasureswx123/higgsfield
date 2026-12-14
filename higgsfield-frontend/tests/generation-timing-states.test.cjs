@@ -93,3 +93,16 @@ test('人工恢复核查后继续计时，已确认结果不再提示待核实',
   assert.match(done, /已核实/)
   assert.doesNotMatch(done, /待核实|已暂停/)
 })
+
+test('历史视频明确拒绝时显示素材原因，暂停后固定为 43.69 秒', async () => {
+  const events = [event('accepted', '00'), event('response_received', '12'), event('submission_unknown', '13'),
+    event('manual_review_required', '43.692'), event('unknown_capacity_released', '43.710')]
+  const task = { ...detail, orchestrationState: 'submission_unknown', upstreamState: 'unknown',
+    requestState: 'input_image_privacy_rejected', executionStage: 'unknown_capacity_released',
+    execution: { events, calls: [{ operation: 'video_submit', acceptance: 'unknown', httpStatus: 400, finishedAt: time, exchanges: [] }] } }
+  const html = await renderToString(vue.createSSRApp(timing, { detail: task, now: Date.parse(time) + 337920000 }))
+  assert.match(html, /暂停前耗时[\s\S]*43\.69 秒/)
+  assert.match(html, /已拒绝[\s\S]*输入图片未通过隐私审核/)
+  assert.doesNotMatch(html, /需关注|待核实|submission_unknown|请联系管理员/)
+  assert.equal(feedback.generationFeedback(task).label, '输入图片未通过审核')
+})

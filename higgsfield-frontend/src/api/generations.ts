@@ -274,6 +274,7 @@ export interface GenerationSummary {
   folderId?: string | null
   executionStage?: string | null
   requestState?: 'not_started' | 'preparing_request' | 'awaiting_response' | 'response_received' | 'transport_error' | 'gateway_timeout'
+    | 'input_image_privacy_rejected' | 'input_video_privacy_rejected'
   promptExcerpt?: string
   id: string
   projectId: string
