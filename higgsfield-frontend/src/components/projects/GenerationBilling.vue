@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { GenerationSnapshot } from '@/api/generations'
 import { computed } from 'vue'
-import { describeTaskBilling, formatBillingDecimal } from '@/utils/billing'
+import { describeTaskBilling, formatBillingDecimal, type seedanceBillingPolicy } from '@/utils/billing'
 
-const props = defineProps<{ detail: GenerationSnapshot }>()
+const props = defineProps<{ detail: GenerationSnapshot; policy?: ReturnType<typeof seedanceBillingPolicy> }>()
 const summary = computed(() => props.detail.billing ? describeTaskBilling(props.detail.billing) : null)
 const states = { pending: '待确认', calculated: '已计算', confirmed: '已确认', disputed: '有争议' }
 const completeness = {
@@ -21,14 +21,16 @@ const completeness = {
       费用明细暂不可用，不能据此判断为免费。
     </p>
     <template v-else-if="summary">
-      <p class="billing-amount">
-        {{ formatBillingDecimal(detail.billing.platform.amount) }}
-        <span v-if="detail.billing.platform.amount !== null">{{
-          detail.billing.platform.currency
-        }}</span>
-        <span class="muted"> · {{ states[detail.billing.platform.state] }}</span>
+      <p v-if="policy?.expectedFree" class="billing-amount"><strong>生成失败，按模型规则不收费</strong></p>
+      <p v-else class="billing-amount">
+        <template v-if="detail.billing.platform.amount !== null">
+          {{ formatBillingDecimal(detail.billing.platform.amount) }} {{ detail.billing.platform.currency }}
+          <span class="muted"> · {{ states[detail.billing.platform.state] }}</span>
+        </template>
+        <template v-else>{{ states[detail.billing.platform.state] }}</template>
       </p>
-      <p class="muted">{{ completeness[detail.usageState] }}</p>
+      <p v-if="policy?.note" class="muted">{{ policy.note }}</p>
+      <p v-if="!policy?.expectedFree || detail.usageState !== 'unknown'" class="muted">{{ completeness[detail.usageState] }}</p>
       <dl>
         <div><dt>生成模型</dt><dd>{{ detail.model.displayName }}</dd></div>
         <div v-if="detail.kind !== 'chat'"><dt>请求分辨率</dt><dd>{{ detail.billing.resolution || '未记录' }}</dd></div>
@@ -37,8 +39,9 @@ const completeness = {
         <div v-if="detail.billing.totalTokens != null || summary.usesTokens"><dt>总 Token</dt><dd>{{ detail.billing.totalTokens ?? '暂无完整 Token 记录' }}</dd></div>
       </dl>
       <h4>计费规则</h4>
-      <p v-if="!summary.details.length" class="muted">尚无已入账的计费分项。</p>
-      <template v-else>
+      <p v-if="policy" class="formula">{{ policy.rule }}</p>
+      <p v-if="!summary.details.length && !policy?.expectedFree" class="muted">尚无已入账的计费分项。</p>
+      <template v-if="summary.details.length">
         <dl>
           <div v-for="rule in summary.rules" :key="rule.label + rule.rate">
             <dt>{{ rule.label }}</dt>

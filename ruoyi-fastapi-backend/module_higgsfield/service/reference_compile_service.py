@@ -122,10 +122,15 @@ class ReferenceCompileService:
             and 'image' in role_media_types.get('reference_person', ()) else item
             for item in payload.references]
         compiled = cls.compile(payload.model_copy(update={'references': normalized}), snapshots)
-        if 'image' in role_media_types.get('reference_person', ()):
-            # 首尾帧保留构图用途；从已授权的元素修订单独确定其素材库身份。
-            for source in compiled['sources']:
-                if source['mediaRole'] in ('first_frame', 'last_frame') and (fictional.get(source.get('elementRevisionId'))
-                        or (not source.get('elementRevisionId') and source['assetVersionId'] in portrait_versions)):
-                    compiled['media'][source['compiledOrdinal']]['virtualPortrait'] = True
+        # 视频与首尾帧保留原角色，按固定元素修订或独立素材确定标记。注册仅在支持的模型线路执行。
+        for source in compiled['sources']:
+            role = source['mediaRole']
+            if role != 'reference_video' and not (
+                role in ('first_frame', 'last_frame') and 'image' in role_media_types.get('reference_person', ())
+            ):
+                continue
+            revision_id = source.get('elementRevisionId')
+            marked = fictional.get(revision_id) if revision_id else source['assetVersionId'] in portrait_versions
+            if marked:
+                compiled['media'][source['compiledOrdinal']]['virtualPortrait'] = True
         return compiled

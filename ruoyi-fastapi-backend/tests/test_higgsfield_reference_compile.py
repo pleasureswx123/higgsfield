@@ -167,6 +167,28 @@ class ReferenceResolveTests(unittest.IsolatedAsyncioTestCase):
                 ordinary = await self.resolve(value)
                 self.assertEqual(ordinary['media'][0]['mediaRole'], 'reference_image')
 
+    async def test_video_portrait_changes_registration_not_role(self):
+        from module_higgsfield.entity.vo.asset_vo import AssetPortrait
+        from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
+
+        version = self.asset['currentVersionId']
+        value = payload([ref(version=version, mediaRole='reference_video')])
+        revision = self.asset['revision']
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_asset SET media_type='video', is_fictional_person=false WHERE asset_id=:id"),
+                             {'id': int(self.asset['id'])})
+            await db.commit()
+        for marked in (True, False):
+            async with self.sessions() as db:
+                result, _ = await AssetLifecycleService.mutate(db, self.owner, int(self.asset['id']), 'portrait',
+                    AssetPortrait(revision=revision, isFictionalPerson=marked), str(uuid4()))
+                revision = result['data']['revision']
+                self.assertEqual(result['data']['isFictionalPerson'], marked)
+            compiled = await self.resolve(value, {'reference_video': ['video']})
+            self.assertEqual(compiled['media'][0]['mediaRole'], 'reference_video')
+            self.assertEqual(compiled['media'][0].get('virtualPortrait', False), marked)
+            self.assertEqual(compiled['referenceOrdinals'], {'1': [0]})
+
     async def test_virtual_frame_keeps_role_and_uses_model_registration_capability(self):
         for role in ('first_frame', 'last_frame'):
             value = self.input(mediaRole=role)

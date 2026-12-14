@@ -32,7 +32,7 @@ import SelectedReference from './SelectedReference.vue'
 import type { ReferenceCandidate } from '@/api/references'
 import type { DraftReference } from '@/api/creation'
 import ComposerPrompt from '@/components/creation/ComposerPrompt.vue'
-import { imagePromptIssue, promptText } from '@/utils/promptDocument'
+import { imagePromptIssue, missingPrompt, promptText } from '@/utils/promptDocument'
 import { removePromptReference } from '@/utils/promptEditorDocument'
 import GenerationDetail from './GenerationDetail.vue'
 import type { GenerationActivityState } from '@/composables/useGenerationActivity'
@@ -225,11 +225,16 @@ const promptIssue = computed(() => {
   if (kind.value === 'image') return imagePromptIssue(promptDocument.value, references.value)
   return h3Prompt.value && Array.from(h3Prompt.value).length > 7000 ? 'H3 提示词最多 7000 个字符' : ''
 })
-const needsEditInstructions = computed(() => kind.value === 'video' && operation.value && method.value === 'edit'
-  && Boolean(sourceVideo.value) && !promptDocument.value.content.some(paragraph =>
-    paragraph.content.some(node => node.type === 'text' && node.text.trim())))
+const promptRequirement = computed(() => {
+  if (kind.value === 'image') return missingPrompt(promptDocument.value, imageEdit.value ? 'imageEdit' : 'image')
+  // 首尾帧允许仅提供首帧，延长模式由适配器补充延长指令。
+  if (!isH3(selected.value) && (frames.value || (operation.value && method.value === 'extend'))) return ''
+  return missingPrompt(promptDocument.value, operation.value && method.value === 'edit' ? 'edit' : 'video')
+})
+const needsEditInstructions = computed(() => operation.value && method.value === 'edit'
+  && Boolean(sourceVideo.value && promptRequirement.value))
 const referenceNotice = computed(() => mediaCheck.issue.value || referenceDurationIssue.value || referenceCheck.error.value)
-const generationBlock = computed(() => (imageEdit.value && !promptText(promptDocument.value).trim() ? '请填写图片修改说明' : '') || (h3Prompt.value?.trim() === '' ? '请输入视频描述' : '') || promptIssue.value || (imageEdit.value && !originalImage.value ? '请选择要编辑的图片' : '') || (frames.value && isH3(selected.value) && !references.value.length ? '请选择首帧或尾帧' : frames.value && !isH3(selected.value) && !frameSlots.value[0]?.item ? '请先选择首帧' : '') || (operation.value && !sourceVideo.value ? '请添加待处理的视频' : '') || mediaCheck.issue.value || (mediaCheck.checking.value ? '正在检查已选素材…' : '') || referenceDurationIssue.value || referenceCheck.block.value || submissionMaterialBlock.value || generationLocationBlock.value)
+const generationBlock = computed(() => promptRequirement.value || promptIssue.value || (imageEdit.value && !originalImage.value ? '请选择要编辑的图片' : '') || (frames.value && isH3(selected.value) && !references.value.length ? '请选择首帧或尾帧' : frames.value && !isH3(selected.value) && !frameSlots.value[0]?.item ? '请先选择首帧' : '') || (operation.value && !sourceVideo.value ? '请添加待处理的视频' : '') || mediaCheck.issue.value || (mediaCheck.checking.value ? '正在检查已选素材…' : '') || referenceDurationIssue.value || referenceCheck.block.value || submissionMaterialBlock.value || generationLocationBlock.value)
 function removeSelected(item: DraftReference) {
   if (draftLocked.value || opening.value || generation.locked.value) return
   removeReference(item)
@@ -436,15 +441,13 @@ watch(() => [latestSubmitted.value, generation.sameAsAccepted.value, draftLocked
 })
 const generationBusy = computed(() => Boolean(submissionFeedback.value?.busy))
 const buttonLabel = computed(() => generation.submitting.value ? '保存任务…' : generation.checking.value || generation.generating.value ? '检查参数…' : submissionFeedback.value?.label)
+const actionLocked = computed(() => draftLocked.value || opening.value || generationBusy.value ||
+  generation.locked.value || generation.generating.value || generation.sameAsAccepted.value)
 async function checkGeneration() {
-  if (generationBlock.value || draftLocked.value || generationBusy.value || generation.sameAsAccepted.value) return
-  if (needsEditInstructions.value) {
-    promptEditor.value?.focus()
-    return
-  }
+  if (generationBlock.value || actionLocked.value) return
   if (elementTarget.requested.value && (!elementTarget.target.value || kind.value !== 'image'))
     return
-  if (!(await formRef.value?.validate().catch(() => false)) || draftLocked.value || generationBlock.value || needsEditInstructions.value) return
+  if (!(await formRef.value?.validate().catch(() => false)) || actionLocked.value || generationBlock.value) return
   if (props.currentFolder) folderId.value = props.currentFolder
   await generation.generate()
 }
@@ -502,7 +505,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" @submit.prevent>
     <ElFormItem ref="promptField" prop="prompt" :show-message="false">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
-      :needs-source-video="Boolean(operation && !sourceVideo)" @source-video="pickSource"
+      :has-reference-video="videos.length > 0" :needs-source-video="Boolean(operation && !sourceVideo)" @source-video="pickSource"
       :estimated-cost="quote.label" :estimate-detail="imageQuote?.detail" :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :checking-references="referenceCheck.checking.value || mediaCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :h3-text-only="h3TextOnly" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-ratio-locked="frames || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
@@ -632,7 +635,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
       <Button variant="ghost" class="creation-drafts-close" aria-label="关闭创作参数记录" title="关闭" @click="draftsOpen = false"><IconX :size="16" /></Button>
     </div>
     <section class="creation-drafts" aria-label="已保存的创作参数列表">
-      <p v-if="draftsLoading" role="status">读取中…</p>
+      <p v-if="draftsLoading" :class="{ 'sr-only': drafts.length }" role="status">读取中…</p>
       <EmptyState v-else-if="!drafts.length">当前项目暂无已保存的{{ kind === 'image' ? '图片' : '视频' }}创作参数。</EmptyState>
       <ul>
         <li v-for="item in drafts" :key="item.id">
@@ -673,6 +676,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 </template>
 
 <style scoped>
+
 .frame-picker-button, .frame-direction { font-size:12px; }
 .frame-direction { align-self:center; color:var(--muted-foreground); }
 .frame-picker-button { display:grid; place-content:center; gap:2px; align-self:center; box-sizing:border-box; flex:0 0 var(--composer-thumbnail-size); width:var(--composer-thumbnail-size); height:var(--composer-thumbnail-size); padding:0; line-height:1.2; border:1px dashed var(--border); border-radius:7px; background:var(--surface-hover); color:var(--foreground); cursor:pointer; }

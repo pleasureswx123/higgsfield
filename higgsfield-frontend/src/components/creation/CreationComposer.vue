@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import StudioPopover from '@/components/ui/StudioPopover.vue'
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount, onActivated } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
-import { ElInputNumber } from 'element-plus'
+import { ElInputNumber, ElTooltip } from 'element-plus'
 import { IconCircle, IconCircleDot, IconChevronLeft, IconChevronRight, IconPhoto, IconVideo, IconPlus, IconAt, IconSparkles, IconDiamond, IconMaximize, IconClock, IconVolume, IconVolumeOff, IconArrowLeft, IconArrowRight, IconScissors, IconLayoutColumns } from '@tabler/icons-vue'
 import { seedanceVideoSize } from '@/utils/seedanceVideoSize'
 import { requestedVideoSeconds } from '@/utils/requestedVideoSeconds'
@@ -23,6 +23,7 @@ const props = withDefaults(defineProps<{
   parameters?: Record<string, Scalar>
   projectRequired?: boolean
   needsSourceVideo?: boolean
+  hasReferenceVideo?: boolean
   needsEditInstructions?: boolean
   checkingReferences?: boolean
   generationBlock?: string
@@ -244,6 +245,19 @@ function ratioLabel(value: Scalar | undefined) {
   return labels[String(value)] ?? String(value ?? '选择画幅')
 }
 const resolutionLabel = (value: Scalar | undefined) => String(value ?? '选择清晰度').replace(/^4k$/i, '4K')
+const editRisk = computed(() => props.kind === 'video' && props.creationMethod === 'free'
+  && seedance25.value && props.hasReferenceVideo && screenFields.value?.ratios.includes('adaptive')
+  && props.selected?.parametersSchema.properties.duration?.enum?.includes(-1)
+  && (valueOf('ratio') !== 'adaptive' || valueOf('duration') !== -1))
+function followSourceVideo() {
+  if (!editRisk.value || props.disabled) return
+  emit('parameter', 'ratio', 'adaptive')
+  emit('parameter', 'duration', -1)
+  menu.value = ''
+}
+const overEstimate = ref(false)
+const generationHint = computed(() => props.generationBlock ||
+  (props.activeTask ? '本次内容已提交，请修改创作内容后再生成' : props.estimateDetail))
 const generationLabel = computed(() => {
   if (props.kind === 'image') {
     const batch = quickParameters.value.find(([name]) => ['count', 'n', 'num_images', 'batch_size'].includes(name))
@@ -385,7 +399,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
           <StudioPopover v-else placement="top-start" trigger="click" :width="340" :visible="menu === 'models'" :disabled="disabled" @update:visible="menu = $event ? 'models' : ''" popper-class="creation-control-popover">
             <template #reference><button type="button" class="composer-tool composer-model" :disabled="disabled" aria-label="创作模型"><IconSparkles :size="16" /><ParameterLabel :options="modelOptions.map(modelTitle)">{{ selected ? modelTitle(selected) : '选择模型' }}</ParameterLabel> <span>›</span></button></template>
             <div class="model-menu-list">
-              <p v-if="loading" role="status">正在读取模型…</p>
+              <p v-if="loading" :class="{ 'sr-only': modelOptions.length }" role="status">正在读取模型…</p>
               <EmptyState v-else-if="!modelOptions.length" compact>暂无可用模型</EmptyState>
               <button v-for="model in modelOptions" :key="model.versionId" type="button" class="model-menu-option" :class="{ active: selected?.versionId === model.versionId }" @click="emit('model', model.versionId); menu = ''">
                 <IconSparkles :size="17" /><span><strong>{{ modelTitle(model) }}</strong></span><span v-if="selected?.versionId === model.versionId">✓</span>
@@ -413,6 +427,10 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
           <StudioPopover v-if="screenFields && !(sourceOutput && sample)" placement="top" :width="280" :disabled="disabled" :visible="menu === 'screen'" @update:visible="menu = $event ? 'screen' : ''" popper-class="creation-control-popover">
             <template #reference><button type="button" class="composer-tool composer-screen-settings" :class="{ 'image-screen-size': kind === 'image' }" :disabled="disabled" :aria-label="screenTitle" :title="screenTitle"><IconMaximize :size="16" /><ParameterLabel :options="screenLabelOptions">{{ screenSummary }}</ParameterLabel></button></template>
             <div class="image-settings">
+              <div v-if="editRisk" class="edit-advice">
+                <span>如果要编辑原视频，画幅和时长必须跟随原片。仅参考风格或动作时可保留当前设置。</span>
+                <button type="button" :disabled="disabled" @click="followSourceVideo">画幅和时长跟随原片</button>
+              </div>
               <div v-if="kind === 'image' || !follows" role="group" aria-label="画幅">
                 <span class="parameter-label">画幅</span>
                 <div class="parameter-options ratio-options">
@@ -521,12 +539,18 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         <button v-if="needsSourceVideo && !jobBusy && !checking && !activeTask" type="button" class="composer-generate" :disabled="disabled || saving" @click="emit('sourceVideo', $event.currentTarget as HTMLElement)">
           <strong>{{ creationMethod === 'extend' ? '选择待延长视频' : '选择待编辑视频' }}</strong>
         </button>
-        <div v-else class="generate-surface">
-        <button type="button" class="composer-generate" :title="generationBlock || (activeTask ? '本次内容已提交，请修改创作内容后再生成' : estimateDetail)" :aria-busy="checking || jobBusy || checkingReferences" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
-          <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : checkingReferences ? '检查素材…' : needsEditInstructions ? '填写修改说明' : generationLabel }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
-        </button>
-          <span v-if="estimatedCost && !projectRequired && !checking && !jobBusy && !activeTask" class="composer-estimate" aria-live="polite">{{ estimatedCost }} <slot name="estimate-info" /></span>
-        </div>
+        <ElTooltip v-else placement="top" :offset="10" :show-after="280" :hide-after="60"
+          :popper-style="overEstimate ? { visibility: 'hidden' } : {}"
+          :disabled="!generationHint" :content="generationHint" :enterable="false"
+          :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }"
+          popper-class="composer-generation-hint">
+          <div class="generate-surface" @pointerleave="overEstimate = false">
+            <button type="button" class="composer-generate" :aria-description="generationHint" :aria-busy="checking || jobBusy || checkingReferences" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
+              <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : checkingReferences ? '检查素材…' : needsEditInstructions ? '填写修改说明' : generationLabel }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
+            </button>
+            <span v-if="estimatedCost && !projectRequired && !checking && !jobBusy && !activeTask" class="composer-estimate" aria-live="polite" @pointerenter="overEstimate = true" @pointerleave="overEstimate = false">{{ estimatedCost }} <slot name="estimate-info" /></span>
+          </div>
+        </ElTooltip>
       </div>
       </div>
       <div v-if="sizeIssue" class="composer-size-error" role="alert">
@@ -572,6 +596,8 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
 .composer-model :deep(.el-select__wrapper) { min-height:28px; background:var(--surface-hover); border-radius:8px; box-shadow:none; }
 .composer-page { padding:4px 6px; }
 .source-output-note { cursor:default; }
+.edit-advice { display:grid; gap:8px; padding:10px; font-size:12px; line-height:1.6; border-radius:9px; background:var(--surface); color:var(--foreground); }
+.edit-advice button { border:1px solid var(--border); background:var(--surface-raised); color:var(--foreground); padding:6px; border-radius:7px; font-weight:600; }
 .composer-screen-settings { font-variant-numeric:tabular-nums; }
 .seed-input {
   display:block; box-sizing:border-box; width:100%; height:32px; margin-top:8px; padding:0 9px;
@@ -584,6 +610,8 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
 .composer-generate { display:grid; align-content:center; justify-items:center; gap:4px; width:100%; flex:1 0 auto; min-height:44px; border:0; border-radius:13px; background:var(--primary); color:var(--primary-foreground); box-shadow:0 3px 0 color-mix(in srgb,var(--primary) 65%,black); font-size:12px; cursor:pointer; }
 .generate-surface { position:relative; display:grid; flex:1; align-content:center; justify-items:center; gap:2px; border-radius:13px; background:var(--primary); color:var(--primary-foreground); box-shadow:0 3px 0 color-mix(in srgb,var(--primary) 65%,black); }
 .generate-surface .composer-generate { min-height:0; box-shadow:none; background:transparent; }
+.generate-surface .composer-generate:disabled { pointer-events:none; }
+.generate-surface:has(.composer-generate:disabled) { cursor:not-allowed; }
 .generate-surface .composer-generate::after { content:""; position:absolute; inset:0; border-radius:13px; }
 .composer-estimate { display:flex; align-items:center; justify-content:center; font-size:11px; gap:2px; pointer-events:none; }
 .composer-submit:has(.composer-estimate) { flex-basis:168px; }
@@ -696,12 +724,13 @@ button:disabled { opacity:.45; cursor:not-allowed; }
   :is(.creation-composer-bar, .creation-control-popover, .creation-reference-popover,
       .reference-scope-menu, .reference-sort-menu, .prompt-element-suggestions,
       .prompt-reference-preview, .creation-expanded)
-    button:enabled:not([aria-disabled="true"]):where(:not(.reference-enlarge)):hover {
+    button:enabled:not([aria-disabled="true"]):where(:not(.reference-enlarge, .composer-generate, .cost-info)):hover {
     background-color: color-mix(in srgb, var(--foreground) 6%, var(--surface-hover));
     cursor: pointer;
   }
 
-  .creation-composer-bar button.composer-generate:enabled:hover {
+  .composer-submit > .composer-generate:enabled:hover,
+  .generate-surface:hover:has(> .composer-generate:enabled) {
     background-color: color-mix(in srgb, var(--primary) 92%, white);
   }
 
@@ -723,7 +752,7 @@ button:disabled { opacity:.45; cursor:not-allowed; }
   :is(.creation-composer-bar, .creation-control-popover, .creation-reference-popover,
       .reference-scope-menu, .reference-sort-menu, .prompt-element-suggestions,
       .prompt-reference-preview, .creation-expanded)
-    :where(button, input, textarea, [contenteditable="true"], .duration-control) {
+    :where(button, input, textarea, [contenteditable="true"], .duration-control, .generate-surface) {
     transition: background-color 140ms ease-out, border-color 140ms ease-out;
   }
 }

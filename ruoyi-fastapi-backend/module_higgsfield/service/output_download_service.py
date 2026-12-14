@@ -15,7 +15,7 @@ import httpx
 
 from module_higgsfield.service.storage_io_service import file_operation, open_source
 from module_higgsfield.service.storage_service import StorageService
-from module_higgsfield.service.output_range_download import download_ranges, range_facts, strong_etag
+from module_higgsfield.service.output_range_download import NetworkTimer, RangeNodes, download_ranges, range_facts, strong_etag
 
 CHUNK_BYTES = 65536
 HTTPS_PORT = 443
@@ -87,13 +87,19 @@ class OutputDownloadService:
         if kind not in {'image', 'video'}:
             raise ValueError('只允许归档图片和视频')
         started, last_report = perf_counter(), 0.0
-        metrics = {'requests': 0, 'resumeCount': 0, 'receivedBytes': 0, 'connections': 1,
+        sample_time, sample_bytes = started, 0
+        metrics = {'writeSeconds': 0.0, 'slowSwitches': 0, 'requests': 0, 'resumeCount': 0, 'receivedBytes': 0, 'connections': 1,
                    'dnsSeconds': None, 'firstByteSeconds': None}
         async def report(size, total, stage='downloading', force=False):
-            nonlocal last_report
+            nonlocal last_report, sample_time, sample_bytes
             now = perf_counter()
             if progress is not None and (force or now - last_report >= 5):
                 last_report = now
+                if size == 0:
+                    sample_time = now
+                elif now - sample_time >= 1:
+                    metrics['bytesPerSecond'] = round((size - sample_bytes) / (now - sample_time))
+                    sample_time, sample_bytes = now, size
                 await progress({**metrics, 'bytes': size, 'totalBytes': total,
                                 'elapsedSeconds': round(now - started, 3), 'stage': stage})
 
@@ -107,14 +113,14 @@ class OutputDownloadService:
             async with httpx.AsyncHTTPTransport(retries=0, trust_env=False) as transport:
                 preferred = 0
 
-                async def send(headers=None, *, attempts=3):
+                async def send(headers=None, *, attempts=3, node=None, read_timeout=30):
                     nonlocal preferred
                     for attempt in range(attempts):
-                        index = preferred
+                        index = preferred if node is None else node
                         request = httpx.Request('GET', targets[index],
                             headers={'Host': host, 'Accept-Encoding': 'identity', **(headers or {})},
                             extensions={'sni_hostname': tls_name,
-                                        'timeout': {'connect': 10, 'read': 30, 'write': 30, 'pool': 10}})
+                                        'timeout': {'connect': 10, 'read': read_timeout, 'write': 30, 'pool': 10}})
                         metrics['requests'] += 1
                         try:
                             response = await transport.handle_async_request(request)
@@ -126,8 +132,9 @@ class OutputDownloadService:
                             continue
                         preferred = index
                         return response
+                timer = NetworkTimer()
                 probe = kind == 'video' and self.policy.range_concurrency > 1
-                response = await send({'Range': 'bytes=0-0'} if probe else None)
+                response = await timer.wait(send({'Range': 'bytes=0-0'} if probe else None))
                 metrics['firstByteSeconds'] = round(perf_counter() - started, 3)
                 try:
                     ranged = False
@@ -139,7 +146,7 @@ class OutputDownloadService:
                         ranged = etag is not None and total >= 1_048_576
                         await response.aclose()
                         if not ranged:
-                            response = await send()
+                            response = await timer.wait(send())
                     if (
                         (not ranged and response.status_code != HTTP_OK)
                         or response.headers.get('content-encoding', 'identity').lower() != 'identity'
@@ -156,21 +163,33 @@ class OutputDownloadService:
                         if ranged:
                             metrics['connections'] = self.policy.range_concurrency
                             await download_ranges(send, handle, total, etag,
-                                                  self.policy.range_concurrency, report, metrics)
+                                                  self.policy.range_concurrency, report, metrics,
+                                                  nodes=RangeNodes(len(targets), preferred), timer=timer)
                             size = total
                         else:
-                            async for chunk in response.aiter_bytes(chunk_size=CHUNK_BYTES):
+                            stream = response.aiter_bytes(chunk_size=CHUNK_BYTES)
+                            while True:
+                                try:
+                                    chunk = await timer.wait(anext(stream))
+                                except StopAsyncIteration:
+                                    break
                                 size += len(chunk)
                                 if size > maximum:
                                     raise ValueError('媒体下载超过允许大小')
+                                write_start = perf_counter()
                                 await file_operation(handle.write, chunk)
+                                metrics['writeSeconds'] += perf_counter() - write_start
                                 metrics['receivedBytes'] += len(chunk)
                                 await report(size, total)
                             if total is not None and size != total:
                                 raise ValueError('下载文件长度不完整')
+                        write_start = perf_counter()
                         await file_operation(handle.flush)
                         await file_operation(os.fsync, handle.fileno())
+                        metrics['writeSeconds'] = round(metrics['writeSeconds'] + perf_counter() - write_start, 3)
+                        metrics['networkSeconds'] = round(timer.seconds, 3)
                         await report(size, total, 'verifying', True)
+                        verify_start = perf_counter()
                         def checksum():
                             handle.seek(0)
                             digest = hashlib.sha256()
@@ -181,6 +200,7 @@ class OutputDownloadService:
                         metadata = await file_operation(self.storage.verify_media, handle)
                         if not metadata['mime_type'].startswith(kind + '/'):
                             raise ValueError('下载媒体实际类型与输出类型不一致')
+                        metrics['verifySeconds'] = round(perf_counter() - verify_start, 3)
                         await report(size, total, 'complete', True)
                 finally:
                     await response.aclose()

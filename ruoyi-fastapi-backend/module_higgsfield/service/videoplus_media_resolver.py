@@ -65,7 +65,7 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                 WorkspaceService.conflict('PROVIDER_MEDIA_UNSUPPORTED', str(error))
         storage = self.storage or StorageService()
         identities, registered = {}, set()
-        portrait_ordinals = {item['ordinal'] for item in media
+        portrait_ordinals = {item['ordinal']: {'image': 'Image', 'video': 'Video'}[item['mediaType']] for item in media
                              if alias in SEEDANCE_25 and (item['mediaRole'] == 'reference_person' or item.get('virtualPortrait') is True)}
         project = 'eva' if alias.startswith('mm-eva-') else 'nova'
         for item in media:
@@ -116,12 +116,13 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                 registration_ids.add(identity)
                 # 先发起所有人物的注册，让供应商同时处理；不能等待第一张就绪才注册第二张。
                 await self.person_reference(context, identity, urls.get(ordinal),
-                    project=project, register_only=True)
+                    project=project, asset_type=portrait_ordinals[ordinal], register_only=True)
         portraits = {}
         for ordinal, identity in identities.items():
             if ordinal in portrait_ordinals:
                 if identity not in portraits:
-                    portraits[identity] = await self.person_reference(context, identity, urls.get(ordinal), project=project)
+                    portraits[identity] = await self.person_reference(context, identity, urls.get(ordinal),
+                                                                     project=project, asset_type=portrait_ordinals[ordinal])
                 urls[ordinal] = portraits[identity]
         # 必须等全部人物查询结束后再检查，避免后面的慢查询消耗前面地址的剩余有效期。
         for ordinal, identity in identities.items():
@@ -132,7 +133,7 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                     )
         return urls
 
-    async def person_reference(self, context, upload_id, source, *, project, register_only=False, group_id=None):
+    async def person_reference(self, context, upload_id, source, *, project, asset_type, register_only=False, group_id=None):
         """复用同一上传、账号和区域的素材注册事实；结果不明时不重复注册。"""
         async with context.sessions() as db:
             job, now = await JobLeaseService.guard(db, context.lease)
@@ -143,7 +144,8 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
             upload = await ProviderUploadDao.get(db, upload_id)
             scope = (upload.asset_version_id, upload.account_id, upload.credential_version_id)
             await ProviderUploadDao.lock_scope(db, *scope)
-            prior = await ProviderUploadDao.registration(db, *scope, project)
+            original = await ProviderCallDao.get(db, upload.provider_call_id)
+            prior = await ProviderUploadDao.registration(db, *scope, project, rendition=original.request_metadata.get('rendition'))
             if prior and prior.provider_upload_id != upload_id:
                 prior_call = await ProviderCallDao.locked(db, prior.provider_call_id)
                 if prior_call.response_metadata['assetRegistrations'][project]['state'] != 'invalid':
@@ -166,10 +168,11 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
             # 分组接口不持有事务；获取后重新检查注册记录，避免并发重复注册。
             group_id = await transport.virtual_asset_group(project)
             return await self.person_reference(context, upload_id, source, project=project,
-                                             register_only=register_only, group_id=group_id)
+                                             asset_type=asset_type, register_only=register_only, group_id=group_id)
         if needs_registration:
             ProviderExchangeService.bind(transport, context, registration_call.call_id)
-            response = await transport.register_asset(source.get_secret_value(), project=project, asset_type='Image', name='人物参考图',
+            response = await transport.register_asset(source.get_secret_value(), project=project, asset_type=asset_type,
+                                                      name='人物参考视频' if asset_type == 'Video' else '人物参考图',
                                                       **({'group_id': group_id} if group_id else {}))
             await self.record_asset_call(context, registration_call.call_id, response)
             if response.transport != 'response':
@@ -200,7 +203,7 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
         if response.transport != 'response':
             WorkspaceService.conflict('ASSET_QUERY_UNCONFIRMED', '素材查询未确认，保留原注册，不会自动重新注册')
         try:
-            state = VideoPlusAssetResponseService.status(response.http_status or 0, response.body, expected_id=registration['id'])
+            state = VideoPlusAssetResponseService.status(response.http_status or 0, response.body, expected_id=registration['id'], expected_type=asset_type)
         except ValueError:
             WorkspaceService.conflict('ASSET_QUERY_UNCONFIRMED', '素材查询没有返回可确认的状态，保留原注册')
         if state in {'Expired', 'Deleted'}:
@@ -223,7 +226,7 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
         if state != 'Active':
             WorkspaceService.conflict('ASSET_PROCESSING' if state == 'Processing' else 'ASSET_REGISTRATION_FAILED',
                 '人物参考素材正在处理' if state == 'Processing' else '人物参考素材注册失败')
-        return SecretStr(VideoPlusAssetResponseService.reference(response.http_status, response.body, expected_id=registration['id']))
+        return SecretStr(VideoPlusAssetResponseService.reference(response.http_status, response.body, expected_id=registration['id'], expected_type=asset_type))
 
     @staticmethod
     async def asset_call(db, job, now, upload, operation, project, worker):

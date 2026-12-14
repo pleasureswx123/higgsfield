@@ -52,7 +52,7 @@ function close() {
     :close-on-press-escape="canClose"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" title="作品转素材" />
+      <DialogHeading :busy="loading || folderLoading || checking" :title-id="titleId" :title-class="titleClass" title="作品转素材" />
     </template>
     <template v-if="result">
       <p role="status">已创建素材“{{ result.name }}”，原作品和任务记录保留。</p>
@@ -85,7 +85,7 @@ function close() {
               @clear="filter"
             /><Button variant="ghost" :disabled="locked" @click="filter">搜索</Button>
           </div>
-          <p v-if="loading" role="status">正在加载项目…</p>
+          <span v-if="loading" class="sr-only" role="status">正在加载项目…</span>
           <button
             v-for="project in projects"
             :key="project.id"
@@ -109,7 +109,7 @@ function close() {
           <p class="muted">已选项目 ID：{{ fields.projectId }}</p>
         </div>
       </ElFormItem>
-      <p v-if="checking" role="status">正在核验目标项目权限…</p>
+      <span v-if="checking" class="sr-only" role="status">正在核验目标项目权限…</span>
       <ElFormItem v-if="allowed" label="目标目录">
         <div class="output-target">
           <p>
@@ -118,7 +118,7 @@ function close() {
           <Button v-if="trail.length" variant="ghost" :disabled="locked" @click="enter()"
             >返回上级</Button
           >
-          <p v-if="folderLoading" role="status">正在加载子目录…</p>
+          <span v-if="folderLoading" class="sr-only" role="status">正在加载子目录…</span>
           <button
             v-for="folder in folders"
             :key="folder.id"

@@ -1428,3 +1428,13 @@ test('GPT Image 2 预估区分两种输入、整批输出、自动质量与缺�
   assert.match(quote({aspect_ratio: 'Custom', custom_size: '17x17'}), /规格/)
   assert.match(quote({}, [undefined]), /尺寸未知/)
 })
+
+test('必填提示词不能只写素材提及、空格或不可见字符', () => {
+  const { missingPrompt } = promptHelpers()
+  const content = [{ type: 'mention', referenceKey: 'a' }, { type: 'text', text: '  \n\u200b' }]
+  const body = { content: [{ content }] }
+  for (const mode of ['image', 'imageEdit', 'video', 'edit']) assert.match(missingPrompt(body, mode), /请填写/)
+  assert.equal(missingPrompt(body, 'optional'), '')
+  content.push({ type: 'text', text: '镜头拉远' })
+  assert.equal(missingPrompt(body, 'video'), '')
+})

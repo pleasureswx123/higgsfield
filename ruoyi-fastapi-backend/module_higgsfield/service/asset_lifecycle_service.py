@@ -111,8 +111,8 @@ class AssetLifecycleService:
                 if action == 'rename':
                     asset.asset_name = payload.name
                 elif action == 'portrait':
-                    if asset.media_type != 'image':
-                        cls.fail('ASSET_TYPE_INVALID', '只有图片可以标记为虚拟人物')
+                    if asset.media_type not in {'image', 'video'}:
+                        cls.fail('ASSET_TYPE_INVALID', '只有图片和视频可以标记为虚拟人物')
                     if asset.is_fictional_person != payload.is_fictional_person:
                         asset.is_fictional_person = payload.is_fictional_person
                         await ElementContentService.sync_primary_portrait(db, user, project_id, asset, now)

@@ -36,7 +36,10 @@ class GenerationActivityDao:
             .where(HfTaskEvent.job_id.in_(identities), HfTaskEvent.payload.has_key('stage'))
             .distinct(HfTaskEvent.job_id).order_by(HfTaskEvent.job_id, HfTaskEvent.sequence.desc()))).all()
         # 只在服务内提取状态；不向客户端返回请求正文或供应商凭据。
-        calls = (await db.execute(select(HfProviderCall.job_id, HfProviderCall.request_metadata)
+        calls = (await db.execute(select(HfProviderCall.job_id, HfProviderCall.request_metadata,
+            HfProviderCall.credential_version_id, HfProviderCall.operation, HfProviderCall.state,
+            HfProviderCall.acceptance, HfProviderCall.http_status, HfProviderCall.business_code,
+            HfProviderCall.response_id, HfProviderCall.response_metadata)
             .where(HfProviderCall.job_id.in_(identities), HfProviderCall.operation.in_(('image', 'video_submit', 'video_poll')))
             .distinct(HfProviderCall.job_id).order_by(HfProviderCall.job_id, HfProviderCall.create_time.desc(), HfProviderCall.call_id.desc()))).all()
         return dict(stages), {row.job_id: row for row in calls}

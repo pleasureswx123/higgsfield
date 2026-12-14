@@ -78,7 +78,7 @@ async function close() {
     :close-on-click-modal="false"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" title="项目元素属性" />
+      <DialogHeading :busy="loading" :title-id="titleId" :title-class="titleClass" title="项目元素属性" />
     </template>
     <p class="muted">定义更新会生成新版本，不覆盖已有元素修订中的属性快照。</p>
     <div class="property-settings-layout">
@@ -89,7 +89,7 @@ async function close() {
             >刷新</Button
           >
         </div>
-        <p v-if="loading" role="status">加载中…</p>
+        <span v-if="loading" class="sr-only" role="status">加载中…</span>
         <button
           v-for="definition in rows"
           :key="definition.id"

@@ -33,6 +33,28 @@ class GenerationDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('可能包含真人', result['message'])
         self.assertNotIn('secret-key', result['message'])
 
+    def test_edit_failure_needs_matching_final_poll_and_verified_constraints(self):
+        error = {'code': 'InvalidParameter.TaskTypeConstraint', 'message':
+                 'Seedance identified your task as video editing based on your prompt. '
+                 'Issues: [0] `ratio` must be `adaptive`. [1] `duration` must be -1. private'}
+        body = {'id': 'original', 'status': 'failed', 'error': error}
+        exchange = {'httpStatus': 200, 'transport': 'response', 'finishedAt': 'end', 'response': body}
+        call = self.call(operation='video_poll', acceptance='not_applicable', http_status=200,
+                         request_metadata={'upstreamTaskId': 'original', 'exchanges': {'one': exchange}},
+                         response_metadata={'upstreamState': 'failed', 'failureReason': 'failed'})
+        result = Service.project(self.job(), call)
+        self.assertEqual(result['code'], 'VIDEO_EDIT_PARAMETER_CONSTRAINT')
+        self.assertEqual(result['title'], '视频编辑参数不符合要求')
+        self.assertEqual(result['message'], '模型识别到本次任务为视频编辑，输出比例和时长必须跟随原视频。\n\n请将画面比例调整为「自适应」，生成时长调整为「自动」，或切换到「编辑视频」模式后重新生成。')
+        self.assertNotIn('private', str(result))
+        for change in ({'id': 'another'}, {'status': 'running'}, {'error': error | {'code': 'other'}},
+                       {'error': error | {'message': 'other'}}):
+            exchange['response'] = body | change
+            self.assertEqual(Service.project(self.job(), call)['code'], 'UPSTREAM_TASK_FAILED')
+        exchange['response'] = body
+        exchange['transport'] = 'timeout'
+        self.assertEqual(Service.project(self.job(), call)['code'], 'UPSTREAM_TASK_FAILED')
+
     def test_poll_reason_requires_original_binding_and_matching_current_state(self):
         call = self.call(operation='video_poll', acceptance='not_applicable',
                          request_metadata={'upstreamTaskId': 'original'},

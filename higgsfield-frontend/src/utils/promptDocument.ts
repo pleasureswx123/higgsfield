@@ -1,5 +1,17 @@
 import type { DraftBody, DraftReference, PromptNode } from '@/api/creation'
 export type PromptDocument = DraftBody['prompt']
+// 素材提及和编辑器留下的不可见字符不能代替文字描述。
+export function missingPrompt(body: PromptDocument, mode: 'image' | 'imageEdit' | 'video' | 'edit' | 'optional'): string {
+  if (mode === 'optional' || body.content.some(p => p.content.some(node =>
+    node.type === 'text' && /[^\s\u200b-\u200d\ufeff]/u.test(node.text)))) return ''
+  return {
+    image: '请填写图片提示词，例如画面主体和场景。',
+    imageEdit: '请填写图片修改说明，例如要替换的背景。',
+    video: '请填写视频提示词，例如主体动作或镜头运动。',
+    edit: '请填写视频修改说明，例如要修改和保留的内容。',
+  }[mode]
+}
+
 export function promptText(body: PromptDocument): string {
   return body.content
     .map((paragraph) =>

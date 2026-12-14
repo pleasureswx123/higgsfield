@@ -250,7 +250,7 @@ class ElementService:
         if not sources:
             return None
         asset = sources[0][1]
-        if asset.media_type != 'image' or asset.del_flag != '0':
+        if asset.media_type not in {'image', 'video'} or asset.del_flag != '0':
             return None
         linked = []
         if asset.is_fictional_person != revision.is_fictional_person:

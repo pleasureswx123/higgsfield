@@ -8,6 +8,7 @@ from pydantic import TypeAdapter, ValidationError
 from module_higgsfield.entity.vo.generated_output_vo import DiscoveredOutput
 from module_higgsfield.entity.vo.provider_submission_vo import ProviderSubmissionResult, SafeIdentifier
 from module_higgsfield.entity.vo.video_provider_fact_vo import VideoProviderFact
+from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
 from module_higgsfield.service.usage_normalization_service import UsageNormalizationService
 
 HTTP_SUCCESS_START, HTTP_SUCCESS_END = 200, 300
@@ -30,45 +31,11 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 class VideoPlusResponseService:
     @staticmethod
-    def privacy_rejection(http_status, body):
-        """仅识别已核实的原生视频素材拒绝。有受理标识时继续核查。"""
-        if (http_status != 400 or not isinstance(body, dict) or body.get('id') != ''
-                or any(key in body for key in ('task', 'task_id', 'choices', 'data'))):
-            return None
-        base, error = body.get('base_resp'), body.get('error')
-        if not isinstance(base, dict) or base.get('status_code') != 1033 or not isinstance(error, dict):
-            return None
-        if error.get('code') == 'InputImageSensitiveContentDetected.PrivacyInformation':
-            return 'INPUT_IMAGE_PRIVACY_REJECTED'
-        if error.get('code') == 'InputVideoSensitiveContentDetected.PrivacyInformation':
-            return 'INPUT_VIDEO_PRIVACY_REJECTED'
-        return None
-
-    @staticmethod
     def submission(http_status: int, body: object, *, native=False, sample_flow=False, h3=False) -> ProviderSubmissionResult:
         facts = {'acceptance': 'unknown', 'transport': 'response', 'httpStatus': http_status}
-        privacy = VideoPlusResponseService.privacy_rejection(http_status, body) if native else None
-        if privacy:
-            return ProviderSubmissionResult(**(facts | {'acceptance': 'rejected', 'businessCode': privacy}))
-        # 只识别已验证的输入拒绝，带有受理标识的响应仍需核查。
-        error = body.get('error') if isinstance(body, dict) else None
-        if (http_status == 400 and isinstance(error, dict)
-                and error.get('code') in ('400', 400)
-                and isinstance(error.get('message'), str)
-                and not any(key in body for key in ('id', 'choices', 'task'))):
-            message = error['message']
-            code = None
-            if (message.startswith('litellm.BadRequestError: The request failed because the input image ')
-                    and 'may contain real person' in message):
-                code = 'INPUT_REAL_PERSON_REJECTED'
-            elif re.match(
-                r'^litellm\.BadRequestError: Error while downloading image, error: expected the aspect ratio '
-                r'to be between 0\.39 and 2\.50, but received image with aspect ratio: \d+(?:\.\d+)? instead\b',
-                message,
-            ):
-                code = 'INPUT_IMAGE_ASPECT_RATIO'
-            if code:
-                return ProviderSubmissionResult(**(facts | {'acceptance': 'rejected', 'businessCode': code}))
+        code = SubmissionRejectionService.classify(http_status, body, native=native)
+        if code:
+            return ProviderSubmissionResult(**(facts | {'acceptance': 'rejected', 'businessCode': code}))
         if isinstance(body, dict):
             try:
                 facts['responseId'] = IDENTIFIER.validate_python(body.get('id'))

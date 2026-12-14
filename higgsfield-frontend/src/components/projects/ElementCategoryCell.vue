@@ -45,9 +45,8 @@ async function select(value: string) {
       </button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="start" side="bottom" :side-offset="-height" class="category-cell-menu" @close-auto-focus.prevent="trigger?.focus({ preventScroll: true })">
-      <div class="category-menu-label">选择{{ fieldName }}</div>
-      <div v-if="isPerformer && memberOptions.loading.value" class="category-menu-label" role="status">加载中…</div>
-      <div v-else-if="isPerformer && memberOptions.error.value" class="category-menu-label" role="alert">{{ memberOptions.error.value }}<button type="button" @click="memberOptions.load(row.projectId)">重试</button></div>
+      <div class="category-menu-label" role="status">{{ isPerformer && memberOptions.loading.value ? '加载中…' : '选择' + fieldName }}</div>
+      <div v-if="isPerformer && memberOptions.error.value" class="category-menu-label" role="alert">{{ memberOptions.error.value }}<button type="button" @click="memberOptions.load(row.projectId)">重试</button></div>
       <DropdownMenuItem v-for="option in options" :key="option.value" :class="{ 'status-option-selected': isStatus && option.value === row.workStatus }" :disabled="saving || (isPerformer && (memberOptions.loading.value || Boolean(memberOptions.error.value)))" @select="select(option.value)"><span v-if="isStatus" class="element-status-dot" :class="`status-${option.value}`" aria-hidden="true" />{{ option.label }}<IconCheck v-if="isStatus && option.value === row.workStatus" class="status-check" :size="14" /></DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>

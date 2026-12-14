@@ -11,6 +11,7 @@ from PIL import Image
 
 from sqlalchemy import text
 
+from exceptions.exception import ServiceWarning
 from module_higgsfield.entity.vo.provider_media_policy_vo import ProviderMediaPolicies
 from module_higgsfield.service.generation_worker_service import GenerationWorkerService
 from module_higgsfield.service.job_lease_service import JobLeaseService
@@ -188,7 +189,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
             elif lines[0] in ('POST /v1/mm/assets HTTP/1.1', 'POST /v1/register/assets HTTP/1.1'):
                 payload = json.loads(body)
                 self.assertEqual(payload['ProjectName'], getattr(self, 'register_project', 'eva'))
-                self.assertEqual(payload['AssetType'], 'Image')
+                self.assertEqual(payload['AssetType'], getattr(self, 'registered_type', 'Image'))
                 self.assertEqual(payload['URL'], 'https://example.com/reference?signature=secret')
                 response = {'Id': getattr(self, 'registered_identity', 'asset-20261102155631-test'), 'base_resp': {'status_code': 0}}
             elif lines[0] in ('POST /v1/mm/assets/get HTTP/1.1', 'POST /v1/assets/get HTTP/1.1'):
@@ -196,7 +197,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                     return  # 模拟查询响应前连接断开，客户端必须保留原素材身份。
                 queried_id = json.loads(body)['Id']
                 self.assertIn(queried_id, {'asset-20261102155631-test', 'asset-renewed'})
-                response = {'Id': queried_id, 'AssetType': 'Image',
+                response = {'Id': queried_id, 'AssetType': getattr(self, 'registered_type', 'Image'),
                     'Status': getattr(self, 'asset_status', 'Processing' if self.mode == 'two_people' else 'Active'),
                     'URL': 'https://example.com/expired-download?expires=1', 'base_resp': {'status_code': 0}}
                 response.update(getattr(self, 'asset_response_patch', {}))
@@ -223,6 +224,8 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn('X-Biz-Id', headers)
                     response = {'code': 0, 'data': {'fileName': 'reference.png', 'url': response['url'], 'expiresIn': 3600,
                                 'assetType': 'image', 'contentType': 'image/png', 'size': str(len(received))}}
+                    if getattr(self, 'registered_type', None) == 'Video':
+                        response['data'].update(fileName='video.mp4', assetType='video', contentType='video/mp4')
                     if getattr(self, 'upload_responses', []):
                         response = self.upload_responses.pop(0)
                 if self.mode == 'unknown':
@@ -438,6 +441,12 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
     async def test_selected_portrait_reused_at_both_frame_positions(self):
         await self.check_native_portrait('first_frame', prewarm=True)
 
+    async def test_native_video_portrait_prewarm_and_reuse(self):
+        await self.check_native_portrait('reference_video', prewarm=True)
+
+    async def test_native_video_portrait_worker_registration(self):
+        await self.check_native_portrait('reference_video')
+
     async def check_native_portrait(self, role, prewarm=False):
         from unittest.mock import patch
         self.mode = 'native_video'
@@ -445,6 +454,21 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch('module_higgsfield.service.gateway_image_test.BASE', f'http://127.0.0.1:{port}'))
         async with self.sessions() as db:
             rules = {name: {'mediaTypes': ['image'], 'maxCount': 1} for name in ('first_frame', 'last_frame', 'reference_person')}
+            if role == 'reference_video':
+                import subprocess
+                from pathlib import Path
+                self.registered_type = 'Video'
+                self.expected_native_role = role
+                rules[role] = {'mediaTypes': ['video'], 'maxCount': 1}
+                clip = Path(self.temporary.name) / 'clip.mp4'
+                await asyncio.to_thread(subprocess.run, ['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                    'color=blue:size=960x540:rate=24', '-t', '5', '-c:v', 'libx264', str(clip)], check=True)
+                self.data = clip.read_bytes()
+                self.key = 'media/' + 'b' * 32
+                await asyncio.to_thread(self.write_source)
+                await db.execute(text("UPDATE hf_asset SET media_type='video', is_fictional_person=true"))
+                await db.execute(text("UPDATE hf_stored_file SET storage_key=:k,sha256=:sha,byte_size=:n,mime_type='video/mp4',width=960,height=540,seconds=5"),
+                                 {'k': self.key, 'sha': hashlib.sha256(self.data).hexdigest(), 'n': len(self.data)})
             await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.5', "
                                   "capabilities=jsonb_set(capabilities,'{referenceRules}',CAST(:rules AS jsonb))"),
                              {'rules': json.dumps({'maxTotal': 2, 'roles': rules})})
@@ -457,13 +481,18 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 media[-1]['virtualPortrait'] = True
             else:
                 self.expected_native_role = 'reference_image'
-            if prewarm:
+            if role == 'reference_video':
+                media[0].update(mediaType='video', mimeType='video/mp4', seconds='5', width=960, height=540,
+                                sha256=hashlib.sha256(self.data).hexdigest(), byteSize=str(len(self.data)))
+                snapshot['compiled']['videoAdaptation'] = 1
+            elif prewarm:
+                await db.execute(text('UPDATE hf_stored_file SET width=400,height=400'))
                 media.append({**media[0], 'ordinal': 1, 'mediaRole': 'last_frame'})
             await db.execute(text('UPDATE hf_creation_job SET input_snapshot=CAST(:snapshot AS jsonb)'),
                              {'snapshot': json.dumps(snapshot)})
             await db.commit()
         policy = ProviderMediaPolicies(modelVersions={str(self.model_version_id): {
-            'roles': list(rules), 'mimeLimits': {'image/png': 100000}, 'requiredSeconds': 60,
+            'roles': list(rules), 'mimeLimits': {'image/png': 100000, 'video/mp4': 100000}, 'requiredSeconds': 60,
             'evidenceRef': 'test-only'}})
         self.worker.handlers['prepare'] = VideoPlusSubmitHandler(credential_crypto=self.crypto,
             media_resolver=VideoPlusMediaResolver(credential_crypto=self.crypto, policies=policy, storage=self.storage))
@@ -471,7 +500,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
             from unittest.mock import AsyncMock
             from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
             payload = VideoReferenceCheck(projectId=str(self.project_id), modelVersionId=str(self.model_version_id),
-                references=[dict(referenceKey='1', assetVersionId=str(self.asset_version_id), mediaRole='reference_person', ordinal=0)])
+                references=[dict(referenceKey='1', assetVersionId=str(self.asset_version_id), mediaRole=role if role == 'reference_video' else 'reference_person', ordinal=0)])
             with patch('module_higgsfield.service.reference_preparation_service.CredentialCryptoService', return_value=self.crypto), patch(
                     'module_higgsfield.service.reference_preparation_service.StorageService', return_value=self.storage), patch.dict(
                     os.environ, {'HF_PROVIDER_MEDIA_POLICY': policy.model_dump_json(by_alias=True)}):
@@ -484,6 +513,9 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([row[0].split(' ')[1] for row in self.requests[4:]],
                              ['/v1/assets/get', '/v1/contents/generations/tasks'])
             frames = json.loads(self.requests[-1][1])['content'][1:]
+            if role == 'reference_video':
+                self.assertEqual(frames[0]['video_url']['url'], 'asset://asset-20261102155631-test')
+                return
             self.assertEqual([frame['role'] for frame in frames], ['first_frame', 'last_frame'])
             self.assertEqual({frame['image_url']['url'] for frame in frames}, {'asset://asset-20261102155631-test'})
             return
@@ -495,7 +527,7 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
         if role == 'last_frame':
             self.assertEqual(content[1]['image_url']['url'], 'https://example.com/reference?signature=secret')
         frame = content[-1]
-        self.assertEqual(frame['image_url']['url'], 'asset://asset-20261102155631-test')
+        self.assertEqual(frame['video_url' if role == 'reference_video' else 'image_url']['url'], 'asset://asset-20261102155631-test')
         self.assertEqual(frame['role'], 'reference_image' if role == 'reference_person' else role)
 
     async def test_all_people_register_before_waiting_and_processing_rechecks_in_five_seconds(self):
@@ -585,6 +617,14 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 await db.execute(text('UPDATE hf_stored_file SET width=200,height=200,sha256=:d,byte_size=:n,storage_key=:k'),
                                  {'d': hashlib.sha256(data).hexdigest(), 'n': len(data), 'k': key})
                 await db.commit()
+                if data == raw:
+                    # 2.5 先校验原片尺寸，2.0 仍允许将小图补边后上传。
+                    with self.assertRaises(ServiceWarning) as rejected:
+                        await VideoReferenceCheckService.check(db, self.owner, payload, self.storage)
+                    self.assertIn('300～6000', rejected.exception.message)
+                    await db.rollback()
+                    await db.execute(text("UPDATE hf_model_profile_version SET gateway_alias='mm-eva-sd-2.0'"))
+                    await db.commit()
                 result = await VideoReferenceCheckService.check(db, self.owner, payload, self.storage)
                 if data == raw:
                     self.assertEqual(result['issues'], [])

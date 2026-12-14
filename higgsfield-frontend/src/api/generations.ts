@@ -115,7 +115,9 @@ export interface GenerationOutput {
     format?: string
     revisedPrompt?: string
   }
-  archiveProgress?: { stage?: 'downloading' | 'verifying' | 'complete' | 'failed'; bytes?: number; totalBytes?: number | null; elapsedSeconds?: number }
+  archiveProgress?: { stage?: 'downloading' | 'verifying' | 'complete' | 'failed'; bytes?: number; totalBytes?: number | null; elapsedSeconds?: number
+    bytesPerSecond?: number; networkSeconds?: number; writeSeconds?: number; verifySeconds?: number
+  }
   archiveState:
     | 'not_started'
     | 'archiving'
@@ -273,6 +275,8 @@ export interface GenerationSummary {
   queueReason?: 'capacity_unknown' | 'capacity_full' | 'channel_paused' | null
   folderId?: string | null
   executionStage?: string | null
+  executionIssue?: { code: string; title: string; message: string }
+  submissionIssue?: { code: string; title: string; message: string }
   requestState?: 'not_started' | 'preparing_request' | 'awaiting_response' | 'response_received' | 'transport_error' | 'gateway_timeout'
     | 'input_image_privacy_rejected' | 'input_video_privacy_rejected'
   promptExcerpt?: string

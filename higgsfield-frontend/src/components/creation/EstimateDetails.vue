@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { ElTooltip } from 'element-plus'
 import { IconInfoCircle } from '@tabler/icons-vue'
 import type { ModelCapability } from '@/api/creation'
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
@@ -8,6 +9,12 @@ const props = defineProps<{ model: ModelCapability; models: ModelCapability[]; a
 const modelCode = computed(() => props.model.requestPreview?.model)
 const title = computed(() => props.referenceOnly ? '查看同规格成片参考价' : '查看本次费用预估')
 const trigger = ref<HTMLButtonElement>()
+const hintOffset = ref(10)
+function positionHint(event: Event) {
+  const icon = event.currentTarget as HTMLElement
+  const surface = icon.closest('.generate-surface')
+  hintOffset.value = 10 + (surface ? icon.getBoundingClientRect().top - surface.getBoundingClientRect().top : 0)
+}
 // 素材详情是全屏对话框，费用抽屉留在它的焦点范围内。
 const portalTarget = computed(() => trigger.value?.closest<HTMLElement>('.asset-preview-dialog') ?? undefined)
 const editions = [
@@ -104,9 +111,13 @@ const pricingTable = computed(() => {
 
 <template>
   <Sheet>
-    <SheetTrigger as-child>
-      <button ref="trigger" type="button" class="cost-info" :aria-label="title" :title="title"><IconInfoCircle :size="15" /></button>
-    </SheetTrigger>
+    <ElTooltip placement="top" :offset="hintOffset" :show-after="280" :hide-after="0" :enterable="false"
+      :content="title" :trigger="['hover', 'focus']" popper-class="composer-generation-hint"
+      :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }">
+      <SheetTrigger as-child>
+        <button ref="trigger" type="button" class="cost-info" :aria-label="title" @pointerenter="positionHint" @focus="positionHint"><IconInfoCircle :size="15" /></button>
+      </SheetTrigger>
+    </ElTooltip>
     <SheetContent :portal-target="portalTarget" side="right" class="cost-sheet" close-label="关闭费用预估">
       <header class="quote-head"><div><SheetTitle class="quote-title">{{ referenceOnly ? '同规格成片参考价' : '本次费用预估' }}</SheetTitle>
       <SheetDescription class="quote-model">{{ model.displayName }}</SheetDescription></div>
@@ -194,8 +205,10 @@ const pricingTable = computed(() => {
 </template>
 
 <style scoped>
-.cost-info { pointer-events:auto; position:relative; z-index:1; display:inline-grid; place-items:center; width:22px; height:22px; border:0; background:transparent; color:inherit; border-radius:50%; cursor:pointer; }
-.cost-info:hover,.cost-info:focus-visible { background:color-mix(in srgb,currentColor 15%,transparent); }
+.cost-info { pointer-events:auto; position:relative; z-index:1; display:inline-grid; place-items:center; width:22px; height:22px; padding:0; border:0; background:transparent; color:inherit; border-radius:50%; cursor:pointer; }
+.cost-info:hover,.cost-info:focus-visible { background:color-mix(in srgb,currentColor 9%,transparent); }
+.cost-info:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
+.cost-info:hover :deep(svg),.cost-info:focus-visible :deep(svg) { stroke-width:2.25; }
 :global(.cost-sheet.cost-sheet) {
   box-sizing:border-box; width:min(860px, 100vw); max-width:none; padding:24px clamp(16px, 3vw, 32px);
   overflow-y:auto; background:var(--background); color:var(--foreground); font-size:12px; line-height:1.6;

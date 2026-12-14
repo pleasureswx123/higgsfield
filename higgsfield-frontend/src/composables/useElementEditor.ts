@@ -143,6 +143,7 @@ export function useElementEditor(
     if (!active.value || loadController.signal.aborted) return
     const ticket = lifecycle
     loading.value = true
+    error.value = ''
     properties.value = []
     members.value = []
     newerDefinitions.value = {}
@@ -217,7 +218,10 @@ export function useElementEditor(
         addMedia(initialAsset)
       }
     } catch (cause) {
-      if (!loadController.signal.aborted && ticket === lifecycle) error.value = message(cause)
+      if (!loadController.signal.aborted && ticket === lifecycle) {
+        const reason = message(cause)
+        error.value = reason === '暂时无法连接服务，请检查后端并重试' ? '暂时无法连接服务，请稍后重试。' : reason
+      }
     } finally {
       if (ticket === lifecycle) loading.value = false
     }
@@ -562,6 +566,7 @@ export function useElementEditor(
     () => [auth.token, auth.user?.user.userId, JSON.stringify(auth.user?.permissions ?? [])],
     () => {
       ready.value = false
+      loading.value = false
       saving.value = false
       loadController.abort()
       pickerController?.abort()
@@ -608,8 +613,14 @@ export function useElementEditor(
     releasePreview()
     window.removeEventListener('beforeunload', beforeUnload)
   })
+  function reloadDetails() {
+    if (!ready.value && !loading.value && !loadController.signal.aborted) return initialize()
+  }
   void initialize()
   return {
+    ready,
+    reloadDetails,
+    canReload: computed(() => !!error.value && !loading.value && !ready.value && !loadController.signal.aborted),
     active,
     newerDefinitions,
     adoptDefinition,

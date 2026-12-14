@@ -124,6 +124,19 @@ class VideoPlusRequestTests(unittest.TestCase):
                 'parameters': {'duration': 6, **parameters}
             }, {i: SecretStr(f'https://example.com/{i}') for i in range(len(media))}, native=native)
 
+        for alias in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5'):
+            for method in (None, 'edit', 'extend'):
+                media = [dict(ordinal=0, mediaRole='reference_video', mediaType='video', seconds='6',
+                              width=1280, height=720, mimeType='video/mp4', byteSize='4000', virtualPortrait=True)]
+                snapshot = {'compiled': {'compilerVersion': 1, 'media': media, 'promptParagraphs': [[{'type': 'text', 'text': '参考动作'}]]},
+                            'parameters': {'duration': 6, **({'omni_reference_task_type': method} if method else {})}}
+                urls = {0: SecretStr('asset://asset-video-123')}
+                video = VideoPlusRequestService.video(alias, cap, snapshot, urls, native=True)['content'][-1]
+                self.assertEqual(video, {'type': 'video_url', 'role': 'reference_video', 'video_url': {'url': 'asset://asset-video-123'}})
+                media[0].pop('virtualPortrait')
+                with self.assertRaises(ValueError):
+                    VideoPlusRequestService.video(alias, cap, snapshot, urls, native=True)
+
         self.assertEqual(compile_video([3]*10)['omni_reference_task_type'], 'reference')
         edited = compile_video([4, 5], omni_reference_task_type='edit')
         self.assertEqual((edited['ratio'], edited['duration']), ('adaptive', -1))

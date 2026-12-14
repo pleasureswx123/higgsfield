@@ -200,7 +200,7 @@ class ReferencePreparationService:
             await ProviderUploadDao.lock_scope(db, *scope)
             now = await JobLeaseDao.now(db)
             if site:
-                old = await ProviderUploadDao.registration(db, *scope, site)
+                old = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
                 if old:
                     call = await ProviderCallDao.get(db, old.provider_call_id)
                     if call.response_metadata['assetRegistrations'][site]['state'] != 'invalid':
@@ -314,7 +314,8 @@ class ReferencePreparationService:
         group = await transport.virtual_asset_group(site)
         scope = (upload.asset_version_id, owner['account_id'], owner['credential_version_id'])
         await ProviderUploadDao.lock_scope(db, *scope)
-        prior = await ProviderUploadDao.registration(db, *scope, site)
+        original = await ProviderCallDao.get(db, upload.provider_call_id)
+        prior = await ProviderUploadDao.registration(db, *scope, site, rendition=original.request_metadata.get('rendition'))
         if prior:
             prior_call = await ProviderCallDao.locked(db, prior.provider_call_id)
             if prior_call.response_metadata['assetRegistrations'][site]['state'] != 'invalid':
@@ -336,8 +337,9 @@ class ReferencePreparationService:
         call.response_metadata = {**call.response_metadata, 'assetRegistrations': registry}
         await db.commit()
         cls.bind_evidence(db, transport, registration.call_id)
+        asset_type = {'image': 'Image', 'video': 'Video'}[item['mediaType']]
         response = await transport.register_asset(
-            url, project=site, asset_type='Image', name='人物参考图', group_id=group
+            url, project=site, asset_type=asset_type, name='人物参考视频' if asset_type == 'Video' else '人物参考图', group_id=group
         )
         call = await ProviderCallDao.locked(db, upload.provider_call_id)
         registration = await ProviderCallDao.locked(db, registration.call_id)
@@ -372,7 +374,7 @@ class ReferencePreparationService:
         query.response_metadata = {'transport': result.transport}
         if result.transport == 'response':
             try:
-                state = VideoPlusAssetResponseService.status(result.http_status, result.body, expected_id=identity)
+                state = VideoPlusAssetResponseService.status(result.http_status, result.body, expected_id=identity, expected_type=asset_type)
             except ValueError:
                 pass
             else:

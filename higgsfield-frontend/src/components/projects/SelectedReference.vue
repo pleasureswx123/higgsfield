@@ -47,7 +47,7 @@ function enlarge() {
   </figure>
   <ElDialog :model-value="Boolean(preview.candidate.value)" :width="audio ? 'min(360px, 94vw)' : 'min(1000px, 94vw)'" append-to-body @closed="finishSourceAction" :before-close="preview.close" :close-on-click-modal="false">
     <template #header="{ titleId, titleClass }"><DialogHeading :title-id="titleId" :title-class="titleClass" :title="frameLabel() ? frameLabel() + '提交画面预览' : audio ? name || label || '参考音频试听' : video ? label || '参考视频预览' : '参考图片预览'" /></template>
-    <p v-if="preview.loading.value" role="status">正在读取预览…</p>
+    <p v-if="preview.loading.value" class="preview-loading" :class="{ 'selected-reference-preview': !audio }" role="status">正在读取预览…</p>
     <p v-if="preview.error.value" role="alert">{{ preview.error.value }}</p>
     <audio class="audio-player" v-if="preview.url.value && audio" :src="preview.url.value" controls autoplay preload="metadata" aria-label="试听参考音频" />
     <video v-else-if="preview.url.value && video" :src="preview.url.value" controls playsinline preload="metadata" aria-label="参考视频预览" class="selected-reference-preview" />
@@ -79,6 +79,7 @@ function enlarge() {
 .selected-reference .reference-enlarge { inset:0; width:100%; height:100%; border-radius:inherit; background:#0005; color:white; }
 .selected-reference .reference-replace { left:2px; right:auto; z-index:1; }
 .selected-reference .reference-remove { z-index:1; }
+p.preview-loading { display:grid; place-items:center; margin:0; min-height:54px; color:var(--muted-foreground); }
 .selected-reference-preview { display:block; width:100%; height:65vh; object-fit:contain; }
 @media (hover:none) { .selected-reference button { opacity:1; } }
 .selected-reference button:focus-visible { outline:2px solid var(--focus); }

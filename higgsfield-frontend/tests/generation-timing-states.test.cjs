@@ -20,6 +20,7 @@ function component(name, imports) {
 const status = component('GenerationStepStatus', { '@tabler/icons-vue': require('@tabler/icons-vue') })
 const feedback = compile(readFileSync(join(__dirname, '../src/utils/generationFeedback.ts'), 'utf8'), {})
 const timing = component('GenerationTimingSummary', {
+  '@/utils/archiveProgress': compile(readFileSync(join(__dirname, '../src/utils/archiveProgress.ts'), 'utf8'), {}),
   './GenerationStepStatus.vue': status, '@/utils/generationFeedback': feedback, '@/utils/projects': {},
 }).default
 const time = '2026-12-07T01:00:00Z'
@@ -105,4 +106,59 @@ test('历史视频明确拒绝时显示素材原因，暂停后固定为 43.69 �
   assert.match(html, /已拒绝[\s\S]*输入图片未通过隐私审核/)
   assert.doesNotMatch(html, /需关注|待核实|submission_unknown|请联系管理员/)
   assert.equal(feedback.generationFeedback(task).label, '输入图片未通过审核')
+})
+
+test('提示词拒绝在历史任务和新任务中给出一致建议，未知回执保留核查提示', async () => {
+  const submissionIssue = { code: 'INPUT_TEXT_PROMPT_REQUIRED', title: '缺少文本提示词', message: '请补充提示词，若已填写，请联系管理员核对模型参数。' }
+  for (const historical of [true, false]) {
+    const task = { ...detail, submissionIssue, orchestrationState: historical ? 'submission_unknown' : 'finished',
+      upstreamState: historical ? 'unknown' : 'failed',
+      execution: { events: [event('accepted', '00'), event(historical ? 'submission_unknown' : 'finished', '02')],
+        calls: [{ operation: 'video_submit', acceptance: historical ? 'unknown' : 'rejected', httpStatus: 400, finishedAt: time, exchanges: [] }] } }
+    assert.equal(feedback.generationFeedback(task).label, submissionIssue.title)
+    const html = await render(task)
+    assert.match(html, /已拒绝[\s\S]*缺少文本提示词[\s\S]*补充提示词/)
+    assert.doesNotMatch(html, /待核实|需关注/)
+    if (historical) {
+      const pending = await render({ ...task, submissionIssue: undefined })
+      assert.match(pending, /待核实[\s\S]*请勿重复提交/)
+      assert.doesNotMatch(pending, /已拒绝/)
+    }
+  }
+})
+
+test('隐私拒绝保留多张图片编号及具体建议', async () => {
+  const submissionIssue = { title: '第 3 张参考图、第 4 张参考图未通过隐私审核', message: '供应商认为这两张图片可能包含真人。请更换图片。' }
+  const task = { ...detail, submissionIssue, orchestrationState: 'submission_unknown', upstreamState: 'unknown',
+    execution: { events: [event('accepted', '00'), event('submission_unknown', '02')], calls: [] } }
+  assert.equal(feedback.generationFeedback(task).label, submissionIssue.title)
+  assert.match(await render(task), /第 3 张参考图、第 4 张参考图未通过隐私审核[\s\S]*可能包含真人/)
+})
+
+test('查询确认视频编辑参数错误后，显示失败原因而非拒绝或待核实', async () => {
+  const executionIssue = { code: 'VIDEO_EDIT_PARAMETER_CONSTRAINT', title: '视频编辑参数不符合要求',
+    message: '模型识别到本次任务为视频编辑，输出比例和时长必须跟随原视频。\n\n请将画面比例调整为「自适应」，生成时长调整为「自动」，或切换到「编辑视频」模式后重新生成。' }
+  const task = { ...detail, executionIssue, orchestrationState: 'finished', upstreamState: 'failed',
+    execution: { ...detail.execution, events: [event('accepted', '00'), event('running', '01'), event('finished', '04')] } }
+  assert.equal(feedback.generationFeedback(task).label, executionIssue.title)
+  const html = await render(task)
+  assert.match(html, /查询任务[\s\S]*生成失败[\s\S]*视频编辑参数不符合要求[\s\S]*必须跟随原视频。[\s\S]*「自适应」[\s\S]*「自动」[\s\S]*「编辑视频」/)
+  assert.doesNotMatch(html, /需关注|尚无成功结果记录|已拒绝|生成任务执行结束/)
+  assert.doesNotMatch(await render({ ...task, upstreamState: 'succeeded' }), /视频编辑参数不符合要求/)
+})
+
+const archive = compile(readFileSync(join(__dirname, '../src/utils/archiveProgress.ts'), 'utf8'), {})
+test('保存视频显示最近速度和剩余时间，缺少总量时不猜进度', () => {
+  const progress = { stage: 'downloading', bytes: 19040000, totalBytes: 28000000, bytesPerSecond: 1260000 }
+  assert.equal(archive.archiveProgressText(progress), '正在下载成片 68%')
+  assert.match(archive.archiveTransferText(progress), /19.04 MB .*28.00 MB .*1.26 MB\/s .*8 秒/)
+  assert.doesNotMatch(archive.archiveTransferText({ ...progress, totalBytes: null }), /预计/)
+  assert.doesNotMatch(archive.archiveTransferText({ ...progress, bytesPerSecond: 0 }), /预计/)
+  assert.match(archive.archiveProgressText({ stage: 'verifying' }), /校验/)
+})
+test('历史视频不推算分项耗时，新记录显示并行耗时', () => {
+  const old = { stage: 'complete', bytes: 27093415, elapsedSeconds: 514.088 }
+  assert.equal(archive.archiveTimingText(old), '27.09 MB · 平均 52.7 KB/s')
+  assert.match(archive.archiveTimingText({ ...old, networkSeconds: 500, writeSeconds: 1, verifySeconds: 0.35 }),
+    /网络接收 500.00 秒.*存储写入 1.00 秒.*同时进行.*\n文件校验 0.35 秒/)
 })

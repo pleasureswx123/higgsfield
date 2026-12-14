@@ -359,6 +359,10 @@ export function usePromptEditor(
                     row.disabled ? [] : [index],
                   )
                   const index = available.indexOf(highlighted.value)
+                  if (event.key === 'ArrowDown' && index === available.length - 1 && picker.hasMore.value) {
+                    void picker.loadMore()
+                    return true
+                  }
                   highlighted.value =
                     available[
                       (index + (event.key === 'ArrowDown' ? 1 : -1) + available.length) %

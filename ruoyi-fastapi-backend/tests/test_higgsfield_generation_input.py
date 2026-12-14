@@ -20,6 +20,20 @@ from tests.test_higgsfield_model_catalog import CatalogTests
 
 
 class GenerationInputContractTests(unittest.TestCase):
+    def test_prompt_requirement_by_mode(self):
+        compiled = {'media': [{'mediaRole': 'reference_image'}],
+                    'promptParagraphs': [[{'type': 'reference'}, {'type': 'text', 'text': ' \n\u200b'}]]}
+        validate = GenerationInputService.prompt_issue
+        self.assertTrue(validate('video', compiled, {}, seedance=True))
+        self.assertTrue(validate('image', compiled, {}))
+        self.assertTrue(validate('video', compiled, {'omni_reference_task_type': 'edit'}, seedance=True))
+        self.assertIsNone(validate('video', compiled, {'omni_reference_task_type': 'extend'}, seedance=True))
+        compiled['media'][0]['mediaRole'] = 'first_frame'
+        self.assertIsNone(validate('video', compiled, {}, seedance=True))
+        self.assertTrue(validate('video', compiled, {}))
+        compiled['promptParagraphs'][0].append({'type': 'text', 'text': '镜头拉远'})
+        self.assertIsNone(validate('video', compiled, {}))
+
     def test_forbidden_client_fields_and_draft_pair(self) -> None:
         body = {
             'projectId': '1',

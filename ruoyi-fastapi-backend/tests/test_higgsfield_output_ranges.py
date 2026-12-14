@@ -54,6 +54,8 @@ class OutputRangeTests(unittest.IsolatedAsyncioTestCase):
             await writer.drain()
             if not probe:
                 await asyncio.sleep(0.03)
+            if self.mode == 'slow' and not probe and start == 0:
+                await asyncio.sleep(0.6)
             if self.mode == 'drop_after_complete' and partial and not probe:
                 # 全部范围字节已发送，但故意缺少HTTP分块传输的结束块。
                 body = self.data[start:end+1]
@@ -91,6 +93,45 @@ class OutputRangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.progress[-1]['bytes'], len(self.data))
         self.assertEqual(self.progress[-1]['stage'], 'complete')
         self.assertNotIn('signature', str(self.progress))
+
+    async def test_dynamic_queue_allocates_more_ranges_than_workers(self):
+        self.policy = replace(self.policy, range_concurrency=2, max_bytes=10_000_000)
+        self.data *= 4
+        self.storage = StorageService(StoragePolicy(self.temp.name, 'local-test', '', 10_000_000, 10000))
+        self.storage.verify_media = Mock(return_value={'mime_type': 'video/mp4'})
+        result = await self.download()
+        self.assertEqual(len(self.requests), 9)
+        self.assertLessEqual(self.peak, 2)
+        self.assertEqual(result['sha256'], hashlib.sha256(self.data).hexdigest())
+        facts = self.progress[-1]
+        for field in ('networkSeconds', 'writeSeconds', 'verifySeconds'):
+            self.assertGreaterEqual(facts[field], 0)
+            self.assertLessEqual(facts[field], facts['elapsedSeconds'])
+
+    async def test_slow_node_resumes_from_first_unwritten_byte(self):
+        from module_higgsfield.service.output_range_download import RangeNodes
+        self.mode = 'slow'
+        original = OutputDownloadService.target
+        choices = []
+        async def two_addresses(service, url):
+            targets, host, tls = await original(service, url)
+            return targets * 2, host, tls
+
+        class ObservedNodes(RangeNodes):
+            def choose(self, avoid=None):
+                node = super().choose(avoid)
+                choices.append((avoid, node))
+                return node
+
+        with patch.object(OutputDownloadService, 'target', two_addresses), patch(
+                'module_higgsfield.service.output_download_service.RangeNodes', ObservedNodes), patch(
+                'module_higgsfield.service.output_range_download.SLOW_SAMPLE_SECONDS', 0.4):
+            result = await self.download()
+        self.assertEqual(choices[-1], (0, 1))
+        self.assertEqual(self.progress[-1]['slowSwitches'], 1)
+        self.assertIn('Range: bytes=65536-524287', self.requests[-1])
+        self.assertEqual(result['sha256'], hashlib.sha256(self.data).hexdigest())
+        self.assertEqual(self.progress[-1]['receivedBytes'], len(self.data))
 
     async def test_disconnect_resumes_only_remaining_part(self):
         self.mode = 'drop'

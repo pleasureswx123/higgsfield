@@ -1,4 +1,4 @@
-import { onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import { searchReferences, type ReferenceCandidate } from '@/api/references'
 import { useAuthStore } from '@/stores/auth'
 import { listElements, readElement } from '@/api/elements'
@@ -22,8 +22,9 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
   let sequence = 0,
     alive = true, active = true,
     controller: AbortController | null = null
+  const hasMore = computed(() => page.value * 12 < total.value)
   function loadMore() {
-    if (!loading.value && page.value * 12 < total.value) return load(true)
+    if (!loading.value && hasMore.value) return load(true)
   }
   async function load(append = false) {
     controller?.abort()
@@ -108,5 +109,5 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
     return alive && active && open.value && !!auth.token && !disabled() &&
       (row.projectId === projectId() || (kind.value === 'element' && elementScope.value === 'mine')) && rows.value.includes(row)
   }
-  return { elementScope, mediaType, category, source, recent, sort, open, q, kind, rows, page, total, loading, error, load, loadMore, search, show, close, canSelect, contextRevision }
+  return { elementScope, mediaType, category, source, recent, sort, open, q, kind, rows, page, total, loading, error, load, hasMore, loadMore, search, show, close, canSelect, contextRevision }
 }

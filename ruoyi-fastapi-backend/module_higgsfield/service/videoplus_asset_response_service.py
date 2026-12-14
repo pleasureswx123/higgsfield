@@ -33,8 +33,8 @@ class VideoPlusAssetResponseService:
         return state
 
     @classmethod
-    def reference(cls, http_status: int, body: object, *, expected_id: str) -> str:
-        if cls.status(http_status, body, expected_id=expected_id) != 'Active':
+    def reference(cls, http_status: int, body: object, *, expected_id: str, expected_type: str = 'Image') -> str:
+        if cls.status(http_status, body, expected_id=expected_id, expected_type=expected_type) != 'Active':
             raise ValueError('人物素材尚未可用，不能提交生成')
         # 查询结果 URL 是下载地址，不能替换人物生成所需的 asset:// 引用。
         return 'asset://' + expected_id

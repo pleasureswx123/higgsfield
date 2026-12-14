@@ -12,7 +12,7 @@ from module_higgsfield.entity.do.provider_call_do import HfProviderCall
 
 class ProviderUploadDao:
     @staticmethod
-    async def registration(db, asset_version_id, account_id, credential_version_id, project):
+    async def registration(db, asset_version_id, account_id, credential_version_id, project, *, rendition=None):
         """注册身份不随上传地址过期；只取最新记录，不回退复活旧身份。"""
         return await db.scalar(select(HfProviderUpload).join(
             HfProviderCall, HfProviderCall.call_id == HfProviderUpload.provider_call_id,
@@ -21,6 +21,7 @@ class ProviderUploadDao:
             HfProviderUpload.account_id == account_id,
             HfProviderUpload.credential_version_id == credential_version_id,
             HfProviderUpload.state.in_(('1', '4')),
+            HfProviderCall.request_metadata['rendition'].astext == rendition,
             HfProviderCall.response_metadata['assetRegistrations'].has_key(project),
         ).order_by(HfProviderCall.response_metadata['assetRegistrations'][project]['callId'].astext.cast(BigInteger).desc()).limit(1))
 

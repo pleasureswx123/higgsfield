@@ -108,3 +108,22 @@
 #project-sidebar-management .sidebar-utility.active { background: var(--surface-hover); }
 #project-sidebar-tree .sidebar-utility:focus-visible,
 #project-sidebar-management .sidebar-utility:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.composer-generation-hint.el-popper.is-dark {
+  max-width:min(272px, calc(100vw - 32px));
+  box-sizing:border-box;
+  padding:9px 13px;
+  border:1px solid var(--border);
+  border-radius:10px;
+  background:var(--surface-raised);
+  color:var(--foreground);
+  box-shadow:0 4px 16px #0002, 0 1px 3px #0001;
+  font-size:12px;
+  line-height:1.6;
+  overflow-wrap:anywhere;
+  text-wrap:pretty;
+}
+.composer-generation-hint.el-popper.is-dark .el-popper__arrow::before {
+  background:var(--surface-raised);
+  border-color:var(--border);
+}

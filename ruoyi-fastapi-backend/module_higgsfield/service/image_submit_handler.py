@@ -1,5 +1,6 @@
 """同步图片工作器处理器；外部请求与落盘均在数据库事务外执行。"""
 
+from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
 from module_higgsfield.service.gateway_image_test import IMAGE_PATH, resolve_image_body, probe_path
 from exceptions.exception import ServiceWarning
 from module_higgsfield.dao.model_dao import ModelDao
@@ -104,10 +105,11 @@ class ImageSubmitHandler:
                 call_id, ProviderSubmissionResult(acceptance='unknown', transport=response.transport, httpStatus=response.http_status)
             )
             return
-        if response.http_status in {400, 401, 403, 422, 429} and isinstance(response.body, dict) and isinstance(response.body.get('error'), (dict, str)):
+        code = SubmissionRejectionService.classify(response.http_status, response.body, image=True)
+        if code:
             # 明确的接口拒绝可结束任务；不从HTTP错误推断供应商费用为零。
             await context.record_submission(call_id, ProviderSubmissionResult(
-                acceptance='rejected', transport='response', httpStatus=response.http_status))
+                acceptance='rejected', businessCode=code, transport='response', httpStatus=response.http_status))
             return
         if response.body is not None:
             evidence = await self.evidence_storage.save(response.body, call_id, context.lease.job_id)

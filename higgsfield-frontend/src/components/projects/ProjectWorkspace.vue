@@ -158,7 +158,7 @@ watch(
     :refresh-key="activity.count.value"
   />
   <p v-if="useError" class="project-error" role="alert">{{ useError }}</p>
-  <LoadingState v-if="loading">正在加载项目工作区…</LoadingState>
+  <LoadingState v-if="loading && !brief">正在加载项目工作区…</LoadingState>
   <div v-if="error" class="project-error" role="alert">
     <p>{{ error }}</p>
     <Button variant="outline" :disabled="saving" @click="reload">重新加载</Button>

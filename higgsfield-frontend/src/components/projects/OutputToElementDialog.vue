@@ -42,13 +42,13 @@ function close() {
     :close-on-click-modal="false"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" title="将归档图片加入目标元素" />
+      <DialogHeading :busy="loading" :title-id="titleId" :title-class="titleClass" title="将归档图片加入目标元素" />
     </template>
     <p>目标：{{ detail?.element.name || destination.name }} · 元素 {{ destination.id }}</p>
     <p class="muted">
       创建项目素材后追加到元素的图片列表，保留现有主图、字段和属性；无图片时新图成为主图。此操作不重新生成，也不删除原作品。
     </p>
-    <p v-if="loading" role="status">正在重新核验作品与目标权限…</p>
+    <span v-if="loading" class="sr-only" role="status">正在重新核验作品与目标权限…</span>
     <p v-if="asset && !result" role="status">
       素材
       {{

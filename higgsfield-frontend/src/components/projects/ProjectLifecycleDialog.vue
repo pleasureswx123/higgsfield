@@ -22,13 +22,13 @@ defineExpose({ start })
   <ElDialog :model-value="open" :title="presentation.title" width="480px" align-center
     :close-on-click-modal="false" :close-on-press-escape="!locked" :show-close="!locked" :before-close="() => close()">
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" :title="presentation.title" />
+      <DialogHeading :busy="loading" :title-id="titleId" :title-class="titleClass" :title="presentation.title" />
     </template>
     <p v-if="action !== 'rename'">{{ target?.name }}</p>
     <p v-if="presentation.help" class="muted">{{ presentation.help }}</p>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" />
     <ElAlert v-if="uncertain && !saving" title="操作结果尚未确认。请重试同一请求，确认前不能更改内容或离开。" type="warning" :closable="false" />
-    <p v-if="loading" role="status">正在核对项目状态与权限…</p>
+    <span v-if="loading" class="sr-only" role="status">正在核对项目状态与权限…</span>
     <ElForm ref="form" :model="fields" :rules="rules" label-position="top" :disabled="locked || !ready">
       <ElFormItem v-if="action === 'rename'" label="项目名称" prop="name">
         <ElInput v-model="fields.name" :maxlength="200" show-word-limit />

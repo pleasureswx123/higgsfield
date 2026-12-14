@@ -3,10 +3,35 @@
 from datetime import datetime, timezone
 
 from module_higgsfield.dao.generation_read_dao import GenerationReadDao
+from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
 from module_higgsfield.service.preparation_diagnostic_service import PreparationDiagnosticService
 
 
 class GenerationDiagnosticService:
+    @staticmethod
+    def video_edit_failure(call, task_id):
+        """仅解释同一已受理任务的完整失败回执，不能把 HTTP 200 当作生成成功。"""
+        latest = SubmissionRejectionService.latest(call)
+        body = latest.get('response')
+        if (call.state != '2' or call.http_status != 200 or latest.get('httpStatus') != 200
+                or not latest.get('finishedAt') or latest.get('transport') != 'response'
+                or not isinstance(body, dict) or body.get('id') != task_id or body.get('status') != 'failed'):
+            return None
+        error = body.get('error')
+        if not isinstance(error, dict) or error.get('code') != 'InvalidParameter.TaskTypeConstraint':
+            return None
+        message = error.get('message')
+        if not isinstance(message, str) or 'Seedance identified your task as video editing' not in message:
+            return None
+        if '`ratio` must be `adaptive`' not in message and '`duration` must be -1' not in message:
+            return None
+        return {
+            'code': 'VIDEO_EDIT_PARAMETER_CONSTRAINT', 'phase': 'poll',
+            'title': '视频编辑参数不符合要求',
+            'message': '模型识别到本次任务为视频编辑，输出比例和时长必须跟随原视频。\n\n'
+                       '请将画面比例调整为「自适应」，生成时长调整为「自动」，或切换到「编辑视频」模式后重新生成。',
+        }
+
     @staticmethod
     def project(job, call):
         if (call is None or call.job_id != job.job_id
@@ -23,6 +48,9 @@ class GenerationDiagnosticService:
                 if data.get('failureReason') == 'expired':
                     code, message = 'UPSTREAM_TASK_EXPIRED', '供应商查询结果表明原生成任务已过期。'
                 elif data.get('failureReason') == 'failed':
+                    failure = GenerationDiagnosticService.video_edit_failure(call, job.upstream_task_id)
+                    if failure:
+                        return failure
                     code, message = 'UPSTREAM_TASK_FAILED', '供应商查询结果表明生成执行失败，未提供可发布的更具体原因。'
             elif job.upstream_state == '6':
                 issues = data.get('issues') if isinstance(data.get('issues'), list) else []
@@ -37,16 +65,14 @@ class GenerationDiagnosticService:
                         code, message = item, text
                         break
         elif call.operation in {'image', 'video_submit'}:
-            if job.upstream_state == '4' and call.acceptance == 'rejected':
-                code, message = 'SUBMISSION_REJECTED', '供应商提交结果明确拒绝本次请求。'
-                if call.business_code == 'INPUT_REAL_PERSON_REJECTED':
-                    code, message = 'INPUT_REAL_PERSON_REJECTED', '供应商认为输入图片可能包含真人，已拒绝本次生成。请核对该模型的人物素材要求，或改用符合要求的素材后再提交。'
-                elif call.business_code == 'INPUT_IMAGE_ASPECT_RATIO':
-                    code, message = call.business_code, '供应商拒绝了本次提交的图片比例。新提交的普通参考图、首帧和尾帧会自动补边。'
-                elif call.http_status in {401, 403}:
-                    code, message = 'SUBMISSION_AUTH_REJECTED', '供应商在提交阶段拒绝了身份或访问授权，请管理员核查接入配置。'
-                elif call.http_status == 429:
-                    code, message = 'SUBMISSION_RATE_REJECTED', '供应商在提交阶段明确拒绝请求，并返回请求频率或额度限制状态。'
+            rejected = job.upstream_state == '4' and call.acceptance == 'rejected'
+            historical = job.orchestration_state == '3' and call.acceptance == 'unknown' and not job.upstream_task_id
+            if rejected or historical:
+                code = SubmissionRejectionService.from_call(call)
+            if code:
+                snapshot = getattr(job, 'input_snapshot', None) or {}
+                title, message = SubmissionRejectionService.describe(code, call, snapshot.get('compiled'))
+                return {'code': code, 'phase': phase, 'title': title, 'message': message}
             elif job.orchestration_state == '3' and call.acceptance == 'unknown':
                 transport = data.get('transport')
                 if transport == 'response' and call.http_status == 504:

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '@/styles/elements.css'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import type { Asset } from '@/api/assets'
 import type { PropertyDefinition, ElementRecord, ElementDetail } from '@/api/elements'
@@ -15,6 +16,8 @@ import {
   type FormRules,
 } from 'element-plus'
 import {
+  IconLoader2,
+  IconAlertCircle,
   IconPhoto,
   IconStar,
   IconStarFilled,
@@ -85,6 +88,9 @@ const {
   removeProperty,
   members,
   loading,
+  ready,
+  reloadDetails,
+  canReload,
   saving,
   uncertain,
   conflict,
@@ -178,16 +184,17 @@ async function removeSelectedImage() {
         :title="readOnly ? '查看元素' : elementId ? '编辑元素' : '新建元素'"
       />
     </template>
-    <p v-if="useError" class="project-error" role="alert">{{ useError }}</p>
-    <p v-if="uncertain && !saving" role="alert">
-      操作结果尚未确认，请重试确认原请求；确认前不能编辑或关闭。
-    </p>
-    <p v-if="conflict" role="alert">
-      元素版本已变化，当前输入已保留。请先复制需要保留的内容，再关闭并重新打开元素，查看最新版本后编辑。
-    </p>
-    <p v-if="loading" role="status">正在读取元素资料…</p>
-    <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <div v-if="!loading" class="element-editor-layout">
+    <div v-if="loading" class="element-load-state" role="status">
+      <IconLoader2 class="motion-safe:animate-spin" :size="28" aria-hidden="true" />
+      <span>正在读取元素资料…</span>
+    </div>
+    <div v-else-if="!ready" class="element-load-state">
+      <IconAlertCircle :size="30" aria-hidden="true" />
+      <strong>无法加载元素资料</strong>
+      <span role="alert">{{ error }}</span>
+      <Button v-if="canReload" variant="outline" @click="reloadDetails">重新加载</Button>
+    </div>
+    <div v-else class="element-editor-layout">
       <section class="element-image-panel">
         <div class="element-image-stage">
           <video
@@ -199,7 +206,7 @@ async function removeSelectedImage() {
           />
           <img v-else-if="previewUrl" :src="previewUrl" :alt="fields.name || '元素素材'" />
           <p v-else-if="previewLoading" role="status">正在授权读取素材…</p>
-          <p v-else-if="previewError" class="project-error" role="alert">{{ previewError }}</p>
+          <p v-else-if="previewError" class="element-preview-error" role="alert">{{ previewError }}</p>
           <div v-else class="element-image-empty">
             <IconPhoto :size="56" />
             <p>添加项目图片或视频，或先保存无素材元素</p>
@@ -305,7 +312,7 @@ async function removeSelectedImage() {
                     ><button type="button" class="element-field-help" aria-label="人物性质说明">
                       <IconInfoCircle :size="15" /></button></TooltipTrigger
                   ><TooltipContent class="element-field-tooltip"
-                    >默认沿用主图的虚拟人物标记。开启后，支持的模型会按人物素材引用。</TooltipContent
+                    >默认沿用主素材的虚拟人物标记。仅限虚构角色，支持的模型会按人物素材引用图片或视频。</TooltipContent
                   ></Tooltip
                 ></TooltipProvider
               >
@@ -434,7 +441,13 @@ async function removeSelectedImage() {
         </ElForm>
       </section>
     </div>
-    <template #footer><Button
+    <template #footer>
+      <span v-if="ready && (useError || error || conflict || (uncertain && !saving))" class="element-operation-error" role="alert">
+        <template v-if="conflict">元素版本已变化，当前输入已保留。请先复制需要保留的内容，再关闭并重新打开元素，查看最新版本后编辑。</template>
+        <template v-else-if="uncertain && !saving">操作结果尚未确认，请重试确认原请求；确认前不能编辑或关闭。</template>
+        <template v-else>{{ useError || error }}</template>
+      </span>
+      <Button
         variant="ghost"
         :disabled="using || locked"
         @click="close"

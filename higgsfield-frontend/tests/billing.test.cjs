@@ -70,3 +70,26 @@ test('免费和付费阶梯都已使用时保留两行，旧记录不猜测档�
   assert.doesNotMatch(result.formula, /第 6 张/)
   assert.equal(describe([{ itemCode: 'output_seconds', quantity: '4', unitPrice: '1' }], { requestedSeconds: -1 }).durationNote, '')
 })
+
+test('Seedance 明确失败按模型规则不收费，保留真实金额和争议状态', () => {
+  const task = { kind: 'video', billingVisibility: 'visible', model: { displayName: 'Seedance 2.5 · 国际版 Eva' },
+    upstreamState: 'failed', outputs: [], archiveSummary: { total: 0, failed: 0 },
+    billing: { platform: { amount: null, state: 'pending' }, lines: [], adjustment: '0.00' } }
+  const policy = (changes = {}, rejected = false) => exportsForTest.seedanceBillingPolicy({ ...task, ...changes }, rejected)
+  assert.equal(policy().expectedFree, true)
+  assert.match(policy().rule, /仅对成功生成的视频计费/)
+  const unknown = { upstreamState: 'unknown', orchestrationState: 'submission_unknown' }
+  assert.equal(policy(unknown, true).expectedFree, true)
+  assert.equal(policy(unknown).expectedFree, false)
+  assert.match(policy(unknown).note, /暂时无法判断/)
+  const archive = policy({ upstreamState: 'succeeded', archiveSummary: { total: 1, failed: 1 } })
+  assert.equal(archive.expectedFree, false)
+  assert.match(archive.note, /保存失败/)
+  for (const change of [{ platform: { state: 'disputed', amount: null } }, { platform: { state: 'confirmed', amount: '1.2' } },
+    { lines: [{ amount: '1.2' }] }, { adjustment: '1' }])
+    assert.equal(policy({ billing: { ...task.billing, ...change } }).expectedFree, false)
+  for (const changes of [{ kind: 'image' }, { billingVisibility: 'hidden' }, { billingVisibility: 'unavailable' },
+    { model: { displayName: 'MiniMax H3' } }, { model: { displayName: 'Seedance 2.50' } }])
+    assert.equal(policy(changes), undefined)
+  assert.equal(task.billing.platform.amount, null)
+})

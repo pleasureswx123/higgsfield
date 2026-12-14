@@ -1,8 +1,6 @@
 """真实隔离 PostgreSQL 验证合并状态授权、终态跟踪和批量查询成本，无供应商调用。"""
 import os
 import unittest
-import importlib.util
-from pathlib import Path
 from sqlalchemy import event, text
 from exceptions.exception import PermissionException, ServiceWarning
 from module_higgsfield.entity.vo.generation_query_vo import GenerationActivityQuery
@@ -19,12 +17,6 @@ class GenerationActivityTests(unittest.IsolatedAsyncioTestCase):
     output = listing.GenerationListTests.output
     async def asyncSetUp(self):
         await listing.GenerationListTests.asyncSetUp(self)
-        for name in ('20261027_17_credentials.py',):
-            spec = importlib.util.spec_from_file_location('capacity_setup',
-                Path(__file__).resolve().parents[1] / 'alembic/versions' / name)
-            self.migration = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(self.migration)
-            await self.migrate('upgrade')
 
     async def read(self, db, **values):
         return await GenerationActivityService.read(db, self.owner,

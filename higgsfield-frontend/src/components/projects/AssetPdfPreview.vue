@@ -16,12 +16,16 @@ const { page, total, scale, loading, error } = usePdfPreview(() => props.source,
       <span>{{ Math.round(scale * 100) }}%</span>
       <Button variant="ghost" :disabled="scale >= 3" @click="scale = Math.min(3, scale + 0.25)">放大</Button>
     </div>
-    <p v-if="loading" role="status">正在渲染PDF…</p>
     <p v-if="error" class="project-error" role="alert">{{ error }}；可下载原件后查看。</p>
-    <div class="asset-pdf-canvas"><canvas ref="canvas" :aria-label="`PDF第${page}页`" /></div>
+    <div class="pdf-stage">
+      <span v-if="loading" role="status">正在渲染 PDF…</span>
+      <div class="asset-pdf-canvas"><canvas ref="canvas" :aria-label="`PDF第${page}页`" /></div>
+    </div>
   </section>
 </template>
 <style scoped>
+.pdf-stage { position:relative; }
+.pdf-stage > span { position:absolute; top:8px; left:50%; transform:translateX(-50%); padding:6px 12px; border-radius:8px; background:var(--surface-raised); pointer-events:none; }
 .asset-pdf-canvas { overflow: auto; max-height: 65vh; background: var(--surface); }
 canvas { display: block; margin: auto; }
 </style>

@@ -51,7 +51,7 @@ defineExpose({ locked })
     :close-on-click-modal="false"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" title="受控复制元素" />
+      <DialogHeading :busy="loading || checking" :title-id="titleId" :title-class="titleClass" title="受控复制元素" />
     </template>
     <template v-if="result"
       ><p role="status">已复制“{{ result.name }}”到{{ projectName }}。新元素 ID：{{ result.id }}</p>
@@ -84,7 +84,7 @@ defineExpose({ locked })
                 >搜索</Button
               >
             </div>
-            <p v-if="loading" role="status">正在加载项目…</p>
+            <span v-if="loading" class="sr-only" role="status">正在加载项目…</span>
             <button
               v-for="project in projects"
               :key="project.id"
@@ -114,7 +114,7 @@ defineExpose({ locked })
           ><ElInput v-model="fields.alias" maxlength="100" placeholder="目标项目内唯一的别名"
         /></ElFormItem>
       </ElForm>
-      <p v-if="checking" role="status">正在核验目标创建权限…</p>
+      <span v-if="checking" class="sr-only" role="status">正在核验目标创建权限…</span>
       <p v-if="permissionError" class="project-error" role="alert">{{ permissionError }}</p>
       <p class="muted">
         跨项目时复制固定图片版本并保留来源；目标同名属性不兼容时，会创建独立来源属性。服务端提交时再次核验双方权限。

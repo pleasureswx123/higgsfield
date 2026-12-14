@@ -324,3 +324,26 @@ test('只读查看即使拥有编辑审核删除权限也不能写入', async ()
   assert.equal(writes, 0)
   c.close()
 })
+
+test('初次读取失败只重试读取，成功后不能覆盖表单', async () => {
+  let calls = 0
+  const c = setup({ listProperties: async () => {
+    if (++calls === 1) throw new Error('连接失败')
+    return { rows: [], hasNext: false }
+  } })
+  await tick()
+  assert.equal(c.state.ready.value, false)
+  assert.equal(c.state.canReload.value, true)
+  const pending = c.state.reloadDetails()
+  c.state.reloadDetails()
+  assert.equal(c.state.loading.value, true)
+  assert.equal(c.state.error.value, '')
+  await pending
+  assert.equal(c.state.ready.value, true)
+  assert.equal(c.state.canReload.value, false)
+  c.state.fields.name = '保留名称'
+  c.state.reloadDetails()
+  assert.equal(c.state.fields.name, '保留名称')
+  assert.equal(calls, 2)
+  c.close()
+})

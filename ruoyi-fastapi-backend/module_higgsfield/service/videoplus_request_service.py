@@ -112,8 +112,10 @@ class VideoPlusRequestService:
             if item['ordinal'] != ordinal or role not in MEDIA_ROLES.get(kind, set()):
                 raise ValueError('引用顺序或媒体角色不受当前适配器支持')
             url = urls[ordinal].get_secret_value()
-            # 官方素材引用只用于图片输入，不能放宽生成结果下载地址的 HTTPS 校验。
-            if not (kind == 'image' and re.fullmatch(r'asset://asset-[A-Za-z0-9_-]{1,128}', url)):
+            # 仅在已标记的 Seedance 视频输入上允许使用审核通过的素材 ID。
+            registered_video = (kind == 'video' and role == 'reference_video' and gateway_alias in SEEDANCE_25
+                                and item.get('virtualPortrait') is True)
+            if not ((kind == 'image' or registered_video) and re.fullmatch(r'asset://asset-[A-Za-z0-9_-]{1,128}', url)):
                 validate_output_source(url)
             counters[kind] = counters.get(kind, 0) + 1
             labels[ordinal] = f'{MEDIA_LABELS[kind]} {counters[kind]}'

@@ -31,6 +31,24 @@ from module_higgsfield.service.write_service import WriteService
 
 class GenerationInputService:
     @staticmethod
+    def prompt_issue(kind, compiled, parameters, *, seedance=False):
+        """仅首尾帧、带自动延长指令的模式可省略正文，正式出片沿用原样片。"""
+        action = parameters.get('omni_reference_task_type')
+        if kind == 'video' and seedance and (action == 'extend' or (
+            action != 'edit' and any(item['mediaRole'] == 'first_frame' for item in compiled['media'])
+        )):
+            return None
+        if any(node['type'] == 'text' and node['text'].translate(
+                str.maketrans('', '', '\u200b\u200c\u200d\ufeff')).strip()
+               for paragraph in compiled['promptParagraphs'] for node in paragraph):
+            return None
+        if kind == 'image':
+            return '请填写图片提示词或修改说明。'
+        if action == 'edit':
+            return '请填写修改说明，例如要替换的背景或需要保留的动作'
+        return '请填写视频提示词，例如主体动作或镜头运动。'
+
+    @staticmethod
     def select_variant(
         capabilities: ModelCapabilities, parameters: dict, variants: list[HfModelVariant]
     ) -> HfModelVariant:
@@ -142,16 +160,16 @@ class GenerationInputService:
             {name: rule.media_types for name, rule in capabilities.reference_rules.roles.items()},
         )
         ModelCapabilityService.references(capabilities, compiled)
+        seedance = (native_video and row[1].gateway_alias in SEEDANCE_25) or row[1].gateway_alias == 'mm-eva-sd-2.5'
+        if not final:
+            issue = cls.prompt_issue(payload.kind, compiled, parameters, seedance=seedance)
+            if issue:
+                WorkspaceService.conflict('VIDEO_INPUT_INVALID' if payload.kind == 'video' else 'IMAGE_INPUT_INVALID', issue)
         if payload.kind == 'video' and not final:
             try:
-                if parameters.get('omni_reference_task_type') == 'edit' and not any(
-                    node['type'] == 'text' and node['text'].strip()
-                    for paragraph in compiled['promptParagraphs'] for node in paragraph
-                ):
-                    raise ValueError('请填写修改说明，例如要替换的背景或需要保留的动作')
                 if compiled['media']:
                     policy = upload_policy(row[1].gateway_alias, row[1].model_version_id)
-                    if (native_video and row[1].gateway_alias in SEEDANCE_25) or row[1].gateway_alias == 'mm-eva-sd-2.5':
+                    if seedance:
                         check_selected_visuals(compiled['media'])
                         selected_video_lengths(compiled['media'], parameters.get('omni_reference_task_type'))
                         compiled['videoAdaptation'] = 1

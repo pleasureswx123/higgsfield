@@ -17,6 +17,7 @@ from module_higgsfield.service.generation_target_service import GenerationTarget
 from module_higgsfield.service.output_read_service import OutputReadService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.task_billing_read_service import TaskBillingReadService
+from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
 from module_higgsfield.service.generation_trace_service import GenerationTraceService
 
 
@@ -95,7 +96,7 @@ class GenerationReadService:
             'execution': await GenerationTraceService.read(db, job, include_body=visible, include_media_urls=include_media_urls),
             'executionStage': await GenerationTraceDao.latest_stage(db, job.job_id),
             'queueReason': (await ProductionCapacityDao.waiting_reasons(db, [job])).get(job.job_id),
-            'requestState': GenerationTraceService.request_state(await GenerationReadDao.latest_execution_call(db, job.job_id)),
+            **cls.request_context(job, await GenerationReadDao.latest_execution_call(db, job.job_id)),
             'elementDestination': await GenerationTargetService.project(db, user, job),
             'kind': job.kind,
             'createTime': job.create_time,
@@ -123,6 +124,19 @@ class GenerationReadService:
             'cancelState': ('none', 'requested', 'confirmed', 'rejected', 'unsupported')[int(job.cancel_state)],
         }
 
+    @staticmethod
+    def request_context(job, call):
+        diagnostic = GenerationDiagnosticService.project(job, call)
+        result = {'requestState': GenerationTraceService.request_state(call, diagnostic=diagnostic or {})}
+        if diagnostic and diagnostic['code'] in SubmissionRejectionService.REASONS:
+            result['submissionIssue'] = {key: diagnostic[key] for key in ('code', 'title', 'message')}
+        elif diagnostic and diagnostic['phase'] == 'poll' and job.upstream_state == '4':
+            result['executionIssue'] = {
+                'code': diagnostic['code'], 'title': diagnostic.get('title', '生成失败'),
+                'message': diagnostic['message'],
+            }
+        return result
+
     @classmethod
     async def list_context(cls, db, user, job, preview=None):
         """列表仅发布项目名称与平台金额摘要，不透传用量或采购证据。"""
@@ -133,7 +147,7 @@ class GenerationReadService:
         result = {'videoStage': (job.input_snapshot or {}).get('videoStage'), 'projectName': project.project_name, 'billingVisibility': billing['billingVisibility']}
         result['executionStage'] = await GenerationTraceDao.latest_stage(db, job.job_id)
         result['queueReason'] = (await ProductionCapacityDao.waiting_reasons(db, [job])).get(job.job_id)
-        result['requestState'] = GenerationTraceService.request_state(await GenerationReadDao.latest_execution_call(db, job.job_id))
+        result.update(cls.request_context(job, await GenerationReadDao.latest_execution_call(db, job.job_id)))
         if preview and 'asset:read' in allowed:
             result['cardPreview'] = preview
         if billing['billingVisibility'] == 'visible':
@@ -202,11 +216,26 @@ class GenerationReadService:
                 for row in references
                 if not row.reference_snapshot.get('sources')
             }
+            by_ordinal = {ref.ordinal: ref for ref in content.references}
             for row in references:
                 for source in row.reference_snapshot.get('sources', []):
                     if source['assetVersionId'] != str(row.asset_version_id) or source['mediaRole'] != row.media_role:
                         raise ValueError('固定来源与媒体不一致')
-                    fixed.add((source['assetVersionId'], source.get('elementRevisionId'), source['mediaRole']))
+                    # 编译时可将虚拟人物参考图转为人物角色，回读时只还原同一条原始引用。
+                    role = source['mediaRole']
+                    original = by_ordinal.get(source.get('ordinal'))
+                    if (
+                        original is not None
+                        and original.reference_key == source.get('referenceKey')
+                        and original.asset_version_id == source['assetVersionId']
+                        and original.element_revision_id == source.get('elementRevisionId')
+                        and (original.media_role, role) in {
+                            ('reference_image', 'reference_person'),
+                            ('reference_person', 'reference_image'),
+                        }
+                    ):
+                        role = original.media_role
+                    fixed.add((source['assetVersionId'], source.get('elementRevisionId'), role))
             requested = {(ref.asset_version_id, ref.element_revision_id, ref.media_role) for ref in content.references}
             if fixed != requested or not isinstance(snapshot['parameters'], dict):
                 raise ValueError('固定输入不一致')

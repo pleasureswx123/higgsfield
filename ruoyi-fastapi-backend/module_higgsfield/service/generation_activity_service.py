@@ -7,7 +7,6 @@ from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.dao.job_event_dao import JobEventDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
 from module_higgsfield.service.generation_read_service import GenerationReadService
-from module_higgsfield.service.generation_trace_service import GenerationTraceService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 
 
@@ -43,6 +42,6 @@ class GenerationActivityService:
                 'billingState': ('pending', 'calculated', 'confirmed', 'disputed')[int(row.billing_state)],
                 'allowedActions': [], 'executionStage': stages.get(row.job_id),
                 'queueReason': waiting.get(row.job_id),
-                'requestState': GenerationTraceService.request_state(calls.get(row.job_id)),
+                **GenerationReadService.request_context(row, calls.get(row.job_id)),
             } for row in rows],
         }

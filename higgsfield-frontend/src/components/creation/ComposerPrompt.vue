@@ -2,7 +2,8 @@
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { EditorContent } from '@tiptap/vue-3'
-import { ElAlert, ElPopover, ElPagination } from 'element-plus'
+import { ElAlert, ElPopover } from 'element-plus'
+import { useIntersectionObserver } from '@vueuse/core'
 import { IconCheck, IconAt, IconCircleX, IconArrowBackUp } from '@tabler/icons-vue'
 import ReferenceThumbnail from '@/components/projects/ReferenceThumbnail.vue'
 import ElementEditor from '@/components/projects/ElementEditor.vue'
@@ -68,6 +69,25 @@ const { editor, rows, picker, error, visible, anchor, highlighted, select, inser
     () => editorState,
     (value) => emit('apply', value),
   )
+const suggestionList = ref<HTMLElement>()
+const nextPageMarker = ref<HTMLElement>()
+useIntersectionObserver(nextPageMarker, ([entry]) => {
+  if (entry?.isIntersecting && entry.target === nextPageMarker.value && visible.value && !picker.error.value)
+    void picker.loadMore()
+}, { root: suggestionList, rootMargin: '0px 0px 120px 0px' })
+
+watch([visible, picker.q], () => {
+  if (suggestionList.value) suggestionList.value.scrollTop = 0
+}, { flush: 'post' })
+watch(highlighted, index => {
+  const list = suggestionList.value
+  const option = list?.querySelectorAll<HTMLElement>('[role="option"]')[index]
+  if (!list || !option || !visible.value) return
+  const bounds = list.getBoundingClientRect()
+  const item = option.getBoundingClientRect()
+  if (item.top < bounds.top) list.scrollTop += item.top - bounds.top
+  else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom
+}, { flush: 'post' })
 const preview = usePromptReferencePreview(
   () => props.projectId,
   () => props.references,
@@ -93,44 +113,45 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
       :show-arrow="false"
       popper-class="prompt-element-suggestions"
     >
-      <p v-if="picker.loading.value" role="status">正在查找…</p>
-      <p v-else-if="picker.error.value" role="alert">{{ picker.error.value }}</p>
-      <div v-if="rows.length" role="listbox" aria-label="素材与元素候选">
-        <button
-          v-for="(row, index) in rows"
-          :key="`${row.candidate.kind}:${row.candidate.id}`"
-          type="button"
-          role="option"
-          :aria-selected="index === highlighted"
-          :disabled="row.disabled"
-          class="mention-option"
-          :class="{ active: index === highlighted }"
-          @mousedown.prevent
-          @click="select(index)"
-        >
-          <span v-if="row.candidate.allowedMediaRoles.includes('reference_audio')" aria-hidden="true">♫</span>
-          <ReferenceThumbnail
-            v-else-if="row.candidate.assetVersionIds.length"
-            :version-id="row.candidate.primaryAssetVersionId || row.candidate.assetVersionIds[0]!"
-            passive
-            allow-original
-          />
-          <span class="mention-option-copy"
-            ><strong>{{ row.candidate.displayName }}</strong
-            ><small v-if="row.disabled">{{ row.issue }}</small></span
+      <div v-if="rows.length || picker.loading.value || picker.error.value" ref="suggestionList" class="mention-scroll">
+        <div v-if="rows.length" role="listbox" aria-label="素材与元素候选" :aria-busy="picker.loading.value">
+          <button
+            v-for="(row, index) in rows"
+            :key="`${row.candidate.kind}:${row.candidate.id}`"
+            type="button"
+            role="option"
+            :aria-selected="index === highlighted"
+            :disabled="row.disabled"
+            class="mention-option"
+            :class="{ active: index === highlighted }"
+            @mousedown.prevent
+            @click="select(index)"
           >
-          <IconCheck v-if="row.selected" :size="16" class="mention-check" aria-label="已在提示词中引用" />
-        </button>
+            <span v-if="row.candidate.allowedMediaRoles.includes('reference_audio')" aria-hidden="true">♫</span>
+            <ReferenceThumbnail
+              v-else-if="row.candidate.assetVersionIds.length"
+              :version-id="row.candidate.primaryAssetVersionId || row.candidate.assetVersionIds[0]!"
+              passive
+              allow-original
+            />
+            <span class="mention-option-copy"
+              ><strong>{{ row.candidate.displayName }}</strong
+              ><small v-if="row.disabled">{{ row.issue }}</small></span
+            >
+            <IconCheck v-if="row.selected" :size="16" class="mention-check" aria-label="已在提示词中引用" />
+          </button>
+        </div>
+        <div v-if="picker.error.value" class="mention-status" role="alert">
+          {{ picker.error.value }}
+          <Button variant="ghost" type="button" @mousedown.prevent
+            @click="picker.hasMore.value ? picker.loadMore() : picker.search()">重试</Button>
+        </div>
+        <div v-else-if="picker.loading.value" class="mention-status" role="status">
+          {{ picker.rows.value.length ? '正在加载更多元素…' : '正在查找…' }}
+        </div>
+        <div v-else-if="picker.hasMore.value" ref="nextPageMarker" class="mention-marker" aria-hidden="true" />
       </div>
-      <EmptyState v-if="!rows.length && !picker.loading.value && !picker.error.value" compact>没有匹配的项目元素，可使用下方 @ 浏览或创建。</EmptyState>
-      <ElPagination
-        v-if="picker.total.value > 12"
-        v-model:current-page="picker.page.value"
-        :page-size="12"
-        :total="picker.total.value"
-        layout="prev, pager, next"
-        size="small"
-      />
+      <EmptyState v-else compact>没有匹配的项目元素，可使用下方 @ 浏览或创建。</EmptyState>
     </ElPopover>
     <ElPopover
       :visible="preview.visible.value"
@@ -301,9 +322,18 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
   color: var(--muted-foreground);
   flex-shrink: 0;
 }
-[role='listbox'] {
-  max-height: 360px;
+.mention-scroll {
+  max-height: min(360px, 45dvh);
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mention-marker { height: 1px; }
+.mention-status {
+  padding: 8px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .mention-preview-media {
   position: relative;

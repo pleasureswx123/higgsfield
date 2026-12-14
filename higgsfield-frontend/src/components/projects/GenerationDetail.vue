@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
-import { generationElapsed, generationFeedback, generationStage, rejectedMedia } from '@/utils/generationFeedback'
+import { generationElapsed, generationFeedback, generationStage, submissionIssue } from '@/utils/generationFeedback'
 const feedbackNow = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { IconLoader2, IconRefresh, IconPhoto, IconVideo } from '@tabler/icons-vue'
@@ -10,12 +10,12 @@ import Button from '@/components/ui/Button.vue'
 import { useGenerationDetail } from '@/composables/useGenerationDetail'
 import { formatProjectDate } from '@/utils/projects'
 import SampleFinalControls from './SampleFinalControls.vue'
-import { formatBillingDecimal } from '@/utils/billing'
+import { formatBillingDecimal, seedanceBillingPolicy } from '@/utils/billing'
 import GenerationBilling from './GenerationBilling.vue'
 import GenerationOutputMetadata from './GenerationOutputMetadata.vue'
 import GenerationTimingSummary from './GenerationTimingSummary.vue'
 import GenerationExecution from './GenerationExecution.vue'
-import { archiveProgressText } from '@/utils/archiveProgress'
+import { archiveProgressText, archiveTransferText } from '@/utils/archiveProgress'
 
 const heading = ref<HTMLElement>()
 function focusHeading(event: Event) {
@@ -82,6 +82,12 @@ async function copyPrompt() {
   catch { copied.value = '复制失败，请选中文字复制' }
 }
 const taskFeedback = computed(() => detail.value ? generationFeedback(detail.value, feedbackNow.value) : undefined)
+const failure = computed(() => {
+  const row = detail.value
+  if (!row) return
+  return (row.upstreamState === 'failed' && row.executionIssue) || submissionIssue(row)
+})
+const policy = computed(() => detail.value && seedanceBillingPolicy(detail.value, Boolean(submissionIssue(detail.value))))
 const summaryStatus = computed(() => taskFeedback.value?.label || '生成详情')
 const previewPending = computed(() => mediaLoading.value || Boolean(chosenOutput.value?.previewUrl && !mediaUrl.value && !mediaError.value))
 const activePollCount = computed(() => {
@@ -124,25 +130,35 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
     <SheetContent side="right" class="generation-detail-sheet" close-label="关闭生成详情" @open-auto-focus="focusHeading">
       <header ref="heading" tabindex="-1" class="detail-heading outline-none">
         <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ detail?.videoStage === 'sample' ? '480p 样片 · ' : detail?.videoStage === 'final' ? '正式视频 · ' : '' }}{{ summaryStatus }}<span v-if="detail"> · 任务 {{ detail.id }} · {{ generationElapsed(detail, feedbackNow) || formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
-        <Button variant="ghost" class="detail-refresh" aria-label="刷新详情" title="刷新详情" :disabled="loading" @click="refresh"><IconRefresh :size="17" /></Button>
+        <Button variant="ghost" class="detail-refresh" aria-label="刷新详情" title="刷新详情" :disabled="loading" @click="refresh"><IconLoader2 v-if="loading" class="preview-spinner" :size="17" /><IconRefresh v-else :size="17" /></Button>
       </header>
       <div class="detail-scroll">
-        <p v-if="loading" role="status" class="muted">正在读取任务详情…</p>
+        <p v-if="loading" role="status" :class="detail ? 'sr-only' : 'muted'">正在读取任务详情…</p>
         <p v-if="error" role="alert" class="project-error">{{ error }}</p>
         <section v-if="detail" class="generation-detail">
-          <p v-if="taskFeedback && taskFeedback.tone !== 'success'" class="record-diagnostic" role="status">{{ taskFeedback.description }}</p>
+          <p v-if="!failure && taskFeedback && taskFeedback.tone !== 'success'" class="record-diagnostic" role="status">{{ taskFeedback.description }}</p>
           <Button v-if="detail.execution" variant="ghost" @click="showExecution">查看执行过程与调用详情</Button>
           <div class="result-preview">
             <img v-if="mediaUrl && mediaKind === 'image'" :src="mediaUrl" alt="生成结果预览" />
             <video v-else-if="mediaUrl && mediaKind === 'video'" :src="mediaUrl" :autoplay="playFinal === detail.id" controls preload="metadata" />
             <pre v-else-if="chosenOutput?.kind === 'text'">{{ chosenOutput.text }}</pre>
+            <div v-else-if="chosenOutput?.kind === 'video' && chosenOutput.archiveState === 'archiving'" class="preview-empty archive-transfer" role="status">
+              <strong>{{ archiveProgressText(chosenOutput.archiveProgress) }}</strong>
+              <progress v-if="chosenOutput.archiveProgress?.stage !== 'failed'" aria-label="视频下载进度"
+                :value="chosenOutput.archiveProgress?.totalBytes ? chosenOutput.archiveProgress.bytes ?? 0 : undefined"
+                :max="chosenOutput.archiveProgress?.totalBytes || 1" />
+              <span>{{ archiveTransferText(chosenOutput.archiveProgress) }}</span>
+            </div>
+            <div v-else-if="failure" class="preview-empty preview-rejection" role="status">
+              <strong>{{ failure.title }}</strong>
+              <span>{{ failure.message }}</span>
+            </div>
             <div v-else class="preview-empty"><IconLoader2 v-if="previewPending || taskFeedback?.spinning" class="preview-spinner" :size="32" aria-hidden="true" /><IconVideo v-else-if="detail.kind === 'video'" :size="32" /><IconPhoto v-else :size="32" /><strong>{{ previewPending ? '正在加载结果…' : activePollCount ? '正在查询视频生成进度' : summaryStatus }}</strong><span v-if="activePollCount">已自动查询 {{ activePollCount }} 次</span><span v-else>{{ detail.outputsVisibility === 'hidden' ? '当前没有查看输出内容的权限' : previewPending ? '正在读取已归档文件，请稍候。' : chosenOutput ? '暂时无法预览此结果' : taskFeedback?.spinning ? '结果就绪后将在这里显示' : '暂无生成结果' }}</span></div>
           </div>
           <SampleFinalControls v-if="detail.videoStage === 'sample' && chosenOutput?.previewUrl"
             :can-generate="detail.allowedActions.includes('generation:copy-input')"
             :key="detail.id" :sample="detail" @accepted="identity = $event" @play="version => { const final = detail?.sampleFinals?.find(item => item.assetVersionId === version); if (final) { playFinal = final.id; identity = final.id } }" />
           <p v-if="mediaError" class="project-error" role="alert">{{ mediaError }} <Button v-if="chosenOutput?.previewUrl" variant="ghost" :disabled="mediaLoading" @click="media(chosenOutput)">重新加载</Button></p>
-          <p v-if="chosenOutput?.archiveState === 'archiving' && archiveProgressText(chosenOutput.archiveProgress)" class="muted" role="status">{{ archiveProgressText(chosenOutput.archiveProgress) }}</p>
           <div v-if="detail.outputs.length > 1" class="output-selector" aria-label="选择生成结果">
             <div v-for="output in detail.outputs" :key="output.id" class="output-thumbnail" :class="{ selected: chosenOutput?.id === output.id }">
               <GenerationCardMedia v-if="output.kind === 'image' && output.previewUrl" :preview="{ outputId: output.id, revision: output.revision, kind: 'image' }" />
@@ -150,10 +166,10 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
               <button type="button" :aria-pressed="chosenOutput?.id === output.id" :aria-label="`查看结果 ${output.ordinal + 1}`" @click="selectOutput(output.id)"><span>{{ output.ordinal + 1 }}</span></button>
             </div>
           </div>
-          <p v-if="rejectedMedia(detail)" class="record-diagnostic" role="status">本次请求未取得视频任务编号。费用以账单核查结果为准。</p>
+          <p v-if="submissionIssue(detail)" class="record-diagnostic" role="status">{{ policy?.expectedFree ? '本次提交已被拒绝，按模型规则不收取视频生成费。' : '本次提交已被拒绝，费用以账单核查结果为准。' }}</p>
           <p v-else-if="detail.orchestrationState === 'submission_unknown'" class="record-diagnostic" role="status">供应商是否受理仍待核实，可能已经产生费用。系统不会自动重新生成，请联系管理员核查任务 #{{ detail.id }}。</p>
-          <p v-else-if="detail.diagnostic" role="status" class="record-diagnostic">{{ detail.diagnostic.message }}</p>
-          <p v-else-if="summaryStatus === '生成失败'" class="muted">任务已失败，未记录具体原因。</p>
+          <p v-else-if="detail.diagnostic && !failure" role="status" class="record-diagnostic">{{ detail.diagnostic.message }}</p>
+          <p v-else-if="!failure && summaryStatus === '生成失败'" class="muted">任务已失败，未记录具体原因。</p>
           <p v-else-if="summaryStatus === '异常'" class="muted">本次提交结果尚未确认。</p>
           <div v-if="chosenOutput" class="result-actions">
             <Button v-if="chosenOutput.downloadUrl" :disabled="downloadLoading" @click="media(chosenOutput, true)">{{ downloadLoading ? '下载中…' : '下载' }}</Button>
@@ -177,14 +193,14 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           <details class="detail-section">
             <summary>任务信息</summary>
             <p class="muted">任务编号 {{ detail.id }} · 更新于 {{ formatProjectDate(detail.updateTime) }}</p>
-            <p>{{ rejectedMedia(detail) ? '供应商拒绝提交' : states[detail.orchestrationState] + ' · ' + upstream[detail.upstreamState] }} · 费用{{ billing[detail.billingState] }}</p>
+            <p>{{ submissionIssue(detail) ? '供应商拒绝提交' : states[detail.orchestrationState] + ' · ' + upstream[detail.upstreamState] }} · {{ policy?.expectedFree ? '按规则不收费' : '费用' + billing[detail.billingState] }}</p>
             <p class="muted">{{ { connecting: '正在连接实时更新…', live: '实时更新已连接', reconnecting: '连接中断，正在重连', stopped: '实时更新已停止' }[liveState] }}</p>
             <p v-if="detail.diagnostic" class="muted">诊断代码：{{ detail.diagnostic.code }}</p>
             <Button v-if="detail.sourceJobId" variant="ghost" @click="openSource">查看来源任务</Button>
           </details>
           <details class="detail-section">
-            <summary>生成费用明细<span v-if="detail.billing?.platform.amount != null" class="cost-summary">{{ formatBillingDecimal(detail.billing.platform.amount) }} {{ detail.billing.platform.currency }}</span></summary>
-            <GenerationBilling :detail="detail" />
+            <summary>生成费用明细<span v-if="policy?.expectedFree" class="cost-summary">按规则不收费</span><span v-else-if="detail.billing?.platform.amount != null" class="cost-summary">{{ formatBillingDecimal(detail.billing.platform.amount) }} {{ detail.billing.platform.currency }}</span></summary>
+            <GenerationBilling :detail="detail" :policy="policy" />
           </details>
         </section>
       </div>
@@ -192,6 +208,7 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
   </Sheet>
 </template>
 <style scoped>
+.preview-rejection > span { white-space: pre-line; }
 :global(.generation-detail-sheet.generation-detail-sheet) { font-size:13px; width:min(680px, 100vw); max-width:none; padding:0; display:flex; flex-direction:column; gap:0; background:var(--background); color:var(--foreground); }
 :global(.generation-detail-sheet > button) { top:32px; right:20px; width:32px; height:32px; display:grid; place-items:center; border:0; background:transparent; }
 .detail-heading { display:flex; align-items:center; justify-content:space-between; padding:24px 56px 20px 24px; border-bottom:1px solid var(--border); }
@@ -204,9 +221,13 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
 .result-preview { display:flex; align-items:center; justify-content:center; min-height:260px; border-radius:12px; overflow:hidden; background:var(--surface-raised); }
 .result-preview img,.result-preview video { display:block; width:100%; max-height:52vh; object-fit:contain; }
 .preview-empty { display:flex; flex-direction:column; align-items:center; gap:12px; padding:40px; color:var(--muted-foreground); font-size:12px; }
+.preview-rejection { max-width: 440px; text-align: center; line-height: 1.7; overflow-wrap: anywhere; }
 .preview-spinner { color:var(--primary); }
 @media (prefers-reduced-motion:no-preference) { .preview-spinner { animation:preview-spin 1s linear infinite; } }
 @keyframes preview-spin { to { transform:rotate(360deg); } }
+.archive-transfer { width: 100%; padding: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.archive-transfer progress { width: min(100%, 320px); height: 8px; accent-color: var(--primary); }
+.archive-transfer span { min-height: 3em; line-height: 1.5; }
 .preview-empty strong { color:var(--foreground); font-size:13px; }
 .record-diagnostic { padding:12px; border:1px solid var(--border); border-radius:8px; font-size:12px; }
 .result-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:16px; }

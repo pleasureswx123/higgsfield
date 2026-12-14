@@ -49,13 +49,13 @@ defineExpose({ open, locked })
     :close-on-click-modal="false"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" title="复制所选元素" />
+      <DialogHeading :busy="loading || searching || checking" :title-id="titleId" :title-class="titleClass" title="复制所选元素" />
     </template>
     <div class="batch-copy-body">
       <p class="muted">
         逐项复制已保存的固定修订。成功项会保留，失败不会撤销已成功的复制；负责人和审核状态不继承。
       </p>
-      <p v-if="loading" role="status">正在核验所选元素…</p>
+      <span v-if="loading" class="sr-only" role="status">正在核验所选元素…</span>
       <ElForm ref="form" :model="fields" label-position="top" :disabled="locked || loading">
         <ElFormItem label="目标项目" prop="targetProjectId" :rules="required">
           <div class="element-copy-projects">
@@ -68,7 +68,7 @@ defineExpose({ open, locked })
                 @clear="filter"
               /><Button variant="ghost" :disabled="locked || loading" @click="filter">搜索</Button>
             </div>
-            <p v-if="searching" role="status">正在加载项目…</p>
+            <span v-if="searching" class="sr-only" role="status">正在加载项目…</span>
             <button
               v-for="project in projects"
               :key="project.id"
@@ -119,7 +119,7 @@ defineExpose({ open, locked })
           </template>
         </article>
       </ElForm>
-      <p v-if="checking" role="status">正在核验目标权限…</p>
+      <span v-if="checking" class="sr-only" role="status">正在核验目标权限…</span>
       <p v-else-if="remaining.length && !eligible" class="muted">
         需要源元素复制权限、目标元素创建权限；跨项目包含图片时还需要目标素材创建权限。
       </p>

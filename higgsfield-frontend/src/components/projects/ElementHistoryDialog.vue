@@ -53,15 +53,15 @@ function propertyText(value: string | string[] | null) {
     :close-on-click-modal="false"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" title="历史修订" />
+      <DialogHeading :busy="loading" :title-id="titleId" :title-class="titleClass" title="历史修订" />
     </template>
     <p class="muted">
       描述、属性与媒体固定在各次修订；此处查看不会替换当前编辑内容。展示标签可独立于内部修订更新。
     </p>
     <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <p v-if="loading" role="status">正在加载历史修订…</p>
     <div class="element-history-layout">
       <aside class="element-history-list">
+        <span v-if="loading" class="sr-only" role="status">正在加载历史修订…</span>
         <button
           v-for="revision in rows"
           :key="revision.id"

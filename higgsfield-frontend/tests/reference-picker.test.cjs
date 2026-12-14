@@ -96,3 +96,24 @@ test('滚动追加保留已显示素材，重复触底只请求一次，失败�
   assert.equal(h.calls.length, 3)
   h.close()
 })
+
+test('@ 元素搜索切换关键词会取消追加，旧页不混入新结果', async () => {
+  const h = setup()
+  h.state.show('element')
+  h.calls[0].resolve({rows: Array.from({ length: 12 }, (_, i) => row(String(i + 1))), total: 18})
+  await tick()
+  assert.equal(h.state.hasMore.value, true)
+  const pending = h.state.loadMore()
+  assert.equal(h.calls[1].args[0].pageNum, 2)
+  h.state.q.value = '教室'
+  h.state.show('element')
+  assert.equal(h.calls[1].args[1].aborted, true)
+  assert.equal(h.calls[2].args[0].pageNum, 1)
+  assert.equal(h.calls[2].args[0].q, '教室')
+  await resolve(h, 2, [row('25')])
+  await resolve(h, 1, [row('13')])
+  await pending
+  assert.deepEqual(Array.from(h.state.rows.value, item => item.id), ['25'])
+  assert.equal(h.state.hasMore.value, false)
+  h.close()
+})

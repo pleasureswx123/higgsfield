@@ -15,6 +15,27 @@ export function formatBudgetDecimal(value: string): string {
 }
 
 type TaskBilling = NonNullable<import('@/api/generations').GenerationSnapshot['billing']>
+// 计费规则说明不代替平台账单，已有金额、争议和计费分项始终按原记录展示。
+export function seedanceBillingPolicy(task: import('@/api/generations').GenerationSnapshot, rejected: boolean) {
+  const bill = task.billing
+  if (task.billingVisibility !== 'visible' || !bill || task.kind !== 'video' ||
+      !/\bseedance[ -]*2\.5(?![.\d])/i.test(task.model.displayName)) return
+  const rule = '仅对成功生成的视频计费。因审核等原因导致生成失败的，不收取费用。'
+  const generated = task.upstreamState === 'succeeded' || task.archiveSummary.total > 0 || task.outputs.length > 0
+  const failed = !generated && (task.upstreamState === 'failed' || rejected)
+  const pending = bill.platform.amount === null && bill.platform.state === 'pending' && !bill.lines.length &&
+    formatBillingDecimal(bill.adjustment) === '0'
+  const expectedFree = failed && pending
+  let note = ''
+  if (generated && task.archiveSummary.failed > 0)
+    note = '视频已生成，保存失败不影响生成费用。'
+  else if (failed && (bill.platform.state === 'disputed' || (bill.platform.amount !== null && formatBillingDecimal(bill.platform.amount) !== '0') || (bill.platform.amount === null && bill.lines.length)))
+    note = '生成失败，但账单有待核实的费用，请联系管理员核对。'
+  else if (!generated && !failed && pending && (task.upstreamState === 'unknown' || task.orchestrationState === 'submission_unknown'))
+    note = '供应商尚未确认生成结果，暂时无法判断是否收费。'
+  return { rule, expectedFree, note }
+}
+
 type BillingLine = TaskBilling['lines'][number]
 
 const billingItems: Record<string, [string, string]> = {

@@ -469,12 +469,12 @@ async function remove(row: MediaComment) {
         >
       </div>
       <p v-if="!canRead" class="muted">当前没有评论阅读权限。</p>
-      <p v-if="threadLoading" role="status">正在加载讨论主题…</p>
+      <p v-if="threadLoading" class="sr-only" role="status">正在加载讨论主题…</p>
       <p v-else-if="threadError" class="project-error" role="alert">{{ threadError }}</p>
       <EmptyState v-else-if="!threads.length">当前页暂无讨论主题。</EmptyState>
       <ElSelect
         :model-value="threadId"
-        placeholder="选择讨论主题"
+        :placeholder="threadLoading ? '正在加载讨论主题…' : '选择讨论主题'"
         :disabled="locked || threadLoading || !!threadError"
         aria-label="讨论主题"
         @update:model-value="selectThread"
@@ -520,7 +520,7 @@ async function remove(row: MediaComment) {
       </section>
       <template v-if="threadId">
         <Button variant="ghost" :disabled="locked || loading" @click="refresh">刷新评论</Button>
-        <p v-if="loading" role="status">正在加载评论…</p>
+        <p v-if="loading" :class="{ 'sr-only': rows.length }" role="status">正在加载评论…</p>
         <p v-else-if="commentsError" class="project-error" role="alert">{{ commentsError }}</p>
         <article v-for="row in rows" :key="row.id" class="media-comment">
           <small class="muted"

@@ -5,7 +5,7 @@ from hashlib import sha256
 from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
 from module_higgsfield.service.provider_exchange_service import ProviderExchangeService
 from module_higgsfield.service.provider_upload_crypto_service import ProviderUploadCryptoService
-from module_higgsfield.service.videoplus_response_service import VideoPlusResponseService
+from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
 from exceptions.exception import ServiceWarning
 
 
@@ -22,24 +22,16 @@ def elapsed(start, end):
 
 class GenerationTraceService:
     @staticmethod
-    def request_state(call):
+    def request_state(call, *, diagnostic=None):
         """发送意图与实际调用证据分开；HTTP 成功也不直接等同生成成功。"""
         if call is None:
             return 'not_started'
-        exchanges = (call.request_metadata or {}).get('exchanges', {})
-        if not exchanges:
-            return 'preparing_request'
-        # 以最后一次交换为准；收到响应头不代表响应正文完整到达。
-        # PostgreSQL JSONB 不保留字典插入顺序，必须按实际开始时间选择。
-        latest = max(exchanges.values(), key=lambda row: row.get('startedAt') or '')
+        # PostgreSQL JSONB 不保留插入顺序，只采信最后一次完整交换。
+        latest = SubmissionRejectionService.latest(call)
         if latest.get('finishedAt'):
-            # 旧任务只投影已留存的拒绝证据，不修改任务状态或费用。
-            if (latest.get('transport') == 'response' and getattr(call, 'operation', None) == 'video_submit'
-                    and call.acceptance in ('unknown', 'rejected') and call.http_status == 400
-                    and call.request_metadata.get('nativeVideo') is True):
-                privacy = VideoPlusResponseService.privacy_rejection(latest.get('httpStatus'), latest.get('response'))
-                if privacy:
-                    return privacy.lower()
+            code = diagnostic.get('code') if diagnostic is not None else SubmissionRejectionService.from_call(call)
+            if code in ('INPUT_IMAGE_PRIVACY_REJECTED', 'INPUT_VIDEO_PRIVACY_REJECTED'):
+                return code.lower()
             if latest.get('transport') == 'response' and latest.get('httpStatus') == 504:
                 return 'gateway_timeout'
             return 'response_received' if latest.get('transport') == 'response' else 'transport_error'

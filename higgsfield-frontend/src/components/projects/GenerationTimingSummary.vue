@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import GenerationStepStatus, { type StepState } from './GenerationStepStatus.vue'
-import { generationStage, rejectedMedia } from '@/utils/generationFeedback'
+import { generationStage, submissionIssue } from '@/utils/generationFeedback'
 import { computed } from 'vue'
 import type { GenerationSnapshot } from '@/api/generations'
+import { archiveTimingText } from '@/utils/archiveProgress'
 import { formatProjectDate } from '@/utils/projects'
 
 const props = defineProps<{ detail: GenerationSnapshot; now: number }>()
@@ -31,7 +32,7 @@ const createCalls = computed(() => (props.detail.execution?.calls ?? []).filter(
 const poll = computed(() => props.detail.execution?.pollSummary)
 const imageWaits = computed(() => props.detail.execution?.supplierWaits?.filter(wait => wait.operation === 'image') ?? [])
 const phase = computed(() => generationStage(props.detail))
-const rejected = computed(() => rejectedMedia(props.detail))
+const rejected = computed(() => submissionIssue(props.detail))
 const generating = computed(() => !pausedAt.value && phase.value >= 0 && phase.value < 3)
 const videoTrace = computed(() => props.detail.kind === 'video' && !!props.detail.execution)
 function createStatus(call: NonNullable<GenerationSnapshot['execution']>['calls'][number]): StepState {
@@ -39,7 +40,15 @@ function createStatus(call: NonNullable<GenerationSnapshot['execution']>['calls'
   if (call.finishedAt || !generating.value) return 'attention'
   return 'active'
 }
+function createLabel(call: NonNullable<GenerationSnapshot['execution']>['calls'][number]) {
+  if (call.acceptance === 'rejected') return '已拒绝'
+  if (call.acceptance !== 'unknown') return
+  if (rejected.value && call === createCalls.value.at(-1)) return '已拒绝'
+  if (props.detail.orchestrationState === 'submission_unknown') return '待核实'
+}
+const executionFailure = computed(() => props.detail.upstreamState === 'failed' ? props.detail.executionIssue : undefined)
 const pollStatus = computed<StepState>(() => {
+  if (executionFailure.value) return 'attention'
   if (poll.value?.resultAt || props.detail.upstreamState === 'succeeded') return 'done'
   if (poll.value?.count) return generating.value ? 'active' : 'attention'
   return 'pending'
@@ -72,13 +81,17 @@ const stages = computed(() => {
   const main = points.filter(point => !point.outputId && point.code !== 'usage.updated' &&
     !(point.code === 'running' && poll?.firstQueryAt &&
       Date.parse(point.time) >= Date.parse(poll.firstQueryAt) && (!poll.resultAt || Date.parse(point.time) < Date.parse(poll.resultAt))))
+  const refusalPoint = rejected.value && (main.find(item => item.code === 'submission_unknown') ?? main.find(item => item.code === 'finished'))
   for (const [index, point] of main.entries()) {
     const next = main[index + 1]
     const code = point.code || ''
     const named = intervalTitles[code]
-    if (rejected.value && (code === 'submission_unknown' || code === 'finished')) {
+    if (rejected.value && point === refusalPoint) {
       rows.push({ id: point.id, start: point.time, state: 'attention', statusLabel: '已拒绝',
-        title: `输入${rejected.value}未通过隐私审核`, note: '请更换符合要求的素材。' })
+        title: rejected.value.title, note: rejected.value.message })
+    } else if (executionFailure.value && code === 'finished') {
+      rows.push({ id: point.id, start: point.time, state: 'attention', statusLabel: '生成失败',
+        title: executionFailure.value.title, note: executionFailure.value.message })
     } else if (code === 'submission_unknown') {
       const timeout = props.detail.requestState === 'gateway_timeout'
       const resolved = ['succeeded', 'failed', 'cancelled'].includes(props.detail.upstreamState)
@@ -121,7 +134,9 @@ const stages = computed(() => {
       if ((waiting || saving) && next) {
         rows.push({ id: point.id, title: waiting ? '等待保存' + name : '保存' + name,
           state: failed(next.archiveState) ? failureState : 'done',
-          start: point.time, end: next.time, note: point.label + ' → ' + next.label })
+          start: point.time, end: next.time,
+          note: (saving && next.archiveState === 'archived' && output.kind === 'video' && archiveTimingText(output.archiveProgress))
+            || point.label + ' → ' + next.label })
       } else {
         rows.push({ id: point.id, title: name + ' · ' + point.label,
           state: failed(point.archiveState) ? failureState :
@@ -164,7 +179,7 @@ function timestamp(value: string, other: string) {
     <h3>视频接口耗时</h3>
     <div v-if="!createCalls.length" class="api-step"><strong>创建任务</strong><GenerationStepStatus v-if="phase < 2 && phase >= 0" state="pending" /><b v-else>暂无调用记录</b></div>
     <div v-for="(call, index) in createCalls" :key="call.id" class="api-step">
-      <strong>创建任务<template v-if="createCalls.length > 1"> · 第 {{ index + 1 }} 次</template></strong><GenerationStepStatus :state="createStatus(call)" :label="rejected && call.httpStatus === 400 ? '已拒绝' : undefined" />
+      <strong>创建任务<template v-if="createCalls.length > 1"> · 第 {{ index + 1 }} 次</template></strong><GenerationStepStatus :state="createStatus(call)" :label="createLabel(call)" />
       <template v-for="(exchange, attempt) in call.exchanges" :key="attempt">
         <b>{{ exchange.timingsMs?.total != null ? elapsed(exchange.timingsMs.total) : exchange.finishedAt ? '耗时未记录' : '等待响应' }}</b>
         <span>{{ exchange.responseBodyAt && call.acceptance === 'accepted' ? '开始调用至收完创建响应，取得任务编号' : '从开始调用至本次请求结束' }}</span>
@@ -172,8 +187,9 @@ function timestamp(value: string, other: string) {
       <b v-if="!call.exchanges.length">暂无请求耗时记录</b>
     </div>
     <div class="api-step">
-      <strong>查询任务</strong><GenerationStepStatus :state="pollStatus" />
-      <b v-if="poll?.count">{{ poll.resultWaitMs != null ? elapsed(poll.resultWaitMs) : '尚无成功结果记录' }}</b>
+      <strong>查询任务</strong><GenerationStepStatus :state="pollStatus" :label="executionFailure ? '生成失败' : undefined" />
+      <b v-if="executionFailure">{{ executionFailure.title }}</b>
+      <b v-else-if="poll?.count">{{ poll.resultWaitMs != null ? elapsed(poll.resultWaitMs) : '尚无成功结果记录' }}</b>
       <span v-if="poll?.count">共查询 {{ poll.count }} 次<template v-if="poll.resultWaitMs != null"> · 首次查询至取得视频地址，含查询间隔</template></span>
     </div>
   </section>
@@ -203,6 +219,7 @@ function timestamp(value: string, other: string) {
 </template>
 
 <style scoped>
+.stage-caption > span { white-space: pre-line; }
 .request-overview { margin-bottom:12px; padding:14px 16px; border:1px solid var(--border); border-radius:10px; }
 .request-overview h3 { margin:0; }
 .request-overview p { margin:3px 0 0; font-size:12px; color:var(--muted-foreground); }

@@ -62,7 +62,8 @@ class ActualUsageAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         module = 'module_higgsfield.service.generation_accept_service.'
         db = SimpleNamespace(rollback=AsyncMock(), commit=AsyncMock())
         user = SimpleNamespace(user=SimpleNamespace(user_id=7, user_name='tester', dept_id=1, dept=None))
-        payload = SimpleNamespace(project_id='2', kind='image', model_dump=lambda **kwargs: {'projectId': '2'})
+        payload = SimpleNamespace(project_id='2', kind='image', video_stage=None,
+                                  model_dump=lambda **kwargs: {'projectId': '2'})
         prepared = {
             'acceptedAt': None, 'modelVersionId': '3', 'modelVariantId': '4',
             'inputSnapshot': {'folderId': '9', 'compiled': {'media': []}},
@@ -74,6 +75,7 @@ class ActualUsageAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch(module + 'WriteService.lock', new_callable=AsyncMock),
             patch(module + 'ProductionPolicyService.admit', new_callable=AsyncMock),
+            patch(module + 'GenerationAcceptDao.unresolved_inputs', new=AsyncMock(return_value=[])),
             patch(module + 'WorkspaceService.authorize', new_callable=AsyncMock),
             patch(module + 'GenerationAcceptDao.existing', new=AsyncMock(return_value=None)),
             patch(module + 'WriteService.replay', new=AsyncMock(return_value=None)),
