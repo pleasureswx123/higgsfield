@@ -186,14 +186,11 @@ def image_build(src, image):
         if not item.is_symlink():
             item.chmod(0o755 if item.is_dir() or item.stat().st_mode & 0o100 else 0o644)
     args = ["docker", "build", "-f", "Dockerfile.prod", "-t", image]
-    # 复用服务器已有的首发依赖包；依赖变化后使用 Dockerfile 的常规安装路径。
+    # 保持离线构建参数稳定，让 Docker 依据当前依赖文件复用安装层。
+    # 首发清单可能比已缓存的镜像旧。安装层未命中且离线包不全时再走常规安装。
     wheels = Path("/opt/higgsfield/releases/20261124-1/wheels")
-    original = wheels.parent / "build"
     shutil.copy2(src / "Dockerfile.prod.dockerignore", src / ".dockerignore")
-    if wheels.is_dir() and all(
-        (src / n).read_bytes().splitlines() == (original / n).read_bytes().splitlines()
-        for n in ("requirements-pg.txt", "pyproject.toml")
-    ):
+    if wheels.is_dir():
         with ThreadingHTTPServer(
             ("127.0.0.1", 49181), partial(SimpleHTTPRequestHandler, directory=str(wheels))
         ) as server:
