@@ -14,6 +14,8 @@ NUMERIC_EVIDENCE = re.compile(r'[+-]?[0-9]{1,100}(?:\.[0-9]{1,100})?(?:[eE][+-]?
 
 
 class UsageNormalizationService:
+    h3_display_fields = ('input_seconds', 'output_seconds', 'prompt_tokens', 'completion_tokens', 'total_tokens')
+
     @classmethod
     def h3(cls, raw: object) -> UsageFact:
         values = raw if isinstance(raw, dict) else {}
@@ -42,10 +44,25 @@ class UsageNormalizationService:
                        completeness='available' if len(result) == 2 else 'partial' if result else 'unknown', **result)
         # 分项只用于核对，保持原计费去重键，避免同一总用量因补充分项而重复登记。
         payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
-        for field in ('input_seconds', 'output_seconds'):
+        for field in cls.h3_display_fields:
             if field in values:
                 evidence[field] = cls._safe_value(values[field])
         return UsageFact(**payload, issues=issues, payload_hash=payload_hash)
+
+    @staticmethod
+    def h3_display_counts(raw: dict) -> dict[str, str]:
+        """仅供展示，不把输入输出分项写入参与计价的字段。"""
+        counts = {}
+        for key in ('prompt_tokens', 'completion_tokens', 'total_tokens'):
+            value = raw.get(key)
+            if type(value) is int and 0 <= value <= MAX_TOKEN_COUNT:
+                counts[key] = str(value)
+        for key in ('input_seconds', 'output_seconds', 'total_seconds'):
+            value = raw.get(key)
+            if type(value) not in (int, float, str) or not re.fullmatch(r'\d{1,12}(?:\.\d{1,6})?', str(value)):
+                continue
+            counts[key] = format(Decimal(str(value)), 'f')
+        return counts
 
     @staticmethod
     def _safe_value(value: object) -> object:

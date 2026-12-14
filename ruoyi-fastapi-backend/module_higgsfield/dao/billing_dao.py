@@ -7,9 +7,20 @@ from module_higgsfield.entity.do.billing_do import HfBillingEvent, HfBillingAdju
 from module_higgsfield.entity.do.price_do import HfPriceBook, HfPriceVersion, HfPriceRuleItem
 from module_higgsfield.entity.do.usage_do import HfBillingSubject, HfUsageRecord
 from module_higgsfield.entity.do.job_do import HfCreationJob
+from module_higgsfield.entity.do.provider_call_do import HfProviderCall
 
 
 class BillingDao:
+    @staticmethod
+    async def video_poll_exchanges(db, job_id, call_id):
+        """只读取此任务采用的查询调用，避免混用重试或其他任务的响应。"""
+        return await db.scalar(
+            select(HfProviderCall.request_metadata['exchanges']).where(
+                HfProviderCall.job_id == job_id, HfProviderCall.call_id == call_id,
+                HfProviderCall.operation == 'video_poll',
+            )
+        )
+
     @staticmethod
     async def consumers(db, actor, roles, keyword):
         """按有效制作平台权限列出用户，不要求已有生成任务。"""

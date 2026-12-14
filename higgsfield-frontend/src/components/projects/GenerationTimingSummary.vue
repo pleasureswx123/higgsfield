@@ -6,6 +6,14 @@ import type { GenerationSnapshot } from '@/api/generations'
 import { formatProjectDate } from '@/utils/projects'
 
 const props = defineProps<{ detail: GenerationSnapshot; now: number }>()
+const pausedAt = computed(() => {
+  const task = props.detail
+  if (!['submission_unknown', 'running'].includes(task.orchestrationState)) return null
+  const events = task.execution?.events ?? []
+  const review = events.filter(event => event.code === 'manual_review_required' || event.code === 'manual_requery').at(-1)
+  if (review?.code === 'manual_requery' || task.executionStage === 'manual_requery') return null
+  return review?.time ?? events.filter(event => event.code === 'unknown_capacity_released').at(-1)?.time ?? null
+})
 const total = computed(() => {
   const task = props.detail
   const events = task.execution?.events ?? []
@@ -15,15 +23,15 @@ const total = computed(() => {
   const last = ended && events.filter(event =>
     ['archived', 'archive_failed', 'source_expired', 'finished', 'blocked'].includes(event.code ?? '')
   ).at(-1)
-  const end = ended ? (last ? Date.parse(last.time) : NaN) : props.now
+  const end = pausedAt.value ? Date.parse(pausedAt.value) : ended ? (last ? Date.parse(last.time) : NaN) : props.now
   if (!Number.isFinite(end - start) || end < start) return null
-  return { label: ended ? '总耗时' : '已用时', value: elapsed(end - start) }
+  return { label: pausedAt.value ? '暂停前耗时' : ended ? '总耗时' : '已用时', value: elapsed(end - start) }
 })
 const createCalls = computed(() => (props.detail.execution?.calls ?? []).filter(call => call.operation === 'video_submit'))
 const poll = computed(() => props.detail.execution?.pollSummary)
 const imageWaits = computed(() => props.detail.execution?.supplierWaits?.filter(wait => wait.operation === 'image') ?? [])
 const phase = computed(() => generationStage(props.detail))
-const generating = computed(() => phase.value >= 0 && phase.value < 3)
+const generating = computed(() => !pausedAt.value && phase.value >= 0 && phase.value < 3)
 const videoTrace = computed(() => props.detail.kind === 'video' && !!props.detail.execution)
 function createStatus(call: NonNullable<GenerationSnapshot['execution']>['calls'][number]): StepState {
   if (call.acceptance === 'accepted') return 'done'
@@ -35,7 +43,7 @@ const pollStatus = computed<StepState>(() => {
   if (poll.value?.count) return generating.value ? 'active' : 'attention'
   return 'pending'
 })
-interface Stage { state?: StepState; id: string; title: string; start: string; end?: string; note: string }
+interface Stage { state?: StepState; statusLabel?: string; id: string; title: string; start: string; end?: string; note: string }
 const intervalTitles: Record<string, string> = {
   accepted: '排队等待后台领取', worker_claimed: '启动后台任务', preparing: '校验生成配置',
   references_preparing: '准备参考素材与请求参数', references_ready: '准备提交',
@@ -62,14 +70,28 @@ const stages = computed(() => {
     const next = main[index + 1]
     const code = point.code || ''
     const named = intervalTitles[code]
-    if (next && (named || code === 'first_poll' || code === 'poll_result')) {
+    if (code === 'submission_unknown') {
+      const timeout = props.detail.requestState === 'gateway_timeout'
+      const resolved = ['succeeded', 'failed', 'cancelled'].includes(props.detail.upstreamState)
+      rows.push({ id: point.id, start: point.time, state: resolved ? 'recovered' : 'attention',
+        statusLabel: resolved ? '已核实' : '待核实',
+        title: timeout ? '供应商网关超时（HTTP 504）' : point.label,
+        note: resolved ? '后续已确认供应商状态。' : '未取得生成结果，是否扣费尚未确认，请勿重复提交。' })
+    } else if (code === 'manual_review_required') {
+      const resumed = main.slice(index + 1).some(item => item.code === 'manual_requery')
+      rows.push({ id: point.id, start: point.time, state: resumed ? 'recovered' : 'attention',
+        statusLabel: resumed ? '已恢复' : '已暂停', title: '自动核查', note: pausedAt.value && !resumed
+          ? '请联系管理员向供应商核实生成结果和费用。平台不会自动重新生成。' : '' })
+    } else if (code === 'unknown_capacity_released') {
+      rows.push({ id: point.id, start: point.time, title: '释放平台并发名额', note: '' })
+    } else if (next && (named || code === 'first_poll' || code === 'poll_result')) {
       let title = named || '记录生成结果'
       if (code === 'first_poll') title = next.code === 'poll_result' ? '等待视频结果' : '查询视频状态'
       if (next.code === 'first_poll' && code === 'running') title = '等待首次查询'
       rows.push({ id: point.id, title, start: point.time, end: next.time,
         note: code === 'first_poll' && next.code === 'poll_result' ? '首次查询至查到成片，含查询间隔' : point.label + ' → ' + next.label })
     } else {
-      const issue = ['blocked', 'task.problem', 'submission_unknown'].includes(code) ||
+      const issue = ['blocked', 'task.problem'].includes(code) ||
         (!next && (props.detail.upstreamState === 'failed' || props.detail.upstreamState === 'cancelled'))
       const active = !next && generating.value && (named || code === 'first_poll' || code === 'poll_result')
       rows.push({ id: point.id, title: code === 'finished' ? '生成任务执行结束' :
@@ -161,7 +183,7 @@ function timestamp(value: string, other: string) {
     </header>
     <ol>
       <li v-for="stage in stages" :key="stage.id" :data-state="stage.state || 'done'" :aria-current="stage.state === 'active' ? 'step' : undefined">
-        <div class="stage-caption"><div class="stage-title"><GenerationStepStatus :state="stage.state || 'done'" /><strong>{{ stage.title }}</strong></div><span v-if="stage.note">{{ stage.note }}</span></div>
+        <div class="stage-caption"><div class="stage-title"><GenerationStepStatus :state="stage.state || 'done'" :label="stage.statusLabel" /><strong>{{ stage.title }}</strong></div><span v-if="stage.note">{{ stage.note }}</span></div>
         <div class="stage-value"><b v-if="stage.end">{{ elapsed(Date.parse(stage.end) - Date.parse(stage.start)) }}</b>
           <span>{{ timestamp(stage.start, stage.end || stage.start) }}<template v-if="stage.end"> – {{ timestamp(stage.end, stage.start) }}</template></span>
         </div>

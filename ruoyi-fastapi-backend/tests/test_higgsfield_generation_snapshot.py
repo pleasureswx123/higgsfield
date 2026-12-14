@@ -4,6 +4,7 @@ import importlib.util
 import asyncio
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from datetime import UTC, datetime
 from sqlalchemy import text
@@ -31,6 +32,7 @@ class GenerationSnapshotTests(unittest.IsolatedAsyncioTestCase):
             '20261027_35_provider_calls.py', '20261204_104_reference_preparation.py',
             '20261203_99_generation_circuit.py',
             '20261027_38_usage_records.py',
+            '20261027_39_billing_facts.py',
             '20261027_40_project_usage_permission.py',
         ):
             spec = importlib.util.spec_from_file_location(
@@ -72,7 +74,9 @@ class GenerationSnapshotTests(unittest.IsolatedAsyncioTestCase):
                 'source_url_ciphertext',
             ):
                 self.assertNotIn(secret, str(result))
-            self.assertNotIn('billing', result)
+            self.assertEqual(result['billingVisibility'], 'visible')
+            self.assertIsNone(result['billing']['platform']['amount'])
+            self.assertEqual(result['billing']['lines'], [])
 
     async def test_usage_evidence_is_scoped_and_conflicting_revisions_are_not_confirmed(self):
         now = datetime.now(UTC)
@@ -107,8 +111,12 @@ class GenerationSnapshotTests(unittest.IsolatedAsyncioTestCase):
             await db.flush()
             snapshot = await GenerationReadService.snapshot(db, self.owner, self.job_id)
             self.assertEqual(snapshot['usageState'], 'available')
-            self.assertEqual(snapshot['billingVisibility'], 'hidden')
-            self.assertNotIn('billing', snapshot)
+            self.assertEqual(snapshot['billingVisibility'], 'visible')
+            self.assertEqual(snapshot['billing']['totalTokens'], '0')
+            restricted = SimpleNamespace(user=self.owner.user, permissions=['project:read', 'generation:read'])
+            hidden = await GenerationReadService.snapshot(db, restricted, self.job_id)
+            self.assertEqual(hidden['billingVisibility'], 'hidden')
+            self.assertNotIn('billing', hidden)
             self.assertEqual(await GenerationReadService.usage_state(db, self.job_id + 999), 'unknown')
             db.add(HfUsageRecord(**(values | dict(revision_no=2, output_tokens=10, payload_hash='b' * 64))))
             await db.flush()

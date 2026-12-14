@@ -1,5 +1,6 @@
 import { ref, computed, onActivated, onDeactivated, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ApiError } from '@/api/client'
 import { getProjects, getProject, type Project, type ProjectStatus } from '@/api/projects'
 import { useAuthStore } from '@/stores/auth'
 import { useProjectUpdatesStore } from '@/stores/projectUpdates'
@@ -133,6 +134,7 @@ export function useProjects(recent = false) {
 }
 export function useProjectDetail() {
   const route = useRoute()
+  const router = useRouter()
   const project = ref<Project | null>(null),
     loading = ref(false),
     error = ref('')
@@ -143,12 +145,19 @@ export function useProjectDetail() {
     controller = current
     loading.value = !project.value
     error.value = ''
+    const id = String(route.params.id)
     try {
-      const result = await getProject(String(route.params.id), current.signal)
+      const result = await getProject(id, current.signal)
       if (!current.signal.aborted) project.value = result.data
     } catch (cause) {
-      if (!current.signal.aborted)
-        error.value = cause instanceof Error ? cause.message : '项目加载失败'
+      if (current.signal.aborted || route.name !== 'project-detail' || String(route.params.id) !== id) return
+      // 失效的分享链接不留在历史栈中，避免后退时反复进入无权访问的项目。
+      if (cause instanceof ApiError && (cause.errorCode === 'RESOURCE_NOT_FOUND' || cause.code === 403 || cause.code === 404)) {
+        project.value = null
+        await router.replace('/home')
+        return
+      }
+      error.value = cause instanceof Error ? cause.message : '项目加载失败'
     } finally {
       if (!current.signal.aborted) loading.value = false
     }

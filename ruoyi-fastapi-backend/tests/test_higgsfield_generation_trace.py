@@ -28,6 +28,8 @@ class GenerationTraceTests(unittest.TestCase):
         event = SimpleNamespace(sequence=2, occurred_time='time', event_type='task.state',
                                 payload={'stage': 'worker_claimed', 'orchestrationState': 'accepted'})
         self.assertEqual(GenerationTraceService.event(event)['label'], '后台已领取任务')
+        event.payload = {'stage': 'unknown_capacity_released', 'orchestrationState': 'submission_unknown'}
+        self.assertEqual(GenerationTraceService.event(event)['label'], '已释放平台并发名额')
         event.payload = {'orchestrationState': 'accepted'}
         self.assertEqual(GenerationTraceService.event(event)['label'], '任务已保存，等待后台领取')
         event.event_type = 'output.state'

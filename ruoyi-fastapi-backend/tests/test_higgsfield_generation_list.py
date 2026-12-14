@@ -9,6 +9,7 @@ from module_higgsfield.entity.vo.generation_query_vo import GenerationQuery
 from module_higgsfield.entity.do.generated_output_do import HfGeneratedOutput
 from module_higgsfield.service.write_service import WriteService
 from tests import test_higgsfield_generation_snapshot as snapshots
+from tests.migration_fixture import apply_migrations
 
 
 @unittest.skipUnless(os.getenv('HF_RUN_DB_TESTS') == '1', '需要显式启用隔离数据库测试')
@@ -21,6 +22,7 @@ class GenerationListTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await snapshots.GenerationSnapshotTests.asyncSetUp(self)
+        await apply_migrations(self.engine, '20261027_17_credentials.py')
         self.identity = self.job_id
         async with self.sessions() as db:
             await db.execute(text('DELETE FROM hf_generated_output'))

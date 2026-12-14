@@ -62,3 +62,34 @@ test('成功与异常结束后不再显示正在执行的阶段', async () => {
     if (state === 'blocked') assert.match(html, /需关注/)
   }
 })
+
+test('网关超时后停在人工核查时间，释放名额不能显示为生成完成', async () => {
+  const events = [
+    event('accepted', '00'), event('submission_unknown', '02'),
+    event('manual_review_required', '03'), event('unknown_capacity_released', '04'),
+  ]
+  const task = { ...detail, kind: 'image', orchestrationState: 'submission_unknown', upstreamState: 'unknown',
+    requestState: 'gateway_timeout', executionStage: 'unknown_capacity_released', execution: { events, calls: [] } }
+  const html = await render(task)
+  assert.match(html, /暂停前耗时[\s\S]*3\.00 秒/)
+  assert.match(html, /待核实<\/span><strong>供应商网关超时（HTTP 504）/)
+  assert.match(html, /已暂停<\/span><strong>自动核查/)
+  assert.match(html, /已完成<\/span><strong>释放平台并发名额/)
+  assert.doesNotMatch(html, /需关注|已用时|aria-current="step"/)
+  const later = await renderToString(vue.createSSRApp(timing, { detail: task, now: Date.parse(time) + 1e9 }))
+  assert.equal(later, html)
+})
+
+test('人工恢复核查后继续计时，已确认结果不再提示待核实', async () => {
+  const events = [event('accepted', '00'), event('submission_unknown', '01'),
+    event('manual_review_required', '02'), event('manual_requery', '03')]
+  const task = { ...detail, executionStage: 'manual_requery', execution: { events, calls: [] } }
+  const html = await render(task)
+  assert.match(html, /已用时/)
+  assert.match(html, /已恢复<\/span><strong>自动核查/)
+  assert.doesNotMatch(html, /暂停前耗时|请联系管理员/)
+  events.push(event('finished', '04'))
+  const done = await render({ ...task, orchestrationState: 'finished', upstreamState: 'succeeded' })
+  assert.match(done, /已核实/)
+  assert.doesNotMatch(done, /待核实|已暂停/)
+})

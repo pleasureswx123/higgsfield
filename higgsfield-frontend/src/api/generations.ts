@@ -196,7 +196,17 @@ export interface GenerationSnapshot extends GenerationSummary {
     hasReferenceVideo: boolean | null
     totalTokens: string | null
     adjustment: string
-    lines: { id: string; itemCode: string; quantity: string; unitQuantity: string; unitPrice: string; amount: string }[]
+    lines: {
+      id: string
+      itemCode: string
+      quantity: string
+      unitQuantity: string
+      unitPrice: string
+      amount: string
+      formulaTemplate?: 'linear' | 'tiered'
+      quantityFrom?: string
+      quantityTo?: string | null
+    }[]
     usage: {
       subjects: {
         subjectId: string
@@ -204,6 +214,9 @@ export interface GenerationSnapshot extends GenerationSummary {
         outputTokens: string | null
         videoTokens: string | null
         imageCount: number | null
+        inputSeconds?: string | null
+        generatedSeconds?: string | null
+        /** 既有计费时长字段，H3 为供应商返回的总秒数。 */
         outputSeconds: string | null
         referenceSeconds: string | null
       }[]

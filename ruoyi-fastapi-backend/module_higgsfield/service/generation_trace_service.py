@@ -41,6 +41,7 @@ class GenerationTraceService:
 
     STAGES = {
         'manual_review_required': '自动核查已暂停，等待管理员核实供应商状态',
+        'unknown_capacity_released': '已释放平台并发名额',
         'manual_requery': '管理员恢复原任务状态核查',
         'worker_claimed': '后台已领取任务',
         'references_preparing': '开始准备参考图与请求参数',

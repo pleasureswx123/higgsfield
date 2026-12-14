@@ -102,7 +102,8 @@ class TaskEventTests(unittest.IsolatedAsyncioTestCase):
             await db.execute(text("DELETE FROM hf_project_role_permission WHERE permission_code='asset:read'"))
             await db.commit()
             frames, _, visibility = await TaskEventService.batch(db, self.owner, self.job_id, 7, 'visible')
-            self.assertEqual(visibility[:2], ('hidden', 'hidden'))
+            # 撤销素材查看权限后，本人仍有独立的用量查看权限。
+            self.assertEqual(visibility[:2], ('hidden', 'visible'))
             self.assertIn('stream.reset', frames[0])
             await db.execute(text("UPDATE hf_project_member SET status='1'"))
             await db.commit()
@@ -128,8 +129,11 @@ class TaskEventTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_billing_permission_loss_resets_without_new_task_event(self):
         async with self.sessions() as db:
+            _, _, before = await TaskEventService.batch(db, self.owner, self.job_id, None)
+            self.assertEqual(before[:2], ('visible', 'visible'))
+            self.owner.permissions = ['project:read', 'generation:read', 'asset:read']
             frames, sequence, visibility = await TaskEventService.batch(
-                db, self.owner, self.job_id, 7, ('visible', 'visible'))
+                db, self.owner, self.job_id, 7, before)
             self.assertEqual(sequence, 7)
             self.assertEqual(visibility[:2], ('visible', 'hidden'))
             self.assertIn('event: stream.reset', frames[0])

@@ -336,8 +336,29 @@ def workers(target):
     return [s for s in config(target)["services"] if s.startswith("worker-")]
 
 
-def busy():
-    return sql("select count(*) from hf_creation_job where finished_time is null") != "0"
+def busy(*, migrating=False):
+    # 迁移仍要求所有任务结束。普通切换只排除已暂停、无租约且确实已释放名额的未知提交。
+    if migrating:
+        return sql("select count(*) from hf_creation_job where finished_time is null") != "0"
+    return sql("""
+        SELECT count(*) FROM hf_creation_job j
+        WHERE j.finished_time IS NULL AND NOT (
+            j.orchestration_state = '3' AND j.upstream_state = '6'
+            AND j.upstream_task_id IS NULL AND j.next_action_time IS NULL
+            AND j.lease_owner IS NULL AND j.lease_until IS NULL
+            AND EXISTS (
+                SELECT 1 FROM hf_provider_call c WHERE c.job_id = j.job_id
+                AND c.operation IN ('image', 'video_submit', 'chat') AND c.acceptance = 'unknown'
+                AND c.state IN ('2', '3') AND c.finished_time IS NOT NULL
+                AND c.request_metadata ->> 'capacityReleasedAt' IS NOT NULL
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM hf_provider_call c WHERE c.job_id = j.job_id
+                AND (c.finished_time IS NULL OR (c.operation IN ('image', 'video_submit', 'chat')
+                     AND c.request_metadata ->> 'capacityReleasedAt' IS NULL))
+            )
+        )
+    """) != "0"
 
 
 def backup():
@@ -384,7 +405,7 @@ def install(old, new, *, rollback=False, recovery=False):
             raise RuntimeError("数据库版本变化需要已验证的向后兼容迁移声明")
     changed_cfg = sha(before / "compose.yaml") != sha(after / "compose.yaml")
     backend = changed_cfg or a["image_id"] != b["image_id"] or migrate
-    if backend and not recovery and busy():
+    if backend and not recovery and busy(migrating=migrate):
         raise RuntimeError("仍有在途生成任务；请在任务完成后重新发布")
     if migrate:
         backup()
@@ -392,7 +413,7 @@ def install(old, new, *, rollback=False, recovery=False):
         write_json(PENDING, {"old": old, "new": new})
     if backend:
         compose("stop", "web", "api")
-        if not recovery and busy():
+        if not recovery and busy(migrating=migrate):
             compose("up", "-d", "--no-deps", "--wait", "api", "web")
             PENDING.unlink()
             raise RuntimeError("切换前有新任务提交，恢复原版")

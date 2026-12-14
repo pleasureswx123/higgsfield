@@ -21,3 +21,52 @@ test('超额预算保留负号且不丢精度', () => {
   assert.equal(exportsForTest.formatBudgetDecimal('-9007199254740993.10'), '-9007199254740993.1')
   assert.equal(exportsForTest.formatBudgetDecimal('-0.000'), '0')
 })
+
+function describe(lines, options = {}) {
+  return exportsForTest.describeTaskBilling({
+    platform: { currency: 'USD' }, adjustment: '0', usage: { subjects: [] }, ...options,
+    lines: lines.map((line, i) => ({ id: String(i), quantity: '0', amount: '0', unitQuantity: '1', ...line })),
+  })
+}
+
+test('按秒和图片阶梯展示历史价格，零用量仅列一次', () => {
+  const result = describe([
+    { itemCode: 'output_seconds', quantity: '8.000', unitPrice: '0.13', amount: '1.04' },
+    { itemCode: 'input_images', formulaTemplate: 'tiered', quantityFrom: '0', quantityTo: '5.000', unitPrice: '0' },
+    { itemCode: 'input_images', formulaTemplate: 'tiered', quantityFrom: '5.000', quantityTo: null, unitPrice: '0.04' },
+  ], { requestedSeconds: 4 })
+  assert.equal(result.rules[1].rate, '免费')
+  assert.match(result.rules[2].label, /第 6 张起/)
+  assert.equal(result.details.length, 2)
+  assert.equal(result.details[0].amount, '1.04')
+  assert.match(result.durationNote, /4 秒.*8 秒/)
+  assert.doesNotMatch(result.durationNote, /参考/)
+})
+
+test('视频输入输出时长作为说明，计费总量仍取自账单', () => {
+  const result = describe([{ itemCode: 'output_seconds', quantity: '8', unitPrice: '0.13', amount: '1.04' }], {
+    requestedSeconds: 4, usage: { subjects: [{ inputSeconds: '4', generatedSeconds: '4' }] },
+  })
+  assert.match(result.durationNote, /输入 4 秒，输出 4 秒.*8 秒计费/)
+  assert.equal(result.details.length, 1)
+  assert.equal(result.details[0].amount, '1.04')
+})
+
+test('拆分 Token 计价保留基数、金额精度和负调整', () => {
+  const result = describe(['text_input', 'image_input', 'output'].map(itemCode => ({
+    itemCode, unitQuantity: '1000000', quantity: '9007199254740993', unitPrice: '0.001', amount: '9007199.2547409930',
+  })), { adjustment: '-0.01' })
+  assert.match(result.formula, /文本输入 Token ÷ 1000000 × 单价.*图片输入 Token.*输出 Token.*费用调整/)
+  assert.equal(result.details[0].amount, '9007199.254740993')
+  assert.equal(result.adjustment, '-0.01')
+})
+
+test('免费和付费阶梯都已使用时保留两行，旧记录不猜测档位', () => {
+  const result = describe([
+    { itemCode: 'input_images', quantity: '5', unitPrice: '0' },
+    { itemCode: 'input_images', quantity: '1', unitPrice: '0.04', amount: '0.04' },
+  ])
+  assert.equal(result.details.length, 2)
+  assert.doesNotMatch(result.formula, /第 6 张/)
+  assert.equal(describe([{ itemCode: 'output_seconds', quantity: '4', unitPrice: '1' }], { requestedSeconds: -1 }).durationNote, '')
+})
