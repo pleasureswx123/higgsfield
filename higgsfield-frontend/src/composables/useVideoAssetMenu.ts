@@ -15,7 +15,12 @@ export function supportsVideoAsset(model: ModelCapability, action?: VideoAssetAc
     rule && (!rule.enum || rule.enum.includes(action)))
 }
 
-export function useVideoAssetMenu(project: () => string, enabled: () => boolean) {
+export function supportsImageEdit(model: ModelCapability) {
+  return model.kind === 'image' && Boolean(model.referenceRules.roles.reference_image?.maxCount)
+    && (model.availability.available || model.availability.reasonCode === 'GENERATION_PREFLIGHT_REQUIRED')
+}
+
+export function useVideoAssetMenu(project: () => string, enabled: () => boolean, kind: 'image' | 'video' = 'video') {
   const auth = useAuthStore()
   const models = ref<ModelCapability[]>([])
   const loading = ref(false)
@@ -30,17 +35,17 @@ export function useVideoAssetMenu(project: () => string, enabled: () => boolean)
     try {
       const rows: ModelCapability[] = []
       for (let pageNum = 1; ; pageNum++) {
-        const page = await getModelCatalog({ projectId: id, kind: 'video', pageNum, pageSize: 20 }, controller.signal)
+        const page = await getModelCatalog({ projectId: id, kind, pageNum, pageSize: 20 }, controller.signal)
         if (controller.signal.aborted) return
         rows.push(...page.rows)
         if (!page.rows.length || rows.length >= page.total) break
       }
       models.value = rows
     } catch {
-      if (!controller.signal.aborted) error.value = '视频模型读取失败，请重新打开菜单。'
+      if (!controller.signal.aborted) error.value = '创作模型读取失败，请重新打开菜单。'
     } finally {
       if (!controller.signal.aborted) loading.value = false
     }
   }, { immediate: true })
-  return { loading, error, modelFor: (action?: VideoAssetAction) => models.value.find(model => supportsVideoAsset(model, action)) }
+  return { loading, error, modelFor: (action?: VideoAssetAction) => models.value.find(model => kind === 'image' ? supportsImageEdit(model) : supportsVideoAsset(model, action)) }
 }

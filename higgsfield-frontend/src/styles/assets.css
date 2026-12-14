@@ -185,7 +185,9 @@
 .asset-filmstrip .asset-card { flex:0 0 auto; width:calc(var(--asset-row-height, 260px) * var(--media-ratio, 1) + 2px); min-width:0; max-width:100%; }
 .asset-filmstrip .asset-preview-button { width:100%; height:auto; aspect-ratio:var(--media-ratio, 1); }
 .asset-workspace .asset-preview-button { border-radius:0; padding:0; overflow:hidden; }
-.asset-workspace .asset-card > .asset-name { display:block; height:32px; line-height:32px; padding:0 32px 0 7px; font-size:12px; font-weight:600; background:var(--surface); border-top:1px solid var(--border); }
+.asset-file-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.asset-creator { max-width:32%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; font-weight:400; color:var(--muted-foreground); }
+.asset-workspace .asset-card > .asset-name { display:flex; align-items:center; gap:6px; height:32px; line-height:32px; padding:0 32px 0 7px; font-size:12px; font-weight:600; background:var(--surface); border-top:1px solid var(--border); }
 .asset-card-action-menu { display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
 .asset-workspace .asset-card-actions { position:absolute; right:4px; bottom:3px; z-index:2; }
 .asset-workspace-toolbar { margin-bottom:10px; }

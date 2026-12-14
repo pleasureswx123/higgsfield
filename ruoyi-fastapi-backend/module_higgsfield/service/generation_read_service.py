@@ -4,7 +4,8 @@ from pydantic import ValidationError
 from module_higgsfield.dao.production_capacity_dao import ProductionCapacityDao
 from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
 
-from common.vo import PageModel
+from module_higgsfield.entity.vo.project_workspace_vo import CreatorPage
+from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
 from exceptions.exception import PermissionException
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.service.sample_video_service import SampleVideoService
@@ -79,6 +80,7 @@ class GenerationReadService:
             if visible
             else []
         )
+        creator = await WorkspaceDao.user(db, job.actor_id)
         stage = (job.input_snapshot or {}).get('videoStage')
         reference = await SampleVideoService.saved_reference(db, job) if stage == 'sample' and visible else None
         return {
@@ -88,6 +90,7 @@ class GenerationReadService:
             'sampleExpiresAt': reference['expiresAt'] if reference else None,
             'sampleEstimate': await SampleVideoService.estimate_inputs(db, job)
                               if stage == 'sample' and visible and 'generation:create' in allowed else None,
+            'creatorName': (creator['nick_name'] or creator['user_name']) if creator and creator['del_flag'] == '0' else '已删除用户',
             'id': str(job.job_id),
             'projectId': str(job.project_id),
             'promptExcerpt': cls.prompt_excerpt(job),
@@ -164,9 +167,12 @@ class GenerationReadService:
         rows, total = await GenerationReadDao.page(db, user.user.user_id, query)
         summaries = await GeneratedOutputDao.archive_summaries(db, [row.job_id for row in rows])
         previews = await GeneratedOutputDao.card_previews(db, [row.job_id for row in rows])
-        return PageModel(
+        creators = await WorkspaceDao.creator_names(db, GenerationReadDao.creator_ids(user.user.user_id, query))
+        return CreatorPage(
+            creators=creators,
             rows=[
                 {
+                    'creatorName': creators.get(str(row.actor_id), '已删除用户'),
                     'id': str(row.job_id),
                     'projectId': str(row.project_id),
                     'promptExcerpt': cls.prompt_excerpt(row),

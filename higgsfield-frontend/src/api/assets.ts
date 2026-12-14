@@ -191,6 +191,7 @@ export const listAssets = (
   projectId: string,
   params: {
     folderId: string | null
+    creatorId?: string
     includeDescendants?: boolean
     q: string
     pageNum: number
@@ -201,7 +202,7 @@ export const listAssets = (
   },
   signal: AbortSignal,
 ) =>
-  request<{ code: number; rows: LibraryEntry[]; total: number }>({
+  request<{ code: number; rows: LibraryEntry[]; creators?: Record<string, string>; total: number }>({
     url: `/api/v1/projects/${projectId}/library`,
     params,
     signal,

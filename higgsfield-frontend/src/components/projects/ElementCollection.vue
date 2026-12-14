@@ -3,7 +3,7 @@ import EmptyState from '@/components/shared/EmptyState.vue'
 import ElementDescriptionCell from './ElementDescriptionCell.vue'
 import ElementAliasCell from './ElementAliasCell.vue'
 import ElementCategoryCell from './ElementCategoryCell.vue'
-import ReferenceThumbnail from './ReferenceThumbnail.vue'
+import ElementMediaThumbnail from './ElementMediaThumbnail.vue'
 import { computed } from 'vue'
 import { IconPhoto, IconDotsVertical, IconEye, IconPencil, IconTrash } from '@tabler/icons-vue'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -62,7 +62,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
         <TableHeader>
           <TableRow>
             <TableHead scope="col">#</TableHead>
-            <TableHead scope="col">图片</TableHead>
+            <TableHead scope="col">素材</TableHead>
             <TableHead v-for="column in textColumns" :key="column.key" scope="col">{{ column.title }}</TableHead>
             <TableHead scope="col"><span class="sr-only">操作</span></TableHead>
           </TableRow>
@@ -77,10 +77,10 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
               <div class="element-table-media">
                 <template v-if="row.media?.length">
                   <button v-for="media in row.media.slice(0, 3)" :key="media.assetVersionId" type="button" class="element-media-preview" :aria-label="`查看素材详情 ${row.name}`" title="查看素材详情" @click.stop="emit('preview', media.assetVersionId)">
-                    <ReferenceThumbnail :version-id="media.assetVersionId" fill passive allow-original :alt="row.name" />
+                    <ElementMediaThumbnail :version-id="media.assetVersionId" :kind="row.mediaType" :alt="row.name" />
                   </button>
                 </template>
-                <button v-else type="button" class="element-empty-media" :aria-label="`为 ${row.name} 添加素材`" @click="emit('open', row)"><span>＋</span>添加元素图片</button>
+                <button v-else type="button" class="element-empty-media" :aria-label="`为 ${row.name} 添加素材`" @click="emit('open', row)"><span>＋</span>添加元素素材</button>
               </div>
             </TableCell>
             <TableCell v-for="column in textColumns" :key="column.key" :class="{ 'cursor-pointer': column.key === 'name', 'element-category-cell': ['category', 'alias', 'description', 'label', 'performer', 'status'].includes(column.key) }" @click="column.key === 'name' && emit('open', row)">
@@ -143,7 +143,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
           <button class="element-card"
       @click="emit('open', element)"
     >
-      <div class="element-card-image"><ReferenceThumbnail v-if="element.media?.length" :version-id="element.media[0]!.assetVersionId" fill passive allow-original :alt="element.name" /><template v-else><IconPhoto :size="40" /><span>查看元素</span></template></div>
+      <div class="element-card-image"><ElementMediaThumbnail v-if="element.media?.length" :version-id="element.media[0]!.assetVersionId" :kind="element.mediaType" :alt="element.name" /><template v-else><IconPhoto :size="40" /><span>查看元素</span></template></div>
       <strong>{{ element.name }}</strong
       ><small class="muted">@{{ element.alias }}</small
       ><small v-if="showProject" class="muted">{{ element.projectName }}</small>

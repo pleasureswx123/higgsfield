@@ -22,6 +22,8 @@ export function useAssetLibrary(
     total = ref(0),
     page = ref(1),
     search = ref('')
+  const creatorId = ref('')
+  const creators = ref<Record<string, string>>({})
   const fileType = ref<'' | AssetFileType>(''),
     loading = ref(false),
     error = ref('')
@@ -36,8 +38,9 @@ export function useAssetLibrary(
   const pdfBlob = ref<Blob | null>(null)
   const dates = ref<string[] | null>(null)
   const includeDescendants = ref(true)
-  type FilterKey = 'search' | 'fileType' | 'activity' | 'dates' | 'includeDescendants'
+  type FilterKey = 'creatorId' | 'search' | 'fileType' | 'activity' | 'dates' | 'includeDescendants'
   function clearFilter(key?: FilterKey) {
+    if (!key || key === 'creatorId') creatorId.value = ''
     if (!key || key === 'search') search.value = ''
     if (!key || key === 'fileType') fileType.value = ''
     if (!key || key === 'activity') activity.value = ''
@@ -62,6 +65,7 @@ export function useAssetLibrary(
           ...libraryWindow(dates.value),
           folderId: folderId.value,
           includeDescendants: !folderId.value || includeDescendants.value,
+          creatorId: creatorId.value || undefined,
           q: search.value,
           pageNum: requestedPage,
           fileType: fileType.value || undefined,
@@ -70,6 +74,7 @@ export function useAssetLibrary(
         controller.signal,
       )
       if (!controller.signal.aborted) {
+        creators.value = data.creators ?? {}
         const lastPage = Math.max(1, Math.ceil(data.total / 30))
         if (requestedPage > lastPage) {
           correctingPage = true
@@ -169,6 +174,8 @@ export function useAssetLibrary(
     { flush: 'sync' },
   )
   function clear() {
+    creators.value = {}
+    creatorId.value = ''
     lastViewedId.value = null
     listController?.abort()
     rows.value = []
@@ -227,6 +234,8 @@ export function useAssetLibrary(
     total,
     page,
     search,
+    creators,
+    creatorId,
     fileType,
     dates,
     includeDescendants,

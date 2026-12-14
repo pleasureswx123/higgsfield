@@ -127,8 +127,22 @@ class TaskEventTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('private-auth-data', str(messages))
             self.assertNotIn('secret-token', str(messages))
 
+    async def test_own_billing_remains_visible_without_project_usage_permission(self):
+        async with self.sessions() as db:
+            _, _, before = await TaskEventService.batch(db, self.owner, self.job_id, None)
+            self.assertEqual(before[:2], ('visible', 'visible'))
+            self.owner.permissions = ['project:read', 'generation:read', 'asset:read']
+            frames, sequence, visibility = await TaskEventService.batch(
+                db, self.owner, self.job_id, 7, before)
+            self.assertEqual(sequence, 7)
+            self.assertEqual(visibility[:2], ('visible', 'visible'))
+            self.assertNotIn('"billingVisibility":"hidden"', ''.join(frames))
+
     async def test_billing_permission_loss_resets_without_new_task_event(self):
         async with self.sessions() as db:
+            # 项目所有者查看其他成员的任务，撤销用量权限时必须清除已展示的费用。
+            await db.execute(text("UPDATE hf_project_member SET role_id=(SELECT role_id FROM hf_project_role WHERE code='owner') WHERE user_id=1"))
+            await db.execute(text('UPDATE hf_creation_job SET actor_id=2 WHERE job_id=:id'), {'id': self.job_id})
             _, _, before = await TaskEventService.batch(db, self.owner, self.job_id, None)
             self.assertEqual(before[:2], ('visible', 'visible'))
             self.owner.permissions = ['project:read', 'generation:read', 'asset:read']

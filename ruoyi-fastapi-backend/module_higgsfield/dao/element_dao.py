@@ -231,6 +231,12 @@ class ElementDao:
         )
 
     @staticmethod
+    async def media_type(db, version_id):
+        return await db.scalar(select(HfAsset.media_type).join(
+            HfAssetVersion, HfAssetVersion.asset_id == HfAsset.asset_id
+        ).where(HfAssetVersion.version_id == version_id))
+
+    @staticmethod
     async def media_sources(db, version_ids):
         if not version_ids:
             return []

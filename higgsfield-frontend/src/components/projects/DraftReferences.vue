@@ -34,7 +34,7 @@ const props = defineProps<{
   sourceVersionId?: string
   pickerOnly?: boolean
   elementMedia?: boolean
-  requiredMediaType?: 'image' | 'video'
+  requiredMediaType?: 'image' | 'video' | 'audio'
   selectedVersionIds?: string[]
   appendTo?: HTMLElement
   linkPrompt?: boolean
@@ -210,7 +210,6 @@ async function validateUpload(files: File[]) {
 }
 const options = (row: ReferenceCandidate) => compatibleReferenceRoles(row, props.model).filter(role =>
   !selectionIssue(row, role) &&
-  (!props.elementMedia || role !== 'reference_audio') &&
   (!frameRole.value || role === frameRole.value) &&
   (role !== 'last_frame' || !props.model?.videoReferenceMode?.adaptiveFrameRatio || references.value.some(item => item.mediaRole === 'first_frame')))
 
@@ -491,9 +490,9 @@ defineExpose({ show })
           <template v-if="kind !== 'element'">
             <button :aria-pressed="recent" title="最近七天添加的素材" @click="filterMedia('recent')">最近</button>
             <button v-if="!pickerMediaType" :aria-pressed="!recent && !mediaType" @click="filterMedia('')">全部</button>
-            <button v-if="pickerMediaType !== 'video'" :aria-pressed="mediaType === 'image'" @click="filterMedia('image')">图片</button>
-            <button v-if="pickerMediaType !== 'image'" :aria-pressed="mediaType === 'video'" @click="filterMedia('video')">视频</button>
-            <button v-if="source !== 'generated' && !pickerMediaType && model?.referenceRules.roles.reference_audio" :aria-pressed="mediaType === 'audio'" @click="filterMedia('audio')">音频</button>
+            <button v-if="!pickerMediaType || pickerMediaType === 'image'" :aria-pressed="mediaType === 'image'" @click="filterMedia('image')">图片</button>
+            <button v-if="!pickerMediaType || pickerMediaType === 'video'" :aria-pressed="mediaType === 'video'" @click="filterMedia('video')">视频</button>
+            <button v-if="source !== 'generated' && (!pickerMediaType || pickerMediaType === 'audio') && (elementMedia || model?.referenceRules.roles.reference_audio)" :aria-pressed="mediaType === 'audio'" @click="filterMedia('audio')">音频</button>
           </template>
           <ElPopover v-else trigger="click" placement="bottom-start" :width="260">
             <template #reference><button class="reference-scope-trigger" aria-label="选择元素范围"><IconAt v-if="elementScope === 'mine'" :size="20" /><IconFolder v-else :size="20" /><span>{{ elementScope === 'mine' ? '我的元素' : scopeLabel.projectName.value }}</span><IconChevronDown :size="12" /></button></template>
@@ -536,7 +535,7 @@ defineExpose({ show })
                 <span class="reference-audio-name" :title="row.displayName">{{ row.displayName }}</span>
               </span>
               <ReferenceThumbnail v-else-if="row.primaryAssetVersionId || row.assetVersionIds[0]" :version-id="row.primaryAssetVersionId || row.assetVersionIds[0]!" :alt="row.displayName" :allow-original="row.allowedMediaRoles.includes('reference_image') && Number(row.byteSize || 0) > 0 && Number(row.byteSize) <= 20 * 1024 * 1024" fill passive />
-              <span v-if="!row.assetVersionIds.length" class="reference-no-image">暂无元素图片</span>
+              <span v-if="!row.assetVersionIds.length" class="reference-no-image">暂无元素素材</span>
               <IconPlayerPlay v-if="row.allowedMediaRoles.includes('reference_video')" class="reference-video-mark" :size="28" />
               <PortraitBadge v-if="row.kind === 'asset' ? (portraitSetting.pending.get(row.id) ?? row.isFictionalPerson) : row.isFictionalPerson" />
               <span class="reference-candidate-check"><IconCheck v-if="isSelected(row)" :size="16" /></span>

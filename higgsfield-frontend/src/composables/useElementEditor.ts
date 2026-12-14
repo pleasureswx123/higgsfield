@@ -119,7 +119,7 @@ export function useElementEditor(
   )
   const selectedVersion = ref(''),
     previewUrl = ref(''),
-    previewKind = ref<'image' | 'video'>('image'),
+    previewKind = ref<'image' | 'video' | 'audio'>('image'),
     previewLoading = ref(false),
     previewError = ref('')
   const pickerKind = ref<'image' | 'video'>('image')
@@ -155,6 +155,7 @@ export function useElementEditor(
           throw new Error('元素不属于当前项目，请从所属项目打开。')
         detail.value = result.data
         const { element, currentRevision } = result.data
+        previewKind.value = currentRevision.mediaType ?? 'image'
         Object.assign(fields, {
           name: element.name,
           alias: element.alias,
@@ -278,7 +279,7 @@ export function useElementEditor(
     try {
       const blob = await readMedia(version, false, controller.signal, () => {})
       if (!controller.signal.aborted) {
-        previewKind.value = blob.type.startsWith('video/') ? 'video' : 'image'
+        previewKind.value = blob.type.startsWith('audio/') ? 'audio' : blob.type.startsWith('video/') ? 'video' : 'image'
         previewUrl.value = URL.createObjectURL(blob)
       }
     } catch (cause) {
@@ -338,14 +339,14 @@ export function useElementEditor(
   }
   function addMedia(asset: Asset) {
     if (
-      !['image', 'video'].includes(asset.mediaType) ||
+      !['image', 'video', 'audio'].includes(asset.mediaType) ||
       (fields.media.length > 0 && asset.mediaType !== previewKind.value) ||
       !canEdit.value ||
       locked.value ||
       fields.media.some((item) => item.assetVersionId === asset.currentVersionId)
     )
       return
-    previewKind.value = asset.mediaType as 'image' | 'video'
+    previewKind.value = asset.mediaType as 'image' | 'video' | 'audio'
     portraitByVersion.set(asset.currentVersionId, asset.isFictionalPerson === true)
     if (!fields.media.length) inheritPrimaryPortrait(asset.currentVersionId)
     fields.media.push({
@@ -364,8 +365,8 @@ export function useElementEditor(
       .map((item, ordinal) => ({ ...item, ordinal, isPrimary: ordinal === 0 }))
   }
   function addReferenceMedia(candidate: ReferenceCandidate) {
-    if (!canEdit.value || locked.value || candidate.projectId !== projectId || !candidate.allowedMediaRoles.some(role => ['reference_image', 'reference_person', 'reference_video', 'first_frame', 'last_frame'].includes(role))) return
-    const candidateKind = candidate.allowedMediaRoles.includes('reference_video') ? 'video' : 'image'
+    if (!canEdit.value || locked.value || candidate.projectId !== projectId || !candidate.allowedMediaRoles.some(role => ['reference_image', 'reference_person', 'reference_video', 'reference_audio', 'first_frame', 'last_frame'].includes(role))) return
+    const candidateKind = candidate.allowedMediaRoles.includes('reference_audio') ? 'audio' : candidate.allowedMediaRoles.includes('reference_video') ? 'video' : 'image'
     if (fields.media.length && candidateKind !== previewKind.value) return
     previewKind.value = candidateKind
     const fresh = Array.from(new Set(candidate.assetVersionIds)).filter(version => version && !fields.media.some(item => item.assetVersionId === version))
@@ -413,7 +414,7 @@ export function useElementEditor(
     if (!saveIntent) {
       const payload: ElementFields = clone({
         ...fields,
-        isFictionalPerson: fields.category === 'character' && fields.isFictionalPerson,
+        isFictionalPerson: fields.category === 'character' && (!fields.media.length || previewKind.value !== 'audio') && fields.isFictionalPerson,
         propertyValues: properties.value
           .map((item) => ({
             definitionId: item.definition.id,

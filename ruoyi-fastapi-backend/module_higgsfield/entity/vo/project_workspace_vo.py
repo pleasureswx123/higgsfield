@@ -1,3 +1,4 @@
+from common.vo import PageModel
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -12,6 +13,11 @@ def valid_bigint(value):
 
 
 BigId = Annotated[str, Field(pattern=r'^[1-9][0-9]{0,18}$'), AfterValidator(valid_bigint)]
+
+
+class CreatorPage(PageModel):
+    """仅列出当前可见记录的创建人。"""
+    creators: dict[str, str]
 
 
 class WorkspaceInput(BaseModel):

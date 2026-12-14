@@ -10,19 +10,20 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { type AssetFileType } from '@/utils/assetFormats'
 
 export interface AssetFilterValues {
+  creatorId: string
   search: string
   fileType: '' | AssetFileType
   activity: '' | 'generated' | 'uploaded' | 'liked' | 'downloaded'
   dates: string[] | null
   includeDescendants: boolean
 }
-const props = defineProps<{ filters: AssetFilterValues; conditions: string[]; folder: boolean; compact?: boolean; loading: boolean; itemCount: number }>()
+const props = defineProps<{ filters: AssetFilterValues; creators: Record<string, string>; conditions: string[]; folder: boolean; compact?: boolean; loading: boolean; itemCount: number }>()
 const emit = defineEmits<{ apply: [value: AssetFilterValues]; refresh: []; selectAll: [] }>()
 const layout = defineModel<'square' | 'masonry'>('layout', { required: true })
 const cardSize = defineModel<number>('cardSize', { required: true })
 const splitByDate = defineModel<boolean>('splitByDate', { required: true })
 const filterOpen = ref(false), viewOpen = ref(false)
-const emptyFilters = (): AssetFilterValues => ({ search: '', fileType: '', activity: '', dates: null, includeDescendants: true })
+const emptyFilters = (): AssetFilterValues => ({ search: '', creatorId: '', fileType: '', activity: '', dates: null, includeDescendants: true })
 const draft = ref<AssetFilterValues>(emptyFilters())
 const { start: scheduleSearch, stop: cancelSearch, isPending: searchPending } = useTimeoutFn(() => apply(), 350, { immediate: false })
 watch(() => JSON.stringify(props.filters), () => {
@@ -59,6 +60,12 @@ function apply() {
       <div class="library-field-row">
         <div class="library-field"><span>素材类型</span><ElSelect v-model="draft.fileType" @change="apply" aria-label="素材类型" placeholder="全部类型" :teleported="false"><ElOption label="全部类型" value="" /><ElOption label="图片" value="image" /><ElOption label="视频" value="video" /></ElSelect></div>
         <div class="library-field"><span>素材来源</span><ElSelect v-model="draft.activity" @change="apply" aria-label="素材来源" placeholder="全部" :teleported="false"><ElOption label="全部" value="" /><ElOption label="AI 生成" value="generated" /><ElOption label="手动上传" value="uploaded" /></ElSelect></div>
+      </div>
+      <div class="library-field"><span>创建人</span>
+        <ElSelect v-model="draft.creatorId" aria-label="素材创建人" placeholder="全部创建人" :teleported="false" filterable @change="apply">
+          <ElOption label="全部创建人" value="" />
+          <ElOption v-for="(name, id) in creators" :key="id" :label="name" :value="id" />
+        </ElSelect>
       </div>
       <div class="library-field"><span>创建日期</span><ElDatePicker v-model="draft.dates" @change="apply" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" aria-label="素材创建日期" :teleported="false" /></div>
       <ElCheckbox v-if="folder" v-model="draft.includeDescendants" @change="apply">包含子文件夹素材</ElCheckbox>

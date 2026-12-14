@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PortraitBadge from './PortraitBadge.vue'
 import LoadingState from '@/components/shared/LoadingState.vue'
+import { IconMusic } from '@tabler/icons-vue'
 import GenerationDetail from './GenerationDetail.vue'
 import SampleFinalControls from './SampleFinalControls.vue'
 import AssetGenerationInfo from './AssetGenerationInfo.vue'
@@ -108,6 +109,8 @@ const {
   total,
   page,
   search,
+  creatorId,
+  creators,
   fileType,
   dates,
   includeDescendants,
@@ -159,12 +162,14 @@ function downloadPreview() {
 }
 const videoActions = ['edit', 'extend'] as const
 const videoMenuOpen = ref(false)
+const imageMenu = useVideoAssetMenu(() => props.projectId, () => Boolean(props.visible !== false && props.canGenerate &&
+  props.useAsset && props.projectActions?.includes('asset:reference') && rows.value.some(entry => entry.asset.mediaType === 'image')), 'image')
 const videoMenu = useVideoAssetMenu(() => props.projectId, () => Boolean(props.visible !== false && props.canGenerate && props.useAsset && props.projectActions?.includes('asset:reference') && (rows.value.some(entry => entry.asset.mediaType === 'video') || (videoMenuOpen.value && selected.value?.mediaType === 'video'))))
 async function sendAssetToComposer(asset: Asset, kind: 'image' | 'video', action?: 'edit' | 'extend') {
   try {
     if (!props.useAsset) throw new Error('创作栏尚未就绪，请稍后再试。')
     const source = asset.mediaType === 'video' ? (await readAssetVersion(asset.currentVersionId, new AbortController().signal)).data : asset
-    props.useAsset(source, kind, action, videoMenu.modelFor(action))
+    props.useAsset(source, kind, action, kind === 'image' ? imageMenu.modelFor() : videoMenu.modelFor(action))
     return true
   } catch (cause) {
     ElMessage.error(cause instanceof Error ? cause.message : '素材带入失败，请重试。')
@@ -297,6 +302,7 @@ function showPreviewComments() {
   previewTab.value = 'comments'
 }
 function applyFilters(value: AssetFilterValues) {
+  creatorId.value = value.creatorId
   search.value = value.search; fileType.value = value.fileType; activity.value = value.activity
   dates.value = value.dates; includeDescendants.value = value.includeDescendants
   filter()
@@ -311,7 +317,8 @@ const dateGroups = computed(() => groupContentByDate(rows.value, splitByDate.val
   widths: galleryCardWidths(group.rows.map(entry => entry.asset.file.width && entry.asset.file.height ? entry.asset.file.width / entry.asset.file.height : 0.8), galleryWidth.value, contentCardWidth(cardSize.value) + 60),
 })))
 const activeFilters = computed(() => {
-  const values: { key: 'search' | 'fileType' | 'activity' | 'dates' | 'includeDescendants'; label: string }[] = []
+  const values: { key: 'creatorId' | 'search' | 'fileType' | 'activity' | 'dates' | 'includeDescendants'; label: string }[] = []
+  if (creatorId.value) values.push({ key: 'creatorId', label: `创建人：${creators.value[creatorId.value] || '已删除用户'}` })
   if (search.value.trim()) values.push({ key: 'search', label: `名称：${search.value.trim()}` })
   if (fileType.value) values.push({ key: 'fileType', label: `类型：${fileType.value === 'image' ? '图片' : fileType.value === 'video' ? '视频' : fileType.value.toUpperCase()}` })
   const activityNames = { generated: '生成来源', uploaded: '上传来源', liked: '本人收藏', downloaded: '本人获准下载' }
@@ -385,6 +392,7 @@ for (const downloadMessage of [batchDownload.message, previewDownload.message]) 
     if (message && props.visible !== false) ElMessage.error({ message, showClose: true })
   })
 }
+const cardMenus = new Map<string, InstanceType<typeof AssetCardMenu>>()
 const videoCards = new Map<string, InstanceType<typeof AssetHoverVideo>>()
 watch(() => selection.selected.value.length, count => emit('selectionChange', count), { immediate: true })
 watch(() => props.folderId, () => { selection.selected.value = [] })
@@ -453,7 +461,7 @@ defineExpose({ includeDescendants })
       <div class="asset-workspace-path"><slot name="breadcrumb"><h3>素材 <small class="muted">{{ total }}</small></h3></slot></div>
       <AssetLibraryControls
         v-model:layout="layout" v-model:card-size="cardSize" v-model:split-by-date="splitByDate"
-        :filters="{ search, fileType, activity, dates, includeDescendants }" :conditions="activeFilters.map(condition => condition.label)"
+        :creators="creators" :filters="{ search, creatorId, fileType, activity, dates, includeDescendants }" :conditions="activeFilters.map(condition => condition.label)"
         :folder="Boolean(folderId)" :compact="compact" :loading="loading" :item-count="rows.length"
         @apply="applyFilters" @refresh="refresh" @select-all="selection.selectAll(true)"
       ><template #preference><LibraryViewPreference :key="projectId" :project-id="projectId" :settings="viewSettings" @restore="restoreView" /></template></AssetLibraryControls>
@@ -499,7 +507,9 @@ defineExpose({ includeDescendants })
     <section v-for="dateGroup in dateGroups" :key="dateGroup.key" class="asset-date-group">
       <h4 v-if="splitByDate">{{ dateGroup.label }} · {{ dateGroup.rows.length }} 项</h4>
       <div :class="layout === 'masonry' ? 'asset-masonry' : compact ? 'asset-filmstrip' : 'asset-grid'">
-      <article v-for="(entry, entryIndex) in dateGroup.rows" :key="entry.id" class="asset-card" :class="{ 'is-selected': selection.selected.value.includes(entry.asset.id), 'is-new-result': arrivals.highlighted.value.includes(entry.asset.id) }" @mouseenter="videoCards.get(entry.id)?.start()" @mouseleave="videoCards.get(entry.id)?.stop()" :inert="batchBusy" :style="compact && layout === 'square' ? { width: dateGroup.widths[entryIndex] ? `${dateGroup.widths[entryIndex]}px` : undefined, '--media-ratio': entry.asset.file.width && entry.asset.file.height ? entry.asset.file.width / entry.asset.file.height : 0.8 } : undefined">
+      <article v-for="(entry, entryIndex) in dateGroup.rows" :key="entry.id" class="asset-card"
+        @contextmenu="cardMenus.get(entry.id)?.openAt($event)"
+        :class="{ 'is-selected': selection.selected.value.includes(entry.asset.id), 'is-new-result': arrivals.highlighted.value.includes(entry.asset.id) }" @mouseenter="videoCards.get(entry.id)?.start()" @mouseleave="videoCards.get(entry.id)?.stop()" :inert="batchBusy" :style="compact && layout === 'square' ? { width: dateGroup.widths[entryIndex] ? `${dateGroup.widths[entryIndex]}px` : undefined, '--media-ratio': entry.asset.file.width && entry.asset.file.height ? entry.asset.file.width / entry.asset.file.height : 0.8 } : undefined">
         <span v-if="arrivals.highlighted.value.includes(entry.asset.id)" class="asset-new-result">新增素材</span>
         <ElCheckbox :model-value="selection.selected.value.includes(entry.asset.id)" :aria-label="`选择素材 ${entry.name}`" :disabled="actionsLocked || batchBusy" @change="selection.toggle(entry.asset.id, Boolean($event))" />
         <button
@@ -526,14 +536,19 @@ defineExpose({ includeDescendants })
           <button type="button" class="asset-round-action" aria-label="下载素材" :disabled="!canDownload || mediaLoading || batchBusy" :title="batchDownload.pending.value && batchDownload.currentId.value === entry.asset.id ? '下载中…' : canDownload ? '下载' : '暂无下载权限'" @click="canDownload && batchDownload.downloadOne(entry.asset)"><IconLoader2 v-if="batchDownload.pending.value && batchDownload.currentId.value === entry.asset.id" :size="19" class="animate-spin" /><IconDownload v-else :size="19" /></button>
         </div>
         <span v-if="entry.asset.uploaded" class="asset-upload-origin" title="上传来源" aria-label="上传来源"><IconCloud :size="15" /></span>
-        <strong class="asset-name" :title="entry.name"><span v-if="stageLabel(entry.asset.videoOrigin)" class="asset-stage">{{ stageLabel(entry.asset.videoOrigin) }}</span>{{ entry.name }}</strong>
-        <AssetCardMenu :compact="compact" :name="entry.name">
+        <strong class="asset-name" :title="entry.name"><span v-if="stageLabel(entry.asset.videoOrigin)" class="asset-stage">{{ stageLabel(entry.asset.videoOrigin) }}</span><span class="asset-file-label">{{ entry.name }}</span><span v-if="entry.asset.author" class="asset-creator" :title="'创建人 ' + entry.asset.author.displayName"><span class="sr-only">创建人</span>{{ entry.asset.author.displayName }}</span></strong>
+        <AssetCardMenu
+          :ref="el => { if (el) cardMenus.set(entry.id, el as InstanceType<typeof AssetCardMenu>); else cardMenus.delete(entry.id) }"
+          :compact="compact" :name="entry.name">
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="openMedia(entry.asset)"><IconMaximize :size="18" />打开</component>
+          <component v-if="entry.asset.mediaType === 'image' && canGenerate && useAsset && projectActions?.includes('asset:reference')"
+            :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="actionsLocked || imageMenu.loading.value"
+            @[menuAction]="sendAssetToComposer(entry.asset, 'image', 'edit')"><IconPhoto :size="18" />编辑此图片</component>
           <template v-if="entry.asset.mediaType === 'video' && canGenerate && projectActions?.includes('asset:reference')">
             <component v-for="action in videoActions.filter(action => videoMenu.modelFor(action))" :key="action" :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="sendAssetToComposer(entry.asset, 'video', action)"><IconMovie :size="18" />{{ action === 'edit' ? '编辑此视频' : '延长此视频' }}</component>
           </template>
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" @[menuAction]="selection.toggle(entry.asset.id, !selection.selected.value.includes(entry.asset.id))"><IconCheckbox :size="18" />{{ selection.selected.value.includes(entry.asset.id) ? '取消选择' : '选择' }}</component>
-          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canCreateElement || !['image', 'video'].includes(entry.asset.mediaType)" :title="!['image', 'video'].includes(entry.asset.mediaType) ? '元素支持图片和视频素材' : !canCreateElement ? '暂无创建元素权限' : '从当前素材创建元素'" @[menuAction]="elementSource = entry.asset"><IconAt :size="18" />创建元素</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canCreateElement || !['image', 'video', 'audio'].includes(entry.asset.mediaType)" :title="!['image', 'video', 'audio'].includes(entry.asset.mediaType) ? '元素支持图片、视频和音频素材' : !canCreateElement ? '暂无创建元素权限' : '从当前素材创建元素'" @[menuAction]="elementSource = entry.asset"><IconAt :size="18" />创建元素</component>
           <component :is="compact ? DropdownMenuItem : 'button'" v-if="['image', 'video'].includes(entry.asset.mediaType) && entry.asset.allowedActions?.includes('asset:edit')" class="asset-menu-item" :disabled="actionsLocked || portraitSetting.pending.has(entry.asset.id)" @[menuAction]="togglePortrait(entry.asset)"><IconUser :size="18" />{{ entry.asset.isFictionalPerson ? '取消虚拟人物标记' : '标记为虚拟人物' }}</component>
           <span class="asset-menu-divider" />
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="actionsLocked || !entry.asset.allowedActions?.includes('asset:edit')" :title="!entry.asset.allowedActions?.includes('asset:edit') ? '暂无重命名权限' : ''" @[menuAction]="edit(entry.asset)"><IconPencil :size="18" />重命名</component>
@@ -749,6 +764,7 @@ defineExpose({ includeDescendants })
                 <template #reference><Button variant="outline" :disabled="!canCreateElement"><IconAt :size="16" />创建元素</Button></template>
                 <button class="asset-menu-item" :disabled="!canCreateElement || selected.mediaType !== 'image'" title="从当前图片创建元素" @click="elementSource = selected"><IconPhoto :size="18" />图片元素</button>
                 <button class="asset-menu-item" :disabled="!canCreateElement || selected.mediaType !== 'video'" title="从当前视频创建元素" @click="elementSource = selected"><IconMovie :size="18" />视频元素</button>
+                <button v-if="selected.mediaType === 'audio'" class="asset-menu-item" :disabled="!canCreateElement" @click="elementSource = selected"><IconMusic :size="18" />音频元素</button>
               </ElPopover>
             </div>
           </div>

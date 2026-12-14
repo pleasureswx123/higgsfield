@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { IconX, IconHistory, IconCode } from '@tabler/icons-vue'
 import { ElForm, ElFormItem, ElMessage } from 'element-plus'
 
-import { supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
+import { supportsImageEdit, supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
 import { useMaterialReferenceCheck } from '@/composables/useMaterialReferenceCheck'
 import { useReferencePreparation } from '@/composables/useReferencePreparation'
 import { selectCandidate, seedanceDurationIssue } from '@/utils/draftReferences'
@@ -392,6 +392,26 @@ const useAsset: UsePreviewAsset = (asset, targetKind, action, fallback) => {
   const previousVersion = selected.value?.versionId
   changeKind(targetKind)
   if (kind.value !== targetKind) throw new Error('暂时无法切换创作方式，请稍后再试。')
+  if (asset.mediaType === 'image' && targetKind === 'image' && action === 'edit') {
+    if (!selected.value || !supportsImageEdit(selected.value)) {
+      if (!fallback || !supportsImageEdit(fallback)) throw new Error('暂无可用的图片编辑模型，请检查项目模型配置。')
+      chooseModel(fallback)
+    }
+    if (!imageRole.value?.maxCount) throw new Error('请先选择支持图片编辑的模型。')
+    const previous = imageEditSelection.value
+    // 自由创作中的第一张参考图不能被当作旧原图移除。
+    if (!imageEdit.value) imageEditSelection.value = { sourceVersionId: null }
+    try {
+      chooseOriginalImage({ files: { [asset.currentVersionId]: asset.file }, kind: 'asset', id: asset.id,
+        projectId: props.projectId, displayName: asset.name, assetVersionIds: [asset.currentVersionId],
+        allowedMediaRoles: ['reference_image'] })
+    } catch (error) {
+      imageEditSelection.value = previous
+      throw error
+    }
+    ElMessage.success('已带入原图，请填写修改说明后手动生成')
+    return
+  }
   if (asset.mediaType === 'video') {
     if (!selected.value || !supportsVideoAsset(selected.value, action)) {
       if (!fallback || !supportsVideoAsset(fallback, action)) throw new Error('暂无支持此操作的视频模型。')

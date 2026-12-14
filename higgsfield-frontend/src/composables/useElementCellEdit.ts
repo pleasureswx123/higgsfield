@@ -22,7 +22,7 @@ export function useElementCellEdit() {
         media: currentRevision.media, propertyValues: currentRevision.propertyValues,
         isFictionalPerson: currentRevision.isFictionalPerson,
       }, crypto.randomUUID())
-      return { ...result.data.element, description: result.data.currentRevision.description, label: result.data.currentRevision.label, media: result.data.currentRevision.media }
+      return { ...result.data.element, description: result.data.currentRevision.description, label: result.data.currentRevision.label, mediaType: result.data.currentRevision.mediaType, media: result.data.currentRevision.media }
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : '保存失败，请刷新列表确认后重试'
       return false

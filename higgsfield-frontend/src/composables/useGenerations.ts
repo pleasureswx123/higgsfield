@@ -13,6 +13,12 @@ export function useGenerations(projectId: () => string | undefined, active: () =
   const rows = ref<GenerationSummary[]>([]),
     total = ref(0),
     page = ref(1)
+  const creatorId = ref('')
+  const creators = ref<Record<string, string>>({})
+  watch([projectId, () => auth.token], () => {
+    creatorId.value = ''
+    creators.value = {}
+  })
   const kind = ref<GenerationKind | ''>(''),
     state = ref<GenerationState | ''>('')
   const category = ref<'' | 'active' | 'attention' | 'done'>('')
@@ -45,6 +51,7 @@ export function useGenerations(projectId: () => string | undefined, active: () =
           projectId: projectId() || projectFilter(),
           pageNum: page.value,
           pageSize: 20,
+          creatorId: projectId() && creatorId.value || undefined,
           kind: kind.value || undefined,
           state: state.value || undefined,
           category: category.value || undefined,
@@ -53,6 +60,7 @@ export function useGenerations(projectId: () => string | undefined, active: () =
         current.signal,
       )
       if (!current.signal.aborted) {
+        creators.value = result.creators ?? {}
         rows.value = result.rows
         total.value = result.total
       }
@@ -63,11 +71,11 @@ export function useGenerations(projectId: () => string | undefined, active: () =
       if (!current.signal.aborted) loading.value = false
     }
   }
-  watch([projectId, projectFilter, kind, state, category, dates], () => {
+  watch([projectId, projectFilter, creatorId, kind, state, category, dates], () => {
     page.value = 1
   })
   watch(
-    [projectId, projectFilter, active, page, kind, state, category, dates],
+    [projectId, projectFilter, active, page, creatorId, kind, state, category, dates],
     () => {
       void refresh()
     },
@@ -94,5 +102,5 @@ export function useGenerations(projectId: () => string | undefined, active: () =
     }
   })
   onBeforeUnmount(() => { alive = false; clear() })
-  return { rows, total, page, kind, state, category, dates, loading, error, refresh }
+  return { rows, total, page, creatorId, creators, kind, state, category, dates, loading, error, refresh }
 }

@@ -75,6 +75,7 @@ class AssetPatch(AssetAction):
 
 
 class LibraryQuery(WorkspaceInput):
+    creator_id: BigId | None = None
     from_time: AwareDatetime | None = Field(default=None, alias='from')
     to_time: AwareDatetime | None = Field(default=None, alias='to')
     page_num: int = Field(default=1, ge=1)

@@ -7,6 +7,7 @@ import { IconLoader2, IconRefresh, IconPhoto, IconVideo } from '@tabler/icons-vu
 import GenerationCardMedia from './GenerationCardMedia.vue'
 import { computed, ref, watch } from 'vue'
 import Button from '@/components/ui/Button.vue'
+import { useGenerationCopy } from '@/composables/useGenerationCopy'
 import { useGenerationDetail } from '@/composables/useGenerationDetail'
 import { formatProjectDate } from '@/utils/projects'
 import SampleFinalControls from './SampleFinalControls.vue'
@@ -57,6 +58,10 @@ const {
   media,
   clearMedia,
 } = useGenerationDetail(() => identity.value)
+const regenerate = useGenerationCopy(() => detail.value)
+async function openCreationDraft() {
+  if (await regenerate.copy()) closeDetail()
+}
 const prompt = computed(() =>
   input.value?.prompt.content
     .map((paragraph) =>
@@ -129,10 +134,14 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
   <Sheet :open="!!identity" @update:open="value => { if (!value) closeDetail() }">
     <SheetContent side="right" class="generation-detail-sheet" close-label="关闭生成详情" @open-auto-focus="focusHeading">
       <header ref="heading" tabindex="-1" class="detail-heading outline-none">
-        <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ detail?.videoStage === 'sample' ? '480p 样片 · ' : detail?.videoStage === 'final' ? '正式视频 · ' : '' }}{{ summaryStatus }}<span v-if="detail"> · 任务 {{ detail.id }} · {{ generationElapsed(detail, feedbackNow) || formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
+        <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ detail?.videoStage === 'sample' ? '480p 样片 · ' : detail?.videoStage === 'final' ? '正式视频 · ' : '' }}{{ summaryStatus }}<span v-if="detail"> · 任务 {{ detail.id }}<span v-if="detail.creatorName"> · 创建人 {{ detail.creatorName }}</span> · {{ generationElapsed(detail, feedbackNow) || formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
+        <Button v-if="detail?.allowedActions.includes('generation:copy-input')" variant="outline" class="shrink-0"
+          :disabled="regenerate.pending.value || loading" aria-label="重新生成，带入创作栏修改后手动提交"
+          @click="openCreationDraft">{{ regenerate.pending.value ? '打开中…' : regenerate.retryable.value ? '重试打开' : '重新生成' }}</Button>
         <Button variant="ghost" class="detail-refresh" aria-label="刷新详情" title="刷新详情" :disabled="loading" @click="refresh"><IconLoader2 v-if="loading" class="preview-spinner" :size="17" /><IconRefresh v-else :size="17" /></Button>
       </header>
       <div class="detail-scroll">
+        <p v-if="regenerate.error.value" role="alert" class="record-diagnostic">{{ regenerate.error.value }}</p>
         <p v-if="loading" role="status" :class="detail ? 'sr-only' : 'muted'">正在读取任务详情…</p>
         <p v-if="error" role="alert" class="project-error">{{ error }}</p>
         <section v-if="detail" class="generation-detail">
@@ -211,7 +220,8 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
 .preview-rejection > span { white-space: pre-line; }
 :global(.generation-detail-sheet.generation-detail-sheet) { font-size:13px; width:min(680px, 100vw); max-width:none; padding:0; display:flex; flex-direction:column; gap:0; background:var(--background); color:var(--foreground); }
 :global(.generation-detail-sheet > button) { top:32px; right:20px; width:32px; height:32px; display:grid; place-items:center; border:0; background:transparent; }
-.detail-heading { display:flex; align-items:center; justify-content:space-between; padding:24px 56px 20px 24px; border-bottom:1px solid var(--border); }
+.detail-heading > div:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
+.detail-heading { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:24px 56px 20px 24px; border-bottom:1px solid var(--border); }
 .detail-heading :deep(h2) { font-size:13px; margin:0 0 6px; }
 .detail-heading :deep(p) { font-size:12px; color:var(--muted-foreground); margin:0; }
 .detail-refresh { width:32px; padding:0; }

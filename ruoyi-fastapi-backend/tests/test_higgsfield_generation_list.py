@@ -82,6 +82,14 @@ class GenerationListTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             query = GenerationQuery(projectId=str(self.project_id), pageSize=1)
             first = await GenerationReadService.listing(db, self.owner, query)
+            self.assertEqual(set(first.creators), {'1', '2'})
+            filtered = await GenerationReadService.listing(db, self.owner, GenerationQuery(
+                projectId=str(self.project_id), creatorId='2'))
+            self.assertEqual(filtered.total, 1)
+            self.assertEqual(filtered.rows[0]['creatorName'], first.creators['2'])
+            mine = await GenerationReadService.listing(db, self.owner, GenerationQuery(scope='mine', creatorId='2'))
+            self.assertEqual(mine.total, 0)
+            self.assertEqual(set(mine.creators), {'1'})
             query.page_num = 2
             second = await GenerationReadService.listing(db, self.owner, query)
             self.assertEqual(first.total, 2)

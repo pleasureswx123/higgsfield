@@ -1,6 +1,6 @@
 from module_higgsfield.service.reference_stream_service import reference_stream_fields
 from module_higgsfield.service.stored_media_service import StoredMediaService
-from common.vo import PageModel
+from module_higgsfield.entity.vo.project_workspace_vo import CreatorPage
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.generation_read_dao import GenerationReadDao
 from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
@@ -97,9 +97,11 @@ class AssetService:
         if 'generation:read' in scopes and (role == 'owner' or '*:*:*' in user.permissions or 'generation:read' in user.permissions):
             stages = await GenerationReadDao.asset_stages(db, [a.current_version_id for a, _ in rows if a.media_type == 'video'],
                 project_id, None if scopes['generation:read'] == 'project' else user.user.user_id)
+        creators = await WorkspaceDao.creator_names(db, AssetDao.creator_ids(space.space_id))
         items = []
         for asset, entry in rows:
             result = await cls.result(db, asset)
+            result['author'] = {'displayName': creators.get(str(asset.create_user_id), '已删除用户')}
             result['videoOrigin'] = stages.get(asset.current_version_id)
             result['commentCount'] = comment_counts.get(asset.current_version_id, 0) if can_read_comments else None
             result['allowedActions'] = cls.allowed_actions(project, role, scopes, user, asset)
@@ -115,7 +117,8 @@ class AssetService:
                     'asset': result,
                 }
             )
-        return PageModel(
+        return CreatorPage(
+            creators=creators,
             rows=items,
             pageNum=query.page_num,
             pageSize=query.page_size,

@@ -80,7 +80,7 @@ export function useElementHistory(id: string, visible: () => boolean = () => tru
       if (!controller.signal.aborted) preview.value = URL.createObjectURL(blob)
     } catch (cause) {
       if (!controller.signal.aborted)
-        previewError.value = cause instanceof Error ? cause.message : '历史图片不可读取'
+        previewError.value = cause instanceof Error ? cause.message : '历史素材不可读取'
     } finally {
       if (!controller.signal.aborted) previewLoading.value = false
     }

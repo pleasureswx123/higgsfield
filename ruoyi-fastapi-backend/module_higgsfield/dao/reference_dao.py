@@ -54,15 +54,22 @@ class ReferenceDao:
         linked = select(HfElementRevisionMedia.media_id).where(
             HfElementRevisionMedia.element_revision_id == HfElement.current_revision_id
         )
-        # 元素参考图必须为图片，不能将视频或文档按图片角色输出。
-        image_media = media.where(HfAsset.media_type == 'image')
-        invalid = linked.where(HfElementRevisionMedia.asset_version_id.not_in(image_media))
+        # 固定修订的所有素材都必须可访问且同类，不能按图片角色发送视频或音频。
+        invalid = linked.where(HfElementRevisionMedia.asset_version_id.not_in(media))
+        element_type = (
+            select(func.min(HfAsset.media_type)).select_from(HfElementRevisionMedia)
+            .join(HfAssetVersion, HfAssetVersion.version_id == HfElementRevisionMedia.asset_version_id)
+            .join(HfAsset, HfAsset.asset_id == HfAssetVersion.asset_id)
+            .where(HfElementRevisionMedia.element_revision_id == HfElement.current_revision_id)
+            .having(func.count(func.distinct(HfAsset.media_type)) == 1)
+            .correlate(HfElement).scalar_subquery()
+        )
         elements = select(
             literal('element').label('kind'),
             HfElement.element_id.label('id'),
             HfElement.element_name.label('name'),
             HfElement.current_revision_id.label('version_id'),
-            literal('image').label('media_type'),
+            element_type.label('media_type'),
             HfElement.create_time.label('created'),
             literal(False).label('can_remove'),
             HfElement.alias.label('alias'),
@@ -74,14 +81,13 @@ class ReferenceDao:
         ).where(
             HfElement.space_id == space_id,
             HfElement.del_flag == '0',
-            or_(literal(query.include_empty_elements), linked.exists()),
+            or_(element_type.is_not(None), and_(literal(query.include_empty_elements), ~linked.exists())),
             ~invalid.exists(),
             cls.owner_condition(scopes, 'element:read', HfElement.create_user_id, user_id),
         )
         if query.media_type:
             assets = assets.where(HfAsset.media_type == query.media_type)
-            if query.media_type != 'image':
-                elements = elements.where(false())
+            elements = elements.where(element_type == query.media_type)
         if query.category:
             elements = elements.where(HfElement.category == query.category)
         if query.element_scope == 'mine':

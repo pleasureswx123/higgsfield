@@ -57,6 +57,30 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
                              {'user': self.owner.user.user_id})
             await db.commit()
 
+    async def test_audio_element_keeps_fixed_media_type_and_role(self):
+        from module_higgsfield.entity.vo.element_vo import ElementCreate
+        from module_higgsfield.service.element_service import ElementService
+        from uuid import uuid4
+
+        version = self.asset['currentVersionId']
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_asset SET media_type='audio',is_fictional_person=false WHERE asset_id=:id"),
+                             {'id': int(self.asset['id'])})
+            await db.execute(text("UPDATE hf_stored_file SET mime_type='audio/wav' WHERE file_id="
+                                  "(SELECT file_id FROM hf_asset_version WHERE version_id=:version)"),
+                             {'version': int(version)})
+            await db.commit()
+            created, _ = await ElementService.create(db, self.owner, ElementCreate(
+                projectId=self.project_id, name='鼓声', alias='drums', category='other',
+                media=[{'assetVersionId': version, 'ordinal': 0, 'isPrimary': True}],
+            ), str(uuid4()))
+            self.assertEqual(created['data']['currentRevision']['mediaType'], 'audio')
+        result = await self.search(kind='element', mediaType='audio', q='drums')
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.rows[0]['allowedMediaRoles'], ['reference_audio'])
+        self.assertEqual(result.rows[0]['assetVersionIds'], [version])
+        self.assertEqual((await self.search(kind='element', mediaType='image', q='drums')).total, 0)
+
     async def test_fixed_revision_and_pagination(self):
         result = await self.search()
         self.assertEqual(result.total, 2)

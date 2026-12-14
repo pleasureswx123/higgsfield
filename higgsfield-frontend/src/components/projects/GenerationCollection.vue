@@ -36,7 +36,7 @@ watch(
     selected.value = undefined
   },
 )
-const { rows, total, page, kind, state, category, dates, loading, error, refresh } = useGenerations(
+const { rows, total, page, creatorId, creators, kind, state, category, dates, loading, error, refresh } = useGenerations(
   () => props.projectId,
   () => props.active,
   () => filteredProject.value?.id,
@@ -83,6 +83,8 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
          :options="[{ label: '全部类型', value: '' }, ...Object.entries(kinds).map(([value, label]) => ({ value, label }))]" />
       <StudioSelect v-model="state" aria-label="任务阶段" placeholder="全部阶段"
          :options="[{ label: '全部阶段', value: '' }, ...Object.entries(states).map(([value, label]) => ({ value, label }))]" />
+      <StudioSelect v-if="projectId" v-model="creatorId" aria-label="任务创建人" placeholder="全部创建人"
+        :options="[{ label: '全部创建人', value: '' }, ...Object.entries(creators).map(([value, label]) => ({ value, label }))]" />
       <ElForm class="generation-date-filter" :model="{ dates }" :rules="dateRules" title="任务创建日期，按上海时间筛选，包含结束日" @submit.prevent>
         <ElFormItem prop="dates">
           <ElDatePicker v-model="dates" aria-label="任务创建日期范围（上海时间，包含结束日）" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" clearable />
@@ -96,7 +98,7 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
     <div v-else class="generation-table-shell">
       <Table class="generation-table" aria-label="生成记录列表">
         <TableHeader><TableRow>
-          <TableHead class="task-number-column">任务编号</TableHead><TableHead class="content-column">生成内容</TableHead><TableHead>状态</TableHead><TableHead>结果</TableHead><TableHead class="date-column">创建时间</TableHead><TableHead class="action-column">操作</TableHead>
+          <TableHead class="task-number-column">任务编号</TableHead><TableHead class="content-column">生成内容</TableHead><TableHead>状态</TableHead><TableHead>结果</TableHead><TableHead class="creator-column">创建人</TableHead><TableHead class="date-column">创建时间</TableHead><TableHead class="action-column">操作</TableHead>
         </TableRow></TableHeader>
         <TableBody>
           <TableRow v-for="row in rows" :key="row.id">
@@ -117,6 +119,7 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
             </TableCell>
             <TableCell><span class="generation-status" :data-tone="taskStatus(row).tone"><span aria-hidden="true">●</span>{{ taskStatus(row).label }}</span></TableCell>
             <TableCell class="result-column">{{ resultLabel(row) }}</TableCell>
+            <TableCell class="creator-column"><span class="block truncate" :title="row.creatorName">{{ row.creatorName || '—' }}</span></TableCell>
             <TableCell class="date-column">{{ formatProjectDate(row.createTime) }}</TableCell>
             <TableCell class="action-column"><Button variant="ghost" :aria-label="`${actionLabel(row)}：${row.promptExcerpt || kinds[row.kind]}`" @click="selected = row.id">{{ actionLabel(row) }}</Button></TableCell>
           </TableRow>
@@ -143,7 +146,7 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
   margin-bottom: 20px;
 }
 .generation-toolbar :deep(.studio-select) {
-  width: 190px;
+  width: 154px;
 }
 .generation-date-filter {
   flex: 0 1 320px;
@@ -153,12 +156,13 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
 .generation-date-filter :deep(.el-form-item) { margin-bottom: 0; }
 .generation-date-filter :deep(.el-date-editor) { width: 100%; min-width: 0; }
 .generation-table-shell { border:1px solid var(--border); border-radius:12px; overflow:hidden; background:var(--surface); }
-.generation-table-shell :deep(table) { width:100%; min-width:860px; table-layout:fixed; font-size:12px; }
+.generation-table-shell :deep(table) { width:100%; min-width:940px; table-layout:fixed; font-size:12px; }
 .generation-table-shell :deep(th) { height:40px; padding:0 16px; color:var(--muted-foreground); font-size:12px; font-weight:500; background:var(--surface-raised); }
 .generation-table-shell :deep(td) { height:80px; padding:12px 16px; border-top:1px solid var(--border); vertical-align:middle; }
 .generation-table-shell :deep(tbody tr:hover) { background:var(--surface-hover); }
 .generation-table-shell :deep(.task-number-column) { width:76px; padding-left:12px; padding-right:12px; text-align:center; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-.generation-table-shell :deep(.content-column) { width:36%; }
+.generation-table-shell :deep(.content-column) { width:31%; }
+.generation-table-shell :deep(.creator-column) { width:108px; }
 .generation-table-shell :deep(.date-column) { color:var(--muted-foreground); font-size:12px; }
 .generation-table-shell :deep(th.date-column) { width:190px; }
 .generation-table-shell :deep(.action-column) { width:106px; text-align:right; }

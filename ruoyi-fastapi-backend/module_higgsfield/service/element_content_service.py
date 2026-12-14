@@ -55,11 +55,13 @@ class ElementContentService:
             await WorkspaceService.authorize(db, user, project_id, 'asset:read', owner_id=asset.create_user_id)
             if asset.space_id != space_id or asset.del_flag != '0':
                 cls.fail('REFERENCE_UNAVAILABLE', '素材必须来自当前项目的可用素材')
-            if (asset.media_type not in ('image', 'video') or file.state != '1'
+            if (asset.media_type not in ('image', 'video', 'audio') or file.state != '1'
                     or not file.mime_type.startswith(asset.media_type + '/')):
-                cls.fail('REFERENCE_MEDIA_INVALID', '元素素材必须是归档就绪的图片或视频版本')
+                cls.fail('REFERENCE_MEDIA_INVALID', '元素素材必须是归档就绪的图片、视频或音频版本')
+            if asset.media_type == 'audio' and content.is_fictional_person:
+                cls.fail('REFERENCE_MEDIA_INVALID', '音频元素不能标记为虚拟人物')
         if len({asset.media_type for _, asset, _ in sources}) > 1:
-            cls.fail('ELEMENT_MEDIA_TYPE_MIXED', '同一元素只能包含图片或视频，不能混合添加')
+            cls.fail('ELEMENT_MEDIA_TYPE_MIXED', '同一元素只能添加同一类型的素材，请分别创建图片、视频或音频元素')
         return sorted(snapshots, key=lambda item: item['propertyKey'])
 
     @staticmethod
@@ -126,6 +128,7 @@ class ElementContentService:
         label = await ElementDao.label(db, revision.revision_id)
         media = await ElementDao.revision_media(db, revision.revision_id)
         return {
+            'mediaType': await ElementDao.media_type(db, media[0].asset_version_id) if media else None,
             'id': str(revision.revision_id),
             'elementId': str(revision.element_id),
             'revisionNo': revision.revision_no,

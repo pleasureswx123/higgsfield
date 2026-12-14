@@ -72,7 +72,7 @@ function propertyText(value: string | string[] | null) {
         >
           <strong>修订 #{{ revision.revisionNo }}</strong
           ><small
-            >{{ revision.label || '无展示标签' }} · {{ revision.media.length }} 张图</small
+            >{{ revision.label || '无展示标签' }} · {{ revision.media.length }} 项素材</small
           ></button
         ><ElPagination
           v-if="total > 30"
@@ -85,10 +85,12 @@ function propertyText(value: string | string[] | null) {
       </aside>
       <section v-if="selected" class="element-history-content">
         <div class="element-history-image">
-          <img v-if="preview" :src="preview" :alt="'修订 ' + selected.revisionNo + ' 图片'" />
-          <p v-else-if="previewLoading" role="status">正在授权读取历史图片…</p>
+          <audio v-if="preview && selected.mediaType === 'audio'" :src="preview" controls preload="metadata" />
+          <video v-else-if="preview && selected.mediaType === 'video'" :src="preview" controls preload="metadata" class="max-h-full max-w-full" />
+          <img v-else-if="preview" :src="preview" :alt="'修订 ' + selected.revisionNo + ' 图片'" />
+          <p v-else-if="previewLoading" role="status">正在授权读取历史素材…</p>
           <p v-else-if="previewError" class="project-error" role="alert">{{ previewError }}</p>
-          <p v-else class="muted">此修订无图片</p>
+          <p v-else class="muted">此修订无素材</p>
         </div>
         <div class="element-media-strip">
           <button
@@ -97,7 +99,7 @@ function propertyText(value: string | string[] | null) {
             :class="{ active: selectedVersion === media.assetVersionId }"
             @click="selectImage(media.assetVersionId)"
           >
-            图片 {{ index + 1 }}{{ media.isPrimary ? ' · 主图' : '' }}
+            素材 {{ index + 1 }}{{ media.isPrimary ? ' · 主素材' : '' }}
           </button>
         </div>
         <h4>描述</h4>
@@ -111,7 +113,7 @@ function propertyText(value: string | string[] | null) {
             <dd>{{ propertyText(property.value) }}</dd></template
           >
         </dl>
-        <MediaComments v-if="selectedVersion" :visible="active" ref="comments" :target="{ assetVersionId: selectedVersion }" media-kind="image" />
+        <MediaComments v-if="selectedVersion" :visible="active" ref="comments" :target="{ assetVersionId: selectedVersion }" :media-kind="selected.mediaType || 'image'" />
       </section>
     </div>
     <template #footer

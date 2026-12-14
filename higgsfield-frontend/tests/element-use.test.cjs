@@ -68,6 +68,15 @@ test('Use 原子追加固定引用及可读标签，不覆盖原文并复用已�
   assert.equal(preserved.references[0].assetVersionId, '11')
 })
 
+test('音频和视频元素按实际媒体角色引用，保留固定修订', () => {
+  const { prepareElementUse } = load('utils/elementUse')
+  for (const role of ['reference_audio', 'reference_video']) {
+    const { references } = prepareElementUse(prompt(), [], [{ ...candidate, allowedMediaRoles: [role] }], null)
+    assert.equal(references[0].mediaRole, role)
+    assert.equal(references[0].elementRevisionId, candidate.elementRevisionId)
+  }
+})
+
 test('Use 校验模型角色、图片总数与文档上限，失败不写入任何部分', () => {
   const { prepareElementUse } = load('utils/elementUse'),
     original = prompt()
@@ -89,7 +98,7 @@ test('Use 校验模型角色、图片总数与文档上限，失败不写入任�
   assert.equal(first.references[0].assetVersionId, '12')
   assert.throws(
     () => prepareElementUse(original, [], [{ ...candidate, assetVersionIds: [] }], null),
-    /补图/,
+    /添加素材/,
   )
   assert.throws(
     () =>

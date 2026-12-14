@@ -18,7 +18,7 @@ export function useElementLibrary(projectId: string, rows: Ref<ElementRecord[]>,
     displayRows.value = rows.value.map(row => {
       const cached = previous.get(row.id)
       return cached?.currentRevisionId === row.currentRevisionId && cached?.media
-        ? { ...row, media: cached.media } : row
+        ? { ...row, mediaType: cached.mediaType, media: cached.media } : row
     })
     if (!visible()) return
     const current = controller = new AbortController()
@@ -29,7 +29,7 @@ export function useElementLibrary(projectId: string, rows: Ref<ElementRecord[]>,
         if (row.media) return
         try {
           const result = await readElement(row.id, current.signal)
-          enriched[start + offset] = { ...row, media: result.data.currentRevision.media }
+          enriched[start + offset] = { ...row, mediaType: result.data.currentRevision.mediaType, media: result.data.currentRevision.media }
         } catch { /* 列表仍可使用，详情加载失败不阻断其他元素 */ }
       }))
       if (current.signal.aborted) return

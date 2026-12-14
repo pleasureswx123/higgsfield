@@ -92,6 +92,13 @@ class FinanceBoundaryTests(unittest.IsolatedAsyncioTestCase):
             event.price_version_id = 55
             result = await TaskBillingReadService.detail(None, job, user, 'member')
             self.assertNotIn('quantityFrom', result['billing']['lines'][0])
-            user.permissions = []
+            user.permissions = ['project:read', 'generation:read']
+            own = await TaskBillingReadService.detail(None, job, user, 'member')
+            self.assertEqual(own['billing'], result['billing'])
+            user.user.user_id = 2
+            self.assertEqual(await TaskBillingReadService.detail(None, job, user, 'owner'),
+                             {'billingVisibility': 'hidden'})
+            user.permissions.append('project:usage:read')
             self.assertEqual(await TaskBillingReadService.detail(None, job, user, 'member'),
                              {'billingVisibility': 'hidden'})
+            self.assertEqual((await TaskBillingReadService.detail(None, job, user, 'owner'))['billing'], result['billing'])

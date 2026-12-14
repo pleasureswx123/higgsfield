@@ -35,7 +35,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { useElementPreviewDownload } from '@/composables/useElementPreviewDownload'
 import { useElementEditor } from '@/composables/useElementEditor'
-import ReferenceThumbnail from './ReferenceThumbnail.vue'
+import ElementMediaThumbnail from './ElementMediaThumbnail.vue'
 import ElementImageLightbox from './ElementImageLightbox.vue'
 import ElementPropertyPopover from './ElementPropertyPopover.vue'
 const props = defineProps<{
@@ -204,12 +204,13 @@ async function removeSelectedImage() {
             playsinline
             preload="metadata"
           />
+          <audio v-else-if="previewUrl && previewKind === 'audio'" :src="previewUrl" controls preload="metadata" aria-label="试听元素音频" />
           <img v-else-if="previewUrl" :src="previewUrl" :alt="fields.name || '元素素材'" />
           <p v-else-if="previewLoading" role="status">正在授权读取素材…</p>
           <p v-else-if="previewError" class="element-preview-error" role="alert">{{ previewError }}</p>
           <div v-else class="element-image-empty">
             <IconPhoto :size="56" />
-            <p>添加项目图片或视频，或先保存无素材元素</p>
+            <p>添加项目图片、视频或音频，或先保存无素材元素</p>
           </div>
         </div>
         <div class="element-preview-toolbar">
@@ -222,17 +223,17 @@ async function removeSelectedImage() {
             <button
               type="button"
               :class="{ active: selectedVersion === media.assetVersionId }"
-              :aria-label="`素材 ${index + 1}${media.isPrimary ? '，主图' : ''}`"
-              :title="`素材 ${index + 1}${media.isPrimary ? ' · 主图' : ''}`"
+              :aria-label="`素材 ${index + 1}${media.isPrimary ? '，主素材' : ''}`"
+              :title="`素材 ${index + 1}${media.isPrimary ? ' · 主素材' : ''}`"
               :aria-pressed="selectedVersion === media.assetVersionId"
               @click="selectImage(media.assetVersionId)"
             >
-              <ReferenceThumbnail :version-id="media.assetVersionId" fill passive allow-original />
+              <ElementMediaThumbnail :version-id="media.assetVersionId" :kind="previewKind" compact />
             </button>
             <span
               v-if="fields.media.length > 1 && media.isPrimary"
               class="element-media-primary is-primary"
-              title="当前主图"
+              title="当前主素材"
               aria-hidden="true"
             >
               <IconStarFilled :size="12" />
@@ -254,8 +255,8 @@ async function removeSelectedImage() {
             <button
               v-if="canEdit && fields.media.some(media => media.assetVersionId === selectedVersion && !media.isPrimary)"
               type="button"
-              title="设为主图"
-              aria-label="设为主图"
+              title="设为主素材"
+              aria-label="设为主素材"
               :disabled="locked || !!using"
               @click="primary(selectedVersion)"
             >
@@ -263,6 +264,7 @@ async function removeSelectedImage() {
             </button>
             <button
               type="button"
+              v-if="previewKind !== 'audio'"
               title="放大预览"
               aria-label="放大预览" :disabled="!previewUrl || previewLoading"
               @click="previewExpanded = true"
@@ -297,7 +299,7 @@ async function removeSelectedImage() {
               ><template #prefix><IconCategory :size="18" /></template
               ><ElOption v-for="item in categories" :key="item.value" v-bind="item" /></ElSelect
           ></ElFormItem>
-          <ElFormItem v-if="fields.category === 'character'" label="人物性质">
+          <ElFormItem v-if="fields.category === 'character' && (!fields.media.length || previewKind !== 'audio')" label="人物性质">
             <div class="flex items-center gap-2">
               <Switch
                 v-model="fields.isFictionalPerson"

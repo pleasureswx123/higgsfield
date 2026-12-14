@@ -41,9 +41,10 @@ class TaskBillingReadService:
 
     @staticmethod
     async def detail(db, job, user, role):
-        permissions = set(user.permissions)
-        if (not permissions.intersection({'project:usage:read', '*:*:*'})
-                or (role != 'owner' and job.actor_id != user.user.user_id)):
+        # 调用方已校验项目及任务读取权限。本人查看单次平台费用无需项目用量权限。
+        own_task = job.actor_id == user.user.user_id
+        can_view_others = role == 'owner' and bool({'project:usage:read', '*:*:*'}.intersection(user.permissions))
+        if not own_task and not can_view_others:
             return {'billingVisibility': 'hidden'}
         snapshot = job.input_snapshot or {}
         platform = (snapshot.get('prices') or {}).get('platform') or {}

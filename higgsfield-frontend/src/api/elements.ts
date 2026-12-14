@@ -3,6 +3,7 @@ import { request } from './client'
 export type ElementCategory = 'character' | 'scene' | 'prop' | 'other'
 export type WorkStatus = 'none' | 'working' | 'review' | 'approved' | 'rejected'
 export interface ElementRecord {
+  mediaType?: ElementMediaType | null
   media?: ElementMedia[]
   performerName?: string
   projectName?: string
@@ -23,6 +24,7 @@ export interface ElementRecord {
   allowedActions?: string[]
   createTime: string
 }
+export type ElementMediaType = 'image' | 'video' | 'audio'
 export interface ElementMedia {
   assetVersionId: string
   ordinal: number
@@ -48,6 +50,7 @@ export interface PropertySnapshot extends PropertyValue {
   options: string[]
 }
 export interface ElementRevision {
+  mediaType?: ElementMediaType | null
   isFictionalPerson: boolean
   id: string
   elementId: string

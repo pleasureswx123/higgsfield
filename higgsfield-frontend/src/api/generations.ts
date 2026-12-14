@@ -271,6 +271,7 @@ export type GenerationState =
   | 'blocked'
 export type GenerationKind = 'image' | 'video' | 'chat'
 export interface GenerationSummary {
+  creatorName?: string
   videoStage?: 'sample' | 'final' | null
   queueReason?: 'capacity_unknown' | 'capacity_full' | 'channel_paused' | null
   folderId?: string | null
@@ -297,6 +298,7 @@ export interface GenerationSummary {
   allowedActions: string[]
 }
 export interface GenerationQuery {
+  creatorId?: string
   category?: 'active' | 'attention' | 'done'
   scope: 'mine' | 'project'
   projectId?: string
@@ -310,7 +312,7 @@ export interface GenerationQuery {
   pageSize: number
 }
 export function listGenerations(params: GenerationQuery, signal?: AbortSignal) {
-  return request<{ code: number; rows: GenerationSummary[]; total: number; hasNext: boolean }>({
+  return request<{ code: number; rows: GenerationSummary[]; creators?: Record<string, string>; total: number; hasNext: boolean }>({
     url: '/api/v1/generations',
     params,
     signal,

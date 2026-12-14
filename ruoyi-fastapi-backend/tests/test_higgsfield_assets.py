@@ -282,6 +282,10 @@ class AssetDatabaseTests(unittest.IsolatedAsyncioTestCase):
             )
             listing = await AssetService.library(db, self.owner, int(self.project_id), LibraryQuery())
             self.assertEqual(listing.rows[0]['asset']['id'], asset['id'])
+            self.assertEqual(listing.rows[0]['asset']['author']['displayName'], listing.creators['1'])
+            other = await AssetService.library(db, self.owner, int(self.project_id), LibraryQuery(creatorId='2'))
+            self.assertEqual(other.total, 0)
+            self.assertEqual(other.creators, listing.creators)
             entry = listing.rows[0]
         async with self.sessions() as db:
             result, _ = await AssetService.move(

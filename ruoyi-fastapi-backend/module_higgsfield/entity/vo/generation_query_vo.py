@@ -8,6 +8,7 @@ from module_higgsfield.entity.vo.project_workspace_vo import BigId, WorkspaceInp
 
 
 class GenerationQuery(WorkspaceInput):
+    creator_id: BigId | None = None
     project_id: BigId | None = None
     folder_id: BigId | None = None
     root_folder: bool = False

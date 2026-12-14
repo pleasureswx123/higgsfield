@@ -1,3 +1,4 @@
+from module_admin.entity.do.user_do import SysUser
 from hashlib import sha256
 
 from sqlalchemy import func, select, text
@@ -13,6 +14,17 @@ from module_higgsfield.entity.do.project_do import (
 
 
 class WorkspaceDao:
+    @staticmethod
+    async def creator_names(db, ids):
+        """只投影可见记录的创建人编号和显示名，保留已离职账号的历史归属。"""
+        creators = ids.distinct().subquery()
+        statement = select(creators.c.creator_id, SysUser.nick_name, SysUser.user_name).select_from(
+            creators
+        ).outerjoin(SysUser, (SysUser.user_id == creators.c.creator_id) & (SysUser.del_flag == '0')).order_by(
+            SysUser.nick_name, creators.c.creator_id
+        )
+        return {str(uid): nick or name or '已删除用户' for uid, nick, name in await db.execute(statement)}
+
     """项目工作区查询；写事务由服务层统一提交。"""
 
     @staticmethod

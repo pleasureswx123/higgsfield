@@ -14,12 +14,12 @@ export function prepareElementUse(
   const additions: { name: string; key: string }[] = []
   for (const candidate of candidates) {
     if (!candidate.elementRevisionId || !candidate.assetVersionIds.length)
-      throw new Error(`${candidate.displayName}没有可引用图片，请先补图`)
+      throw new Error(`${candidate.displayName}没有可引用素材，请先添加素材`)
     const compatible = compatibleReferenceRoles(candidate, model)
     const role = compatible.find((value) =>
-      ['reference_person', 'reference_image', 'first_frame'].includes(value),
+      ['reference_person', 'reference_image', 'first_frame', 'reference_video', 'reference_audio'].includes(value),
     )
-    if (!role) throw new Error('当前模型不支持元素图片引用，请在创作区选择兼容模型')
+    if (!role) throw new Error('当前模型不支持此元素的素材类型，请在创作区选择兼容模型')
     let key = next.find(
       (item) => item.elementRevisionId === candidate.elementRevisionId && item.mediaRole === role,
     )?.referenceKey
@@ -37,10 +37,10 @@ export function prepareElementUse(
   }
   if (model) {
     if (next.length > model.referenceRules.maxTotal)
-      throw new Error('所选元素图片超过当前模型引用总数限制')
+      throw new Error('所选元素素材超过当前模型引用总数限制')
     for (const [role, rule] of Object.entries(model.referenceRules.roles)) {
       if (next.filter((item) => item.mediaRole === role).length > rule.maxCount)
-        throw new Error('所选元素图片超过当前模型对应角色的数量限制')
+        throw new Error('所选元素素材超过当前模型对应角色的数量限制')
     }
   }
   const document = editPrompt(prompt, (copy) => {

@@ -69,6 +69,12 @@ class AssetDao:
         return rows, total
 
     @staticmethod
+    def creator_ids(space_id):
+        return select(HfAsset.create_user_id.label('creator_id')).join(
+            HfFolderEntry, HfFolderEntry.asset_id == HfAsset.asset_id
+        ).where(HfAsset.space_id == space_id, HfAsset.del_flag == '0', HfFolderEntry.space_id == space_id)
+
+    @staticmethod
     async def library(db, space_id, query, user_id=None):
         conditions = [HfAsset.space_id == space_id, HfAsset.del_flag == '0', HfFolderEntry.space_id == space_id]
         if query.folder_id:
@@ -89,6 +95,8 @@ class AssetDao:
                 conditions.append(HfFolderEntry.folder_id == folder_id)
         elif not query.include_descendants:
             conditions.append(HfFolderEntry.folder_id.is_(None))
+        if query.creator_id:
+            conditions.append(HfAsset.create_user_id == int(query.creator_id))
         if query.q.strip():
             conditions.append(HfAsset.asset_name.icontains(query.q.strip(), autoescape=True))
         if query.from_time:

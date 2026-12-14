@@ -84,7 +84,7 @@ class GenerationReadDao:
         )
 
     @staticmethod
-    async def page(db, actor_id, query):
+    def visible_jobs(actor_id, query):
         readable_project = (
             select(HfProjectRolePermission.role_id)
             .where(
@@ -133,6 +133,19 @@ class GenerationReadDao:
             statement = statement.where(HfCreationJob.input_snapshot['folderId'].as_string().is_(None))
         if query.scope == 'mine':
             statement = statement.where(HfCreationJob.actor_id == actor_id)
+        return statement
+
+    @staticmethod
+    def creator_ids(actor_id, query):
+        return GenerationReadDao.visible_jobs(actor_id, query).with_only_columns(
+            HfCreationJob.actor_id.label('creator_id'), maintain_column_froms=True
+        )
+
+    @staticmethod
+    async def page(db, actor_id, query):
+        statement = GenerationReadDao.visible_jobs(actor_id, query)
+        if query.creator_id:
+            statement = statement.where(HfCreationJob.actor_id == int(query.creator_id))
         if query.kind:
             statement = statement.where(HfCreationJob.kind == query.kind)
         if query.category:

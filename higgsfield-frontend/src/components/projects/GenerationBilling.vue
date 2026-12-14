@@ -16,7 +16,7 @@ const completeness = {
 <template>
   <section class="generation-billing" aria-label="平台费用与用量">
     <h3>平台费用</h3>
-    <p v-if="detail.billingVisibility === 'hidden'" class="muted">当前没有费用查看权限。</p>
+    <p v-if="detail.billingVisibility === 'hidden'" class="muted">这是其他成员生成的任务，你可以在自己生成的任务详情中查看费用。</p>
     <p v-else-if="detail.billingVisibility !== 'visible' || !detail.billing" class="muted">
       费用明细暂不可用，不能据此判断为免费。
     </p>

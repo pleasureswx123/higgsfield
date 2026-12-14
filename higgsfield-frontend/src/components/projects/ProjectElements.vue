@@ -257,7 +257,7 @@ function saved(detail?: ElementDetail) {
   }
   const { element, currentRevision, primaryAssetPortrait } = detail
   const onPage = rows.value.some(row => row.id === element.id)
-  const removed = applyEditedRow({ ...element, media: currentRevision.media, description: currentRevision.description,
+  const removed = applyEditedRow({ ...element, mediaType: currentRevision.mediaType, media: currentRevision.media, description: currentRevision.description,
     label: currentRevision.label, revisionNo: currentRevision.revisionNo })
   let refill = !onPage || (removed && needsPageFill())
   for (const patch of primaryAssetPortrait?.linkedElements ?? []) {
