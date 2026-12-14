@@ -172,7 +172,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
             fill
             class="mention-preview-image"
           />
-          <strong class="mention-preview-label" :title="`@${preview.label.value}`">@{{ preview.label.value }}</strong>
+          <strong class="mention-preview-label" :data-studio-hint="`@${preview.label.value}`">@{{ preview.label.value }}</strong>
         </div>
         <Button
           v-if="preview.reference.value && !preview.reference.value.elementRevisionId && preview.reference.value.mediaRole !== 'reference_audio'"

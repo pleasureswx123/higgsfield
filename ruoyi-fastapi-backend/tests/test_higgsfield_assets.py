@@ -277,11 +277,20 @@ class AssetDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 1,
             )
         async with self.sessions() as db:
+            # 在隔离事务中模拟原始版本来自生成任务，副本应继承相同来源。
+            await db.execute(text('UPDATE hf_asset_version SET source_output_id = 123 WHERE version_id = :version'),
+                             {'version': int(asset['currentVersionId'])})
+            generated = await AssetService.library(db, self.owner, int(self.project_id), LibraryQuery(activity='generated', includeDescendants=True))
+            self.assertEqual(generated.total, 2)
+            self.assertTrue(all(row['asset']['generated'] for row in generated.rows))
+            await db.rollback()
+        async with self.sessions() as db:
             await FolderService.mutate(
                 db, self.owner, 'delete', {'revision': folder['revision']}, str(uuid4()), folder_id=int(folder['id'])
             )
             listing = await AssetService.library(db, self.owner, int(self.project_id), LibraryQuery())
             self.assertEqual(listing.rows[0]['asset']['id'], asset['id'])
+            self.assertFalse(listing.rows[0]['asset']['generated'])
             self.assertEqual(listing.rows[0]['asset']['author']['displayName'], listing.creators['1'])
             other = await AssetService.library(db, self.owner, int(self.project_id), LibraryQuery(creatorId='2'))
             self.assertEqual(other.total, 0)

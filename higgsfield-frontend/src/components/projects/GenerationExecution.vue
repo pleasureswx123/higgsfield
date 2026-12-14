@@ -75,7 +75,7 @@ function time(value: string | null) {
       <table class="timeline">
         <thead><tr><th>时间</th><th>事件</th></tr></thead>
         <tbody><tr v-for="(event, index) in execution.events" :key="event.id">
-          <td><time :datetime="event.time" :title="time(event.time)">
+          <td><time :datetime="event.time" :data-studio-hint="time(event.time)">
             <small v-if="!index || time(event.time).split(' ')[0] !== time(execution.events[index - 1]!.time).split(' ')[0]">{{ time(event.time).split(' ')[0] }}</small>
             {{ time(event.time).split(' ').at(-1) }}
           </time></td>

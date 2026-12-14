@@ -134,7 +134,7 @@ const rules: FormRules = {
           class="folder-total-button"
           :class="{ active: navigationActive !== false && !currentId && !trash }"
           :aria-label="`查看全部素材，共 ${assetCounts?.total ?? '未知'} 个`"
-          title="查看全部素材"
+          data-studio-hint="查看全部素材"
           @click="navigate([])"
         ><span class="all-assets-icon" aria-hidden="true"><IconSparkles :size="20" /></span><span>全部素材</span><span class="folder-total-count">{{ assetCounts?.total ?? '—' }}</span></button>
         <ElPopover v-if="sidebar && folderSearchEnabled" trigger="click" placement="right-start" :width="260">

@@ -38,7 +38,7 @@ function bytes(value: number) {
         <span v-if="item.stage === 'done'" class="upload-complete"><IconCheck :size="12" /></span>
         <span v-else class="upload-progress-ring" :class="{ spinning: active(item), failed: item.stage === 'failed' }" :style="{ '--progress': `${item.stage === 'uploading' ? item.progress : 0}%` }" :aria-label="`${item.name} ${stages[item.stage]}`"></span>
         <div class="upload-file-copy">
-          <strong :title="item.name">{{ item.name }}</strong>
+          <strong :data-studio-hint="item.name">{{ item.name }}</strong>
           <small>{{ stages[item.stage] }}<template v-if="item.stage === 'uploading'"> {{ bytes(item.uploadedBytes) }} / {{ bytes(item.file.size) }}</template></small>
           <small v-if="item.error && item.stage === 'failed'" class="upload-file-error" role="alert">{{ item.error }}</small>
         </div>

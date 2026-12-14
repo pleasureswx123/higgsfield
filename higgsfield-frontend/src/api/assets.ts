@@ -38,6 +38,7 @@ export interface Asset {
   mediaType: 'image' | 'video' | 'audio' | 'document'
   currentVersionId: string
   uploaded?: boolean
+  generated?: boolean
   revision: string
   file: {
     mimeType: string

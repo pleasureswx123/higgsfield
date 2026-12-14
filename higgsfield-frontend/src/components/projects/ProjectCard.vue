@@ -11,7 +11,7 @@ defineProps<{ project: Project }>()
       ><IconArrowUpRight class="project-card-arrow" :size="19" />
     </div>
     <div class="project-card-title">
-      <strong :title="project.name">{{ project.name }}</strong
+      <strong :data-studio-hint="project.name">{{ project.name }}</strong
       ><small>{{ projectRoleLabels[project.currentUserRole] || project.currentUserRole }}</small>
     </div>
     <time :datetime="project.createTime">{{

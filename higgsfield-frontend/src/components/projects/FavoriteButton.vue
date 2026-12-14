@@ -8,7 +8,7 @@ const { pending, saved, error, save } = useFavoriteAction(() => props.target)
 </script>
 <template>
   <span>
-    <button v-if="iconOnly" type="button" class="asset-round-action" :disabled="pending || saved" :aria-label="saved ? '已收藏' : '收藏'" :title="saved ? '已收藏' : '收藏'" @click="save"><component :is="saved ? IconHeartFilled : IconHeart" :size="19" /></button>
+    <button v-if="iconOnly" type="button" class="asset-round-action" :disabled="pending || saved" :aria-label="saved ? '已收藏' : '收藏'" :data-studio-hint="saved ? '已收藏' : '收藏'" @click="save"><component :is="saved ? IconHeartFilled : IconHeart" :size="19" /></button>
     <Button v-else variant="ghost" :disabled="pending || saved" @click="save">{{
       pending ? '收藏中…' : saved ? '已收藏' : '收藏'
     }}</Button>

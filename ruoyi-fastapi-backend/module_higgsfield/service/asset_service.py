@@ -97,11 +97,13 @@ class AssetService:
         if 'generation:read' in scopes and (role == 'owner' or '*:*:*' in user.permissions or 'generation:read' in user.permissions):
             stages = await GenerationReadDao.asset_stages(db, [a.current_version_id for a, _ in rows if a.media_type == 'video'],
                 project_id, None if scopes['generation:read'] == 'project' else user.user.user_id)
+        generated = await AssetDao.generated_versions(db, space.space_id, [a.current_version_id for a, _ in rows])
         creators = await WorkspaceDao.creator_names(db, AssetDao.creator_ids(space.space_id))
         items = []
         for asset, entry in rows:
             result = await cls.result(db, asset)
             result['author'] = {'displayName': creators.get(str(asset.create_user_id), '已删除用户')}
+            result['generated'] = asset.current_version_id in generated
             result['videoOrigin'] = stages.get(asset.current_version_id)
             result['commentCount'] = comment_counts.get(asset.current_version_id, 0) if can_read_comments else None
             result['allowedActions'] = cls.allowed_actions(project, role, scopes, user, asset)

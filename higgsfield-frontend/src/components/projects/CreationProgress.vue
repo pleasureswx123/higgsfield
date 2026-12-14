@@ -59,7 +59,7 @@ function history() { opened.value = false; void router.push({ path: route.path, 
     </button>
     <div v-if="notice && !opened" class="task-notice">
       <button class="notice-close" type="button" aria-label="关闭任务通知" @click="notice = undefined">×</button>
-      <p class="notice-title" :title="title(notice)">{{ title(notice) }}</p>
+      <p class="notice-title" :data-studio-hint="title(notice)">{{ title(notice) }}</p>
       <p role="status">{{ label(notice) }}</p>
       <button type="button" class="task-link" @click="view(notice)">{{ action(notice) }}</button>
     </div>
@@ -81,7 +81,7 @@ function history() { opened.value = false; void router.push({ path: route.path, 
       <div class="task-list">
         <article v-for="row in visibleRows" :key="row.id" class="task-card" :data-state="category(row)">
           <div class="task-card-top"><span class="task-kind"><IconVideo v-if="row.kind === 'video'" :size="16" /><IconPhoto v-else :size="16" />{{ row.kind === 'video' ? '视频' : '图片' }}</span><span class="status-badge">{{ category(row) === 'active' ? queued(row) ? '排队中' : row.archiveSummary.pending ? '保存中' : '生成中' : category(row) === 'attention' ? '需处理' : row.archiveSummary.ready ? '已完成' : '已结束' }}</span></div>
-          <h3 :title="title(row)">{{ title(row) }}</h3>
+          <h3 :data-studio-hint="title(row)">{{ title(row) }}</h3>
           <p class="task-meta">{{ date(row.createTime) }} · #{{ row.id }}</p>
           <p class="task-result">{{ label(row) }}</p>
           <p v-if="category(row) === 'active'" class="task-meta">{{ queued(row) ? '等待可用名额，可以继续创作。' : '后台处理中，离开页面不会取消任务。' }}</p>

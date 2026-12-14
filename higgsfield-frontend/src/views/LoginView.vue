@@ -88,7 +88,7 @@ function trackValidation(field: string | string[], valid: boolean, message: stri
               <ElFormItem prop="code">
                 <div class="captcha-row">
                   <Input id="login-code" v-model="values.code" autocomplete="off" placeholder="验证码" :disabled="pending" aria-required="true" :aria-invalid="!!fieldErrors.code" :aria-describedby="fieldErrors.code ? 'login-code-error' : undefined" @blur="validateField('code')" />
-                  <Button type="button" variant="outline" class="captcha-button" :disabled="captchaLoading || pending" aria-label="刷新验证码" title="点击刷新验证码" @click="refreshCaptcha">
+                  <Button type="button" variant="outline" class="captcha-button" :disabled="captchaLoading || pending" aria-label="刷新验证码" data-studio-hint="点击刷新验证码" @click="refreshCaptcha">
                     <img v-if="captchaImage && !captchaLoading" :src="captchaImage" alt="登录验证码" /><IconRefresh v-else :size="22" />
                   </Button>
                 </div>

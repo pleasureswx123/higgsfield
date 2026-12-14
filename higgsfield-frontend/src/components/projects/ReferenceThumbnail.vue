@@ -24,8 +24,8 @@ onBeforeUnmount(() => observer?.disconnect())
   <span ref="host" class="reference-thumbnail" :class="{ 'thumbnail-fill': fill }">
     <img v-if="url" :key="url" :src="url" :alt="alt || `参考图片版本 ${versionId}`" :class="{ 'awaiting-image': displayedUrl !== url }" @load="onMediaLoad" @error="onMediaError" />
     <span v-if="loading || (url && displayedUrl !== url)" class="thumbnail-loading" role="status" aria-label="正在加载图片"><IconLoader2 :size="16" aria-hidden="true" /></span>
-    <span v-else-if="error && passive" :title="error">预览暂不可用</span>
-    <button v-else-if="error" type="button" :title="error" @click="load">缩略图暂不可用，重试</button>
+    <span v-else-if="error && passive" :data-studio-hint="error">预览暂不可用</span>
+    <button v-else-if="error" type="button" :data-studio-hint="error" @click="load">缩略图暂不可用，重试</button>
   </span>
 </template>
 <style scoped>

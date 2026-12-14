@@ -33,11 +33,11 @@ useEventListener(document, 'keydown', (event: KeyboardEvent) => {
   <section class="video-controls" aria-label="视频播放控制">
     <div class="video-timeline">
       <input aria-label="视频播放进度" type="range" min="0" :max="duration || 1" step="0.001" :value="time" :disabled="!duration" :style="{ '--progress': `${progress}%` }" @input="emit('seek', Number(($event.target as HTMLInputElement).value))" />
-      <button v-for="row in comments" :key="row.id" class="timeline-comment" type="button" :style="{ left: `${Math.min(99, Math.max(1, Number(row.videoTime) / (duration || 1) * 100))}%` }" :title="`${formatVideoTime(row.videoTime || 0, timecode)} · ${row.author?.displayName || '评论'} · ${row.body}`" :aria-label="`定位评论 ${row.id}`" @click="emit('select', row.id)">{{ row.author?.displayName.slice(0, 1) || '评' }}</button>
+      <button v-for="row in comments" :key="row.id" class="timeline-comment" type="button" :style="{ left: `${Math.min(99, Math.max(1, Number(row.videoTime) / (duration || 1) * 100))}%` }" :data-studio-hint="`${formatVideoTime(row.videoTime || 0, timecode)} · ${row.author?.displayName || '评论'} · ${row.body}`" :aria-label="`定位评论 ${row.id}`" @click="emit('select', row.id)">{{ row.author?.displayName.slice(0, 1) || '评' }}</button>
     </div>
     <div class="video-control-row">
       <div class="video-play-actions">
-        <button type="button" :aria-label="playing ? '暂停视频' : '播放视频'" :title="fullscreen ? '播放／暂停（空格键）' : '播放／暂停'" @click="toggle"><IconPlayerPauseFilled v-if="playing" :size="19"/><IconPlayerPlayFilled v-else :size="19"/></button>
+        <button type="button" :aria-label="playing ? '暂停视频' : '播放视频'" :data-studio-hint="fullscreen ? '播放／暂停（空格键）' : '播放／暂停'" @click="toggle"><IconPlayerPauseFilled v-if="playing" :size="19"/><IconPlayerPlayFilled v-else :size="19"/></button>
         <select v-model="rate" aria-label="播放速度" @change="changeRate"><option v-for="speed in ['0.5','0.75','1','1.25','1.5','2']" :key="speed" :value="speed">{{ speed }}×</option></select>
         <button type="button" :aria-label="muted ? '开启声音' : '静音'" @click="toggleMute"><IconVolumeOff v-if="muted" :size="20"/><IconVolume v-else :size="20"/></button>
       </div>

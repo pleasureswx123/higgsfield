@@ -1,7 +1,47 @@
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { readAssetVersion } from '@/api/assets'
 import { getGeneration, type GenerationSnapshot } from '@/api/generations'
 import { useGenerationCopy } from './useGenerationCopy'
 import { useRoute } from 'vue-router'
+
+/** 列表只带来源标记，点击后按固定版本读取有权限访问的原任务。 */
+export function useCardGenerationCopy(scope: () => string) {
+  const jobId = ref<string>()
+  const restore = useAssetGenerationCopy(() => jobId.value)
+  const pending = ref(false)
+  let request: AbortController | undefined
+  function cancel() {
+    request?.abort()
+    request = undefined
+    jobId.value = undefined
+    pending.value = false
+  }
+  watch(scope, cancel)
+  onBeforeUnmount(cancel)
+  onDeactivated(cancel)
+  async function load(versionId: string) {
+    if (pending.value) return
+    pending.value = true
+    const current = new AbortController()
+    request = current
+    try {
+      const { data } = await readAssetVersion(versionId, current.signal)
+      if (current.signal.aborted) return
+      if (!data.generation?.jobId) throw new Error('无法读取原生成任务，请检查任务权限或使用素材作为参考。')
+      jobId.value = data.generation.jobId
+      await nextTick()
+      if (current.signal.aborted) return
+      await restore.load()
+      const message = restore.error.value || restore.copyError.value
+      if (message && !current.signal.aborted) throw new Error(message)
+    } catch (cause) {
+      if (!current.signal.aborted) throw cause
+    } finally {
+      if (request === current) pending.value = false
+    }
+  }
+  return { pending, load }
+}
 
 /** 从已授权的来源任务载入完整输入，复用草稿幂等保存与路由恢复。 */
 export function useAssetGenerationCopy(identity: () => string | undefined) {

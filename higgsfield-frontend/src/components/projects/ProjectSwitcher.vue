@@ -30,7 +30,7 @@ async function choose(project: Project) {
   <Popover v-model:open="opened">
     <PopoverTrigger as-child>
       <Button variant="ghost" class="project-switcher" aria-label="切换项目" :disabled="switching">
-        <IconFolder :size="18" /><span class="project-switcher-name"><small>当前项目编号: {{ project.id }}</small><strong :title="project.name">{{ project.name }}</strong></span><span class="project-switcher-status">{{ projectStatusLabels[project.status] }}</span><IconSelector :size="15" />
+        <IconFolder :size="18" /><span class="project-switcher-name"><small>当前项目编号: {{ project.id }}</small><strong :data-studio-hint="project.name">{{ project.name }}</strong></span><span class="project-switcher-status">{{ projectStatusLabels[project.status] }}</span><IconSelector :size="15" />
       </Button>
     </PopoverTrigger>
     <PopoverContent align="start" class="project-switcher-popover">

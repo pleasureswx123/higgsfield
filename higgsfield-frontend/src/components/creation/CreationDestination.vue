@@ -84,7 +84,7 @@ function select() {
                 <small v-if="index === 0">{{ item ? '当前目录' : '根目录' }}</small>
                 <IconCheck v-if="choice?.id === item?.id" :size="16" class="destination-check" />
               </label>
-              <button v-if="index > 0 && item" type="button" class="destination-enter" :aria-label="`查看${item.name}的子文件夹`" title="查看子文件夹" @click="destination.navigate([...path, item])"><IconChevronRight :size="16" /></button>
+              <button v-if="index > 0 && item" type="button" class="destination-enter" :aria-label="`查看${item.name}的子文件夹`" data-studio-hint="查看子文件夹" @click="destination.navigate([...path, item])"><IconChevronRight :size="16" /></button>
             </div>
           </template>
         </div>

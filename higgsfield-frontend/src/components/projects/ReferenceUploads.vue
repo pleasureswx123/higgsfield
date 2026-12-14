@@ -53,7 +53,7 @@ defineExpose({ pause })
 <template>
   <section :class="['reference-upload', { 'reference-upload--compact': compact, 'has-status': visibleItems.length || error }]" aria-label="上传参考素材">
     <div class="reference-upload-heading">
-      <ElTooltip :content="capacityHint" :disabled="!capacityHint" placement="top">
+      <ElTooltip popper-class="studio-hint" :content="capacityHint" :disabled="!capacityHint" placement="top">
         <span class="upload-trigger" :tabindex="capacityHint ? 0 : undefined" :aria-label="capacityHint || undefined"><Button class="reference-upload-card" variant="outline" :disabled="disabled || atCapacity || checking || running || (imageSlots !== undefined && imageSlots <= 0)" :aria-label="useAs || '上传素材'" @click="input?.click()"><IconCloudUpload :size="28" /><span>{{ checking ? '核验权限…' : useAs || '上传素材' }}</span></Button></span>
       </ElTooltip>
       <span v-if="!compact" class="muted">保存到{{ folderId ? `当前草稿目录 #${folderId}` : '项目根目录' }}</span>
@@ -64,7 +64,7 @@ defineExpose({ pause })
       <p v-if="error" class="project-error" role="alert">{{ error }}</p>
       <ul v-if="visibleItems.length" class="reference-upload-list">
         <li v-for="item in visibleItems" :key="item.id">
-          <span class="upload-filename" :title="item.name">{{ item.name }}</span>
+          <span class="upload-filename" :data-studio-hint="item.name">{{ item.name }}</span>
           <span class="upload-stage">{{ stages[item.stage] }}<span v-if="compact && item.stage === 'uploading'">{{ item.progress }}%</span></span>
           <progress :value="item.progress" max="100" :aria-label="`${item.name} 上传进度`" />
           <Button v-if="['failed','paused'].includes(item.stage)" variant="ghost" :disabled="disabled" @click="retry(item)">{{ item.stage === 'paused' ? '继续上传' : '重试' }}</Button>

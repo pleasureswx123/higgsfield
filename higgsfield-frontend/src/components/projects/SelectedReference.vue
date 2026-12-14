@@ -28,7 +28,7 @@ function enlarge() {
 <template>
   <figure v-if="audio" class="selected-reference-item">
     <div class="selected-reference">
-      <button type="button" class="audio-preview" :aria-label="'试听' + label" :title="name || label" :disabled="disabled" @click="enlarge">
+      <button type="button" class="audio-preview" :aria-label="'试听' + label" :data-studio-hint="name || label" :disabled="disabled" @click="enlarge">
         <IconPlayerPlayFilled :size="14" /><span>{{ label }}</span>
       </button>
       <button type="button" class="reference-remove" :disabled="disabled" :aria-label="'移除' + label" @click="emit('remove')"><IconX :size="12" /></button>
@@ -37,12 +37,12 @@ function enlarge() {
   <figure v-else class="selected-reference-item">
   <div ref="thumbnail" class="selected-reference" :aria-label="audio ? '已选参考音频' : video ? '已选参考视频' : '已选参考图片'">
     <ReferenceThumbnail :version-id="item.assetVersionId" :alt="video ? label : undefined" fill passive :allow-original="!video" />
-    <span v-if="item.elementRevisionId" class="element-caption" :title="name ? `@${name}` : '元素引用'">{{ name ? `@${name}` : '@元素' }}</span>
+    <span v-if="item.elementRevisionId" class="element-caption" :data-studio-hint="name ? `@${name}` : '元素引用'">{{ name ? `@${name}` : '@元素' }}</span>
     <span v-if="slotLabel" class="source-badge">{{ slotLabel }}</span>
     <IconPlayerPlayFilled v-if="video" class="play-mark" :size="12" aria-hidden="true" />
-    <button class="reference-enlarge" type="button" :disabled="disabled" :aria-label="frameLabel() ? frameLabel() + '预览' : audio ? '试听' + label : `放大参考${video ? '视频' : '图片'} ${item.assetVersionId}`" :title="audio ? '试听' : video ? label : '放大预览'" @click="enlarge"><IconMaximize :size="19" /></button>
-    <button v-if="slotLabel" class="reference-replace" type="button" :disabled="disabled" :aria-label="'更换' + slotLabel" :title="'更换' + slotLabel" @click="thumbnail && emit('source', thumbnail)"><IconReplace :size="13" /></button>
-    <button class="reference-remove" type="button" :disabled="disabled" :aria-label="`移除${audio ? '音频' : video ? '视频' : '图片'}引用 ${item.assetVersionId}`" title="移除引用及提示词中的对应标签" @click="$emit('remove')"><IconX :size="12" /></button>
+    <button class="reference-enlarge" type="button" :disabled="disabled" :aria-label="frameLabel() ? frameLabel() + '预览' : audio ? '试听' + label : `放大参考${video ? '视频' : '图片'} ${item.assetVersionId}`" :data-studio-hint="audio ? '试听' : video ? label : '放大预览'" @click="enlarge"><IconMaximize :size="19" /></button>
+    <button v-if="slotLabel" class="reference-replace" type="button" :disabled="disabled" :aria-label="'更换' + slotLabel" :data-studio-hint="'更换' + slotLabel" @click="thumbnail && emit('source', thumbnail)"><IconReplace :size="13" /></button>
+    <button class="reference-remove" type="button" :disabled="disabled" :aria-label="`移除${audio ? '音频' : video ? '视频' : '图片'}引用 ${item.assetVersionId}`" data-studio-hint="移除引用及提示词中的对应标签" @click="$emit('remove')"><IconX :size="12" /></button>
   </div>
   </figure>
   <ElDialog :model-value="Boolean(preview.candidate.value)" :width="audio ? 'min(360px, 94vw)' : 'min(1000px, 94vw)'" append-to-body @closed="finishSourceAction" :before-close="preview.close" :close-on-click-modal="false">

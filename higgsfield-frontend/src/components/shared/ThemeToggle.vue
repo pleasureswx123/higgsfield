@@ -12,7 +12,7 @@ const { theme } = storeToRefs(store)
     variant="ghost"
     class="icon-button"
     :aria-label="theme === 'dark' ? '切换到亮色主题' : '切换到暗黑主题'"
-    :title="theme === 'dark' ? '切换到亮色主题' : '切换到暗黑主题'"
+    :data-studio-hint="theme === 'dark' ? '切换到亮色主题' : '切换到暗黑主题'"
     @click="store.toggle"
     ><IconSun v-if="theme === 'dark'" :size="20" /><IconMoon v-else :size="20"
   /></Button>

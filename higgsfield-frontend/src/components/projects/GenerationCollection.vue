@@ -85,7 +85,7 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
          :options="[{ label: '全部阶段', value: '' }, ...Object.entries(states).map(([value, label]) => ({ value, label }))]" />
       <StudioSelect v-if="projectId" v-model="creatorId" aria-label="任务创建人" placeholder="全部创建人"
         :options="[{ label: '全部创建人', value: '' }, ...Object.entries(creators).map(([value, label]) => ({ value, label }))]" />
-      <ElForm class="generation-date-filter" :model="{ dates }" :rules="dateRules" title="任务创建日期，按上海时间筛选，包含结束日" @submit.prevent>
+      <ElForm class="generation-date-filter" :model="{ dates }" :rules="dateRules" data-studio-hint="任务创建日期，按上海时间筛选，包含结束日" @submit.prevent>
         <ElFormItem prop="dates">
           <ElDatePicker v-model="dates" aria-label="任务创建日期范围（上海时间，包含结束日）" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" clearable />
         </ElFormItem>
@@ -112,14 +112,14 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
                   <IconPhoto v-else :size="22" aria-hidden="true" />
                 </div>
                 <div class="generation-description">
-                  <button type="button" class="generation-prompt" :title="row.promptExcerpt || '未提供提示词'" @click="selected = row.id">{{ row.promptExcerpt || '未提供提示词' }}</button>
+                  <button type="button" class="generation-prompt" :data-studio-hint="row.promptExcerpt || '未提供提示词'" @click="selected = row.id">{{ row.promptExcerpt || '未提供提示词' }}</button>
                   <div class="generation-subtitle"><span>{{ row.videoStage === 'sample' ? '样片 · 480p' : row.videoStage === 'final' ? '正式视频' : kinds[row.kind] }}</span><RouterLink v-if="!projectId" :to="{ name: 'project-detail', params: { id: row.projectId }, query: { tab: 'generations' } }">{{ row.projectName || '查看所属项目' }}</RouterLink></div>
                 </div>
               </div>
             </TableCell>
             <TableCell><span class="generation-status" :data-tone="taskStatus(row).tone"><span aria-hidden="true">●</span>{{ taskStatus(row).label }}</span></TableCell>
             <TableCell class="result-column">{{ resultLabel(row) }}</TableCell>
-            <TableCell class="creator-column"><span class="block truncate" :title="row.creatorName">{{ row.creatorName || '—' }}</span></TableCell>
+            <TableCell class="creator-column"><span class="block truncate" :data-studio-hint="row.creatorName">{{ row.creatorName || '—' }}</span></TableCell>
             <TableCell class="date-column">{{ formatProjectDate(row.createTime) }}</TableCell>
             <TableCell class="action-column"><Button variant="ghost" :aria-label="`${actionLabel(row)}：${row.promptExcerpt || kinds[row.kind]}`" @click="selected = row.id">{{ actionLabel(row) }}</Button></TableCell>
           </TableRow>

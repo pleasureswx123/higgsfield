@@ -21,6 +21,28 @@ class AssetDao:
     """上传与素材数据库操作；文件IO不在DAO执行。"""
 
     @staticmethod
+    def version_origins(space_id, version_ids=None):
+        # 沿当前不可变版本的复制来源追溯，用 UNION 去重终止意外循环。
+        source = select(HfAssetVersion.version_id.label('root_id'), HfAssetVersion.version_id,
+            HfAssetVersion.source_asset_version_id, HfAssetVersion.source_output_id).join(
+                HfAsset, HfAsset.current_version_id == HfAssetVersion.version_id
+            ).where(HfAsset.space_id == space_id, HfAsset.del_flag == '0')
+        if version_ids is not None:
+            source = source.where(HfAssetVersion.version_id.in_(version_ids))
+        source = source.cte('asset_origin', recursive=True)
+        source = source.union(select(source.c.root_id, HfAssetVersion.version_id,
+            HfAssetVersion.source_asset_version_id, HfAssetVersion.source_output_id).join(
+                source, HfAssetVersion.version_id == source.c.source_asset_version_id))
+        return source
+
+    @staticmethod
+    async def generated_versions(db, space_id, version_ids):
+        if not version_ids:
+            return set()
+        source = AssetDao.version_origins(space_id, version_ids)
+        return set(await db.scalars(select(source.c.root_id).where(source.c.source_output_id.is_not(None))))
+
+    @staticmethod
     async def is_uploaded_version(db, version_id):
         return bool(await db.scalar(select(HfUploadBinding.binding_id).where(
             HfUploadBinding.asset_version_id == version_id
@@ -120,14 +142,7 @@ class AssetDao:
                 HfFavorite.user_id == user_id, HfFavorite.asset_id == HfAsset.asset_id,
                 HfFavorite.del_flag == '0').exists())
         elif query.activity in ('generated', 'uploaded'):
-            # 沿当前不可变版本的复制来源追溯，用 UNION 去重终止意外循环。
-            source = select(HfAssetVersion.version_id.label('root_id'), HfAssetVersion.version_id,
-                HfAssetVersion.source_asset_version_id, HfAssetVersion.source_output_id).join(
-                    HfAsset, HfAsset.current_version_id == HfAssetVersion.version_id
-                ).where(HfAsset.space_id == space_id, HfAsset.del_flag == '0').cte('asset_origin', recursive=True)
-            source = source.union(select(source.c.root_id, HfAssetVersion.version_id,
-                HfAssetVersion.source_asset_version_id, HfAssetVersion.source_output_id).join(
-                    source, HfAssetVersion.version_id == source.c.source_asset_version_id))
+            source = AssetDao.version_origins(space_id)
             origin = select(source.c.version_id).where(source.c.root_id == HfAsset.current_version_id)
             if query.activity == 'generated':
                 origin = origin.where(source.c.source_output_id.is_not(None))

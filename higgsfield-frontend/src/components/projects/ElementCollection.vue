@@ -76,7 +76,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
             <TableCell class="element-media-cell">
               <div class="element-table-media">
                 <template v-if="row.media?.length">
-                  <button v-for="media in row.media.slice(0, 3)" :key="media.assetVersionId" type="button" class="element-media-preview" :aria-label="`查看素材详情 ${row.name}`" title="查看素材详情" @click.stop="emit('preview', media.assetVersionId)">
+                  <button v-for="media in row.media.slice(0, 3)" :key="media.assetVersionId" type="button" class="element-media-preview" :aria-label="`查看素材详情 ${row.name}`" data-studio-hint="查看素材详情" @click.stop="emit('preview', media.assetVersionId)">
                     <ElementMediaThumbnail :version-id="media.assetVersionId" :kind="row.mediaType" :alt="row.name" />
                   </button>
                 </template>
@@ -89,7 +89,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
               <ElementDescriptionCell v-else-if="column.key === 'description'" :row="row" :can-edit="canEdit" :disabled="selectionDisabled" @saved="emit('saved', $event)" />
               <Tooltip v-else-if="column.value(row)">
                 <TooltipTrigger as-child>
-                  <button v-if="column.key === 'name'" type="button" class="folder-text-button element-cell-text" :aria-label="`编辑元素 ${row.name}`" title="打开元素编辑器" @click.stop="emit('open', row)">{{ column.value(row) }}</button>
+                  <button v-if="column.key === 'name'" type="button" class="folder-text-button element-cell-text" :aria-label="`编辑元素 ${row.name}`" data-studio-hint="打开元素编辑器" @click.stop="emit('open', row)">{{ column.value(row) }}</button>
                   <span v-else class="element-cell-text" tabindex="0">{{ column.value(row) }}</span>
                 </TooltipTrigger>
                 <TooltipContent class="element-cell-tooltip">{{ column.value(row) }}</TooltipContent>

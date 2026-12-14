@@ -21,7 +21,7 @@ const filtered = computed(() =>
       <button
         v-for="item in filtered"
         :key="item.emoji"
-        :title="item.name"
+        :data-studio-hint="item.name"
         :aria-label="item.name"
         type="button"
         @click="emit('select', item.emoji)"

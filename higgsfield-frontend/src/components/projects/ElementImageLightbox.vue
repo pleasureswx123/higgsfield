@@ -78,11 +78,11 @@ function move(event: PointerEvent) {
       <span v-if="failed" role="alert">图片加载失败，请关闭后重试</span>
     </div>
     <div class="element-image-lightbox-tools">
-      <button aria-label="缩小" title="缩小" :disabled="!ready || scale <= min" @click="zoom(scale / 1.2)"><IconZoomOut :size="18" /></button>
-      <button class="scale-label" aria-label="适应窗口并居中" title="适应窗口并居中；双击图片切换原始尺寸" :disabled="!ready" @click="reset">{{ label }}</button>
-      <button aria-label="放大" title="放大" :disabled="!ready || scale >= max" @click="zoom(scale * 1.2)"><IconZoomIn :size="18" /></button>
-      <button aria-label="下载原素材" title="下载原素材" :disabled="downloadDisabled" @click="emit('download')"><IconDownload :size="18" /></button>
-      <button aria-label="关闭放大预览" title="关闭放大预览" @click="emit('close')"><IconX :size="18" /></button>
+      <button aria-label="缩小" data-studio-hint="缩小" :disabled="!ready || scale <= min" @click="zoom(scale / 1.2)"><IconZoomOut :size="18" /></button>
+      <button class="scale-label" aria-label="适应窗口并居中" data-studio-hint="适应窗口并居中；双击图片切换原始尺寸" :disabled="!ready" @click="reset">{{ label }}</button>
+      <button aria-label="放大" data-studio-hint="放大" :disabled="!ready || scale >= max" @click="zoom(scale * 1.2)"><IconZoomIn :size="18" /></button>
+      <button aria-label="下载原素材" data-studio-hint="下载原素材" :disabled="downloadDisabled" @click="emit('download')"><IconDownload :size="18" /></button>
+      <button aria-label="关闭放大预览" data-studio-hint="关闭放大预览" @click="emit('close')"><IconX :size="18" /></button>
     </div>
   </ElDialog>
 </template>

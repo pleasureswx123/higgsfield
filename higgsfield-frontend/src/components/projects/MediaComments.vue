@@ -386,11 +386,11 @@ async function remove(row: MediaComment) {
       <Teleport v-if="fullscreen && canvasHost && sourceWidth && sourceHeight && (mediaKind === 'image' || mediaKind === 'video')" :to="canvasHost">
         <div class="fullscreen-annotation-tools" role="toolbar" aria-label="全屏标注工具" @pointerdown.stop @dblclick.stop @wheel.stop>
           <template v-if="mediaKind === 'video'">
-            <button type="button" class="video-annotation-toggle" :aria-label="drawing ? '结束标注' : '标注当前帧'" :title="!canCreate ? '暂无评论权限' : drawing ? '结束标注，保持暂停' : '暂停视频并标注当前帧'" :aria-pressed="drawing" :disabled="busy || (!drawing && (blocked || !!annotations.length))" @click="toggleVideoAnnotation"><IconPencil :size="18" /><span>{{ drawing ? '结束标注' : '标注当前帧' }}</span></button>
+            <button type="button" class="video-annotation-toggle" :aria-label="drawing ? '结束标注' : '标注当前帧'" :data-studio-hint="!canCreate ? '暂无评论权限' : drawing ? '结束标注，保持暂停' : '暂停视频并标注当前帧'" :aria-pressed="drawing" :disabled="busy || (!drawing && (blocked || !!annotations.length))" @click="toggleVideoAnnotation"><IconPencil :size="18" /><span>{{ drawing ? '结束标注' : '标注当前帧' }}</span></button>
           </template>
           <template v-else>
-            <button type="button" aria-label="拖动画面" title="拖动画面" :aria-pressed="!drawing" :disabled="busy" @click="setCanvasMode(false)"><IconHandStop :size="19" /></button>
-            <button type="button" aria-label="画笔标注" :title="!canCreate ? '暂无评论权限' : annotations.length ? '请先发送或取消当前标注' : '画笔标注'" :aria-pressed="drawing" :disabled="busy || blocked || !!annotations.length" @click="setCanvasMode(true)"><IconPencil :size="19" /></button>
+            <button type="button" aria-label="拖动画面" data-studio-hint="拖动画面" :aria-pressed="!drawing" :disabled="busy" @click="setCanvasMode(false)"><IconHandStop :size="19" /></button>
+            <button type="button" aria-label="画笔标注" :data-studio-hint="!canCreate ? '暂无评论权限' : annotations.length ? '请先发送或取消当前标注' : '画笔标注'" :aria-pressed="drawing" :disabled="busy || blocked || !!annotations.length" @click="setCanvasMode(true)"><IconPencil :size="19" /></button>
           </template>
           <div v-if="drawing" class="fullscreen-annotation-colors" role="group" aria-label="画笔颜色">
             <button v-for="value in canvasColors" :key="value" type="button" :aria-label="`全屏画笔颜色 ${value}`" :aria-pressed="color === value" :disabled="busy || !!annotations.length" :style="{ '--swatch': value }" @click="color = value" />
@@ -431,7 +431,7 @@ async function remove(row: MediaComment) {
         /></template>
         <template #thread-tools>
           <ElPopover trigger="click" placement="bottom-end" :width="160"><template #reference><button type="button" aria-label="讨论更多操作" :disabled="busy"><IconDotsVertical :size="17" /></button></template><Button variant="ghost" :disabled="busy" @click="deleteThread">删除讨论</Button></ElPopover>
-          <button type="button" :disabled="busy" :class="{ 'thread-resolved': resolved }" :title="resolved?'重新打开':'标记为已解决'" aria-label="切换讨论解决状态" @click="resolveThread()"><IconCheck :size="17" /></button>
+          <button type="button" :disabled="busy" :class="{ 'thread-resolved': resolved }" :data-studio-hint="resolved?'重新打开':'标记为已解决'" aria-label="切换讨论解决状态" @click="resolveThread()"><IconCheck :size="17" /></button>
         </template>
         <template #comment
           ><div class="comment-discussion comment-discussion-floating"><CommentCard :timecode="timecode"

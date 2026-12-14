@@ -109,10 +109,13 @@
 #project-sidebar-tree .sidebar-utility:focus-visible,
 #project-sidebar-management .sidebar-utility:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
+.studio-hint.el-popper,
+.studio-hint[data-side],
+.library-filter-summary.el-popper.is-dark,
 .composer-generation-hint.el-popper.is-dark {
   max-width:min(272px, calc(100vw - 32px));
   box-sizing:border-box;
-  padding:9px 13px;
+  padding:6px 10px;
   border:1px solid var(--border);
   border-radius:10px;
   background:var(--surface-raised);
@@ -123,6 +126,8 @@
   overflow-wrap:anywhere;
   text-wrap:pretty;
 }
+.studio-hint-passive.el-popper { pointer-events:none; }
+.studio-hint.el-popper .el-popper__arrow::before,
 .composer-generation-hint.el-popper.is-dark .el-popper__arrow::before {
   background:var(--surface-raised);
   border-color:var(--border);

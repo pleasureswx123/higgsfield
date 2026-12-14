@@ -224,7 +224,7 @@ async function removeSelectedImage() {
               type="button"
               :class="{ active: selectedVersion === media.assetVersionId }"
               :aria-label="`素材 ${index + 1}${media.isPrimary ? '，主素材' : ''}`"
-              :title="`素材 ${index + 1}${media.isPrimary ? ' · 主素材' : ''}`"
+              :data-studio-hint="`素材 ${index + 1}${media.isPrimary ? ' · 主素材' : ''}`"
               :aria-pressed="selectedVersion === media.assetVersionId"
               @click="selectImage(media.assetVersionId)"
             >
@@ -233,7 +233,7 @@ async function removeSelectedImage() {
             <span
               v-if="fields.media.length > 1 && media.isPrimary"
               class="element-media-primary is-primary"
-              title="当前主素材"
+              data-studio-hint="当前主素材"
               aria-hidden="true"
             >
               <IconStarFilled :size="12" />
@@ -243,7 +243,7 @@ async function removeSelectedImage() {
               v-if="canEdit && allowed.includes('asset:read')"
               type="button"
               class="element-add-media"
-              title="为当前元素添加素材"
+              data-studio-hint="为当前元素添加素材"
               aria-label="添加素材"
               :disabled="using || locked"
               @click="showReferencePicker"
@@ -255,7 +255,7 @@ async function removeSelectedImage() {
             <button
               v-if="canEdit && fields.media.some(media => media.assetVersionId === selectedVersion && !media.isPrimary)"
               type="button"
-              title="设为主素材"
+              data-studio-hint="设为主素材"
               aria-label="设为主素材"
               :disabled="locked || !!using"
               @click="primary(selectedVersion)"
@@ -265,7 +265,7 @@ async function removeSelectedImage() {
             <button
               type="button"
               v-if="previewKind !== 'audio'"
-              title="放大预览"
+              data-studio-hint="放大预览"
               aria-label="放大预览" :disabled="!previewUrl || previewLoading"
               @click="previewExpanded = true"
             >
@@ -274,7 +274,7 @@ async function removeSelectedImage() {
             <button
               v-if="selectedVersion && canEdit && fields.media.length > 1"
               type="button"
-              title="移除引用，不删除原素材"
+              data-studio-hint="移除引用，不删除原素材"
               aria-label="移除素材引用"
               :disabled="using || locked"
               @click="removeSelectedImage"

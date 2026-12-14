@@ -3,7 +3,7 @@ defineProps<{ count?: number; error?: string }>()
 </script>
 
 <template>
-  <span v-if="error || count" class="generation-activity-count" :title="error" role="status">
+  <span v-if="error || count" class="generation-activity-count" :data-studio-hint="error" role="status">
     {{ error ? (count === undefined ? '状态暂不可用' : `${count} · 更新延迟`) : `进行中 ${count}` }}
   </span>
 </template>

@@ -176,7 +176,7 @@ function path(item: Annotation) {
         <template v-else-if="selected"
           ><header>
             <strong>评论</strong><slot name="thread-tools" /><button type="button"
-              aria-label="关闭评论浮层" title="关闭"
+              aria-label="关闭评论浮层" data-studio-hint="关闭"
               @click="emit('select', '')"
             >
               <IconX :size="18" />

@@ -57,13 +57,13 @@ const time = computed(() =>
         ><time>{{ time }}</time>
         <div class="comment-card-actions" @click.stop>
           <ElPopover v-if="!compact && !row.parentId && row.allowedActions?.includes('edit')" trigger="click" placement="bottom-end" :width="260">
-            <template #reference><button type="button" class="comment-status-color" title="状态颜色" aria-label="状态颜色" :disabled="disabled"><span class="status-dot" :style="{background: statusColor || 'transparent'}" /></button></template>
+            <template #reference><button type="button" class="comment-status-color" data-studio-hint="状态颜色" aria-label="状态颜色" :disabled="disabled"><span class="status-dot" :style="{background: statusColor || 'transparent'}" /></button></template>
             <div class="status-palette"><button v-for="value in statusColors" :key="value || 'none'" type="button" :aria-label="value ? `状态颜色 ${value}` : '清除状态颜色'" :aria-pressed="(statusColor || null) === value" :style="{background:value || 'transparent'}" @click="emit('color',value)" /></div>
           </ElPopover>
-          <ElPopover v-if="canCreate" trigger="click" placement="top" :width="320"><template #reference><button type="button" title="回应表情" aria-label="回应表情" :disabled="disabled"><IconMoodSmile :size="16" /></button></template><CommentEmojiPicker @select="emoji => emit('react', emoji)" /></ElPopover>
+          <ElPopover v-if="canCreate" trigger="click" placement="top" :width="320"><template #reference><button type="button" data-studio-hint="回应表情" aria-label="回应表情" :disabled="disabled"><IconMoodSmile :size="16" /></button></template><CommentEmojiPicker @select="emoji => emit('react', emoji)" /></ElPopover>
           <button type="button"
             v-if="!compact && !row.parentId && row.allowedActions?.includes('edit')"
-            :title="resolved ? '重新打开讨论' : '标记为已解决'"
+            :data-studio-hint="resolved ? '重新打开讨论' : '标记为已解决'"
             :aria-label="resolved ? '重新打开讨论' : '标记为已解决'"
             :class="{ done: resolved }"
             :disabled="disabled"

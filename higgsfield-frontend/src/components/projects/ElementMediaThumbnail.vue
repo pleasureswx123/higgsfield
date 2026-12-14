@@ -17,7 +17,7 @@ const type = computed(() => types[props.kind ?? 'image'])
   <span class="element-thumbnail" :class="{ compact }">
     <IconWaveSine v-if="kind === 'audio'" :size="compact ? 18 : 42" aria-hidden="true" />
     <ReferenceThumbnail v-else :version-id="versionId" fill passive :allow-original="kind !== 'video'" :alt="alt" />
-    <span v-if="!compact" class="media-type" :title="type.label" role="img" :aria-label="type.label">
+    <span v-if="!compact" class="media-type" :data-studio-hint="type.label" role="img" :aria-label="type.label">
       <component :is="type.icon" :size="15" aria-hidden="true" />
     </span>
   </span>

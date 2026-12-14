@@ -116,7 +116,7 @@ watch(
       <div class="project-sidebar-heading">
         <div class="project-sidebar-switcher"><ProjectSwitcher :project="project" /></div>
     <DropdownMenu v-if="canManageProject || canArchiveProject" :modal="false">
-      <DropdownMenuTrigger as-child><Button variant="ghost" class="project-management-trigger" :disabled="saving" aria-label="项目管理" title="项目管理"><IconDotsVertical :size="17" /></Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger as-child><Button variant="ghost" class="project-management-trigger" :disabled="saving" aria-label="项目管理" data-studio-hint="项目管理"><IconDotsVertical :size="17" /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="right" :side-offset="8" class="project-management-menu">
         <DropdownMenuItem v-if="canManageProject && project.status === 'active'" @select="lifecycle?.start(project, 'rename')">修改名称</DropdownMenuItem>
         <DropdownMenuItem v-if="canManageProject && project.status === 'active'" @select="lifecycle?.start(project, 'pause')">暂停创作</DropdownMenuItem>

@@ -46,7 +46,7 @@ const emit = defineEmits<{
       <button class="folder-tree-label" @click="emit('navigate', [...path, folder])">
         <span>{{ folder.name }}</span>
       </button>
-      <span class="folder-asset-count" title="当前文件夹内的素材数">{{ counts ? (counts[folder.id] ?? 0) : '—' }}</span>
+      <span class="folder-asset-count" data-studio-hint="当前文件夹内的素材数">{{ counts ? (counts[folder.id] ?? 0) : '—' }}</span>
       <button
         v-if="canWrite"
         class="folder-icon-button folder-hover-action"

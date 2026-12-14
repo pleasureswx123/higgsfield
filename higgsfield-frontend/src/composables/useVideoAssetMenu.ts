@@ -15,6 +15,15 @@ export function supportsVideoAsset(model: ModelCapability, action?: VideoAssetAc
     rule && (!rule.enum || rule.enum.includes(action)))
 }
 
+export function supportsAssetReference(model: ModelCapability, asset: Asset) {
+  if (!model.availability.available && model.availability.reasonCode !== 'GENERATION_PREFLIGHT_REQUIRED') return false
+  const roles = model.referenceRules.roles
+  if (asset.mediaType === 'audio') return model.kind === 'video' && Boolean(roles.reference_audio?.maxCount)
+  if (asset.mediaType === 'video') return supportsVideoAsset(model)
+  return asset.mediaType === 'image' && Boolean(roles.reference_image?.maxCount ||
+    (asset.isFictionalPerson && roles.reference_person?.maxCount))
+}
+
 export function supportsImageEdit(model: ModelCapability) {
   return model.kind === 'image' && Boolean(model.referenceRules.roles.reference_image?.maxCount)
     && (model.availability.available || model.availability.reasonCode === 'GENERATION_PREFLIGHT_REQUIRED')
@@ -47,5 +56,6 @@ export function useVideoAssetMenu(project: () => string, enabled: () => boolean,
       if (!controller.signal.aborted) loading.value = false
     }
   }, { immediate: true })
-  return { loading, error, modelFor: (action?: VideoAssetAction) => models.value.find(model => kind === 'image' ? supportsImageEdit(model) : supportsVideoAsset(model, action)) }
+  return { loading, error, referenceFor: (asset: Asset) => models.value.find(model => supportsAssetReference(model, asset)),
+    modelFor: (action?: VideoAssetAction) => models.value.find(model => kind === 'image' ? supportsImageEdit(model) : supportsVideoAsset(model, action)) }
 }

@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { IconX, IconHistory, IconCode } from '@tabler/icons-vue'
 import { ElForm, ElFormItem, ElMessage } from 'element-plus'
 
-import { supportsImageEdit, supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
+import { supportsAssetReference, supportsImageEdit, supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
 import { useMaterialReferenceCheck } from '@/composables/useMaterialReferenceCheck'
 import { useReferencePreparation } from '@/composables/useReferencePreparation'
 import { selectCandidate, seedanceDurationIssue } from '@/utils/draftReferences'
@@ -420,7 +420,15 @@ const useAsset: UsePreviewAsset = (asset, targetKind, action, fallback) => {
     }
     if (selected.value?.versionId !== previousVersion) resetMethod()
     switchMethod(action ?? 'free')
-  } else if (frames.value) switchMethod('free')
+  } else {
+    if (!selected.value || !supportsAssetReference(selected.value, asset)) {
+      if (!fallback || !supportsAssetReference(fallback, asset)) throw new Error('暂无支持此参考素材的模型。')
+      chooseModel(fallback)
+      if (selected.value?.versionId !== fallback.versionId) throw new Error('请先选择支持此参考素材的模型。')
+    }
+    if (targetKind === 'image') switchImageMethod(false)
+    else switchMethod('free')
+  }
   const role = asset.mediaType === 'audio' ? 'reference_audio' : asset.mediaType === 'video' ? 'reference_video' : asset.isFictionalPerson && selected.value?.referenceRules.roles.reference_person?.maxCount ? 'reference_person' : 'reference_image'
   if (action && asset.mediaType === 'video') {
     chooseSource({ files: { [asset.currentVersionId]: asset.file }, kind: 'asset', id: asset.id, projectId: props.projectId, displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] })
@@ -429,7 +437,7 @@ const useAsset: UsePreviewAsset = (asset, targetKind, action, fallback) => {
   }
   const existing = references.value.find(item => item.mediaRole === role && item.assetVersionId === asset.currentVersionId)
   if (!existing) references.value = selectCandidate(references.value, { files: { [asset.currentVersionId]: asset.file }, kind: 'asset', id: asset.id, projectId: props.projectId, displayName: asset.name, assetVersionIds: [asset.currentVersionId], allowedMediaRoles: [role] }, role, inputModel.value, protectedReferenceKeys.value)
-  const added = asset.mediaType === 'video' ? '已添加参考视频' : '已添加参考图片'
+  const added = asset.mediaType === 'video' ? '已添加参考视频' : asset.mediaType === 'audio' ? '已添加参考音频' : '已添加参考图片'
   ElMessage.success(added + '，点击生成后才会提交')
 }
 defineExpose({
@@ -540,25 +548,25 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
           @apply="value => { promptDocument = value.prompt; references = value.references }" />
       </template>
       <template #history>
-        <button type="button" class="creation-history-toggle" title="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen; requestPreviewOpen = false"><IconHistory :size="16" /></button>
-        <button type="button" class="creation-history-toggle" title="生成请求预览" aria-label="生成请求预览" :aria-expanded="requestPreviewOpen" @click="requestPreviewOpen = !requestPreviewOpen; draftsOpen = false"><IconCode :size="16" /></button>
+        <button type="button" class="creation-history-toggle" data-studio-hint="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen; requestPreviewOpen = false"><IconHistory :size="16" /></button>
+        <button type="button" class="creation-history-toggle" data-studio-hint="生成请求预览" aria-label="生成请求预览" :aria-expanded="requestPreviewOpen" @click="requestPreviewOpen = !requestPreviewOpen; draftsOpen = false"><IconCode :size="16" /></button>
       </template>
       <template v-if="imageEdit || frames || operation || imageReferences.length || videos.length || audios.length" #images>
-        <button v-if="imageEdit && !originalImage && 0 < Math.min(imageRole?.maxCount ?? 0, selected?.referenceRules.maxTotal ?? 0)" type="button" class="frame-picker-button" title="选择要编辑的图片" aria-label="选择要编辑的图片" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_image', true)"><span aria-hidden="true">＋</span>原图</button>
+        <button v-if="imageEdit && !originalImage && 0 < Math.min(imageRole?.maxCount ?? 0, selected?.referenceRules.maxTotal ?? 0)" type="button" class="frame-picker-button" data-studio-hint="选择要编辑的图片" aria-label="选择要编辑的图片" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_image', true)"><span aria-hidden="true">＋</span>原图</button>
         <template v-if="frames">
           <template v-for="({ role, item }, index) in frameSlots" :key="role">
             <span v-if="index" aria-hidden="true" class="frame-direction">→</span>
             <SelectedReference v-if="item" :item="item" :project-id="projectId" :video-model-version="selected?.versionId"
               :protected="protectedReferenceKeys.includes(item.referenceKey)" :disabled="editingLocked || opening || generation.locked.value"
               @source="referencePicker?.show('asset', $event, role)" @remove="removeSelected(item)" />
-            <button v-else type="button" class="frame-picker-button" :title="index ? '选择尾帧（可选）' : '选择首帧'" :aria-label="index ? '选择尾帧（可选）' : '选择首帧'" :disabled="editingLocked || opening || generation.locked.value || (!isH3(selected) && index === 1 && !frameSlots[0]?.item)" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, role)">
+            <button v-else type="button" class="frame-picker-button" :data-studio-hint="index ? '选择尾帧（可选）' : '选择首帧'" :aria-label="index ? '选择尾帧（可选）' : '选择首帧'" :disabled="editingLocked || opening || generation.locked.value || (!isH3(selected) && index === 1 && !frameSlots[0]?.item)" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, role)">
               <span aria-hidden="true">＋</span>{{ index ? '尾帧' : '首帧' }}
             </button>
           </template>
         </template>
         <SelectedReference :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-else v-for="item in imageReferences" :original-image="item === originalImage" @source="referencePicker?.show('asset', $event, 'reference_image', true)" :key="`${item.referenceKey}:${item.assetVersionId}:${item.mediaRole}`" :item="item" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
         <template v-if="!frames">
-          <button v-if="operation && !sourceVideo" type="button" class="frame-picker-button" :title="method === 'edit' ? '选择待编辑原片' : '选择待延长原片'" :aria-label="method === 'edit' ? '选择待编辑原片' : '选择待延长原片'" :disabled="editingLocked || opening || generation.locked.value || generationBusy" @click="pickSource($event.currentTarget as HTMLElement)">
+          <button v-if="operation && !sourceVideo" type="button" class="frame-picker-button" :data-studio-hint="method === 'edit' ? '选择待编辑原片' : '选择待延长原片'" :aria-label="method === 'edit' ? '选择待编辑原片' : '选择待延长原片'" :disabled="editingLocked || opening || generation.locked.value || generationBusy" @click="pickSource($event.currentTarget as HTMLElement)">
             <span aria-hidden="true">＋</span>原片
           </button>
           <SelectedReference v-for="(audio, index) in audios" :key="audio.referenceKey" :item="audio" :project-id="projectId" :label="'音频' + (index + 1)" :disabled="editingLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(audio.referenceKey)" @remove="removeSelected(audio)" />
@@ -652,7 +660,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         <h2>已保存的{{ kind === 'image' ? '图片' : '视频' }}创作参数</h2>
         <p class="muted">保存提示词、模型、参数和参考素材；选择一条可载入创作栏继续编辑。</p>
       </div>
-      <Button variant="ghost" class="creation-drafts-close" aria-label="关闭创作参数记录" title="关闭" @click="draftsOpen = false"><IconX :size="16" /></Button>
+      <Button variant="ghost" class="creation-drafts-close" aria-label="关闭创作参数记录" data-studio-hint="关闭" @click="draftsOpen = false"><IconX :size="16" /></Button>
     </div>
     <section class="creation-drafts" aria-label="已保存的创作参数列表">
       <p v-if="draftsLoading" :class="{ 'sr-only': drafts.length }" role="status">读取中…</p>

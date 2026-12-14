@@ -96,7 +96,7 @@ async function signOut() {
             <SidebarMenuItem v-for="project in sidebarProjects.projects.value" :key="project.id"
               :draggable="!projectOrder.locked.orderLocked && !sidebarProjects.loading.value" :class="{ 'project-drag-over': projectOrder.over.value === project.id, 'project-dragging': projectOrder.dragging.value === project.id }"
               @dragstart="projectOrder.start($event, project.id)" @dragend="projectOrder.end" @dragover.prevent="projectOrder.over.value = project.id" @dragleave="projectOrder.over.value = ''" @drop.prevent="projectOrder.drop($event, project.id)">
-              <SidebarMenuButton as-child><RouterLink :to="`/projects/${project.id}`" :draggable="false" class="sidebar-project-link" :title="`${project.name} · 拖动排序，或按 Alt + 上下方向键`" @click="mobileOpen = false" @keydown.alt.up.prevent="projectOrder.keyboard(project.id, -1)" @keydown.alt.down.prevent="projectOrder.keyboard(project.id, 1)">
+              <SidebarMenuButton as-child><RouterLink :to="`/projects/${project.id}`" :draggable="false" class="sidebar-project-link" :data-studio-hint="`${project.name} · 拖动排序，或按 Alt + 上下方向键`" @click="mobileOpen = false" @keydown.alt.up.prevent="projectOrder.keyboard(project.id, -1)" @keydown.alt.down.prevent="projectOrder.keyboard(project.id, 1)">
                 <span class="sidebar-project-icon"><IconFolder :size="18" /></span><span>{{ project.name }}</span>
               </RouterLink></SidebarMenuButton>
               <SidebarProjectActions :project="project" />

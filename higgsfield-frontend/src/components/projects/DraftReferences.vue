@@ -464,7 +464,7 @@ defineExpose({ show })
           ><el-button
             text
             :disabled="disabled || protectedKeys.includes(item.referenceKey)"
-            :title="
+            :data-studio-hint="
               protectedKeys.includes(item.referenceKey)
                 ? '提示词仍提及此引用，请先编辑提示词'
                 : '移除引用'
@@ -482,13 +482,13 @@ defineExpose({ show })
         <strong v-if="frameRole">选择{{ pickerRoleLabel }}</strong>
         <button type="button" :aria-pressed="kind !== 'element' && source !== 'generated'" @click="switchTab('asset')">项目素材</button>
         <button v-if="!elementMedia && pickerMediaType !== 'video'" type="button" :aria-pressed="kind === 'element'" @click="switchTab('element')">元素</button>
-        <button type="button" :aria-pressed="kind !== 'element' && source === 'generated'" title="已归档到项目素材库的生成结果" @click="switchTab('generated')">生成素材</button>
+        <button type="button" :aria-pressed="kind !== 'element' && source === 'generated'" data-studio-hint="已归档到项目素材库的生成结果" @click="switchTab('generated')">生成素材</button>
         <button type="button" class="reference-picker-close" aria-label="关闭素材面板" @click="close"><IconX :size="18" /></button>
       </header>
       <div class="reference-picker-surface">
         <div class="reference-picker-filters">
           <template v-if="kind !== 'element'">
-            <button :aria-pressed="recent" title="最近七天添加的素材" @click="filterMedia('recent')">最近</button>
+            <button :aria-pressed="recent" data-studio-hint="最近七天添加的素材" @click="filterMedia('recent')">最近</button>
             <button v-if="!pickerMediaType" :aria-pressed="!recent && !mediaType" @click="filterMedia('')">全部</button>
             <button v-if="!pickerMediaType || pickerMediaType === 'image'" :aria-pressed="mediaType === 'image'" @click="filterMedia('image')">图片</button>
             <button v-if="!pickerMediaType || pickerMediaType === 'video'" :aria-pressed="mediaType === 'video'" @click="filterMedia('video')">视频</button>
@@ -527,12 +527,12 @@ defineExpose({ show })
         </template>
         <li v-for="row in rows" :key="identity(row)" class="reference-candidate" :class="{ selected: isSelected(row), 'empty-element': !row.assetVersionIds.length }">
           <div class="reference-candidate-media">
-            <ElTooltip :content="blockedReasons.get(identity(row))" :disabled="!blockedReasons.get(identity(row))" placement="top">
+            <ElTooltip popper-class="studio-hint" :content="blockedReasons.get(identity(row))" :disabled="!blockedReasons.get(identity(row))" placement="top">
             <span class="reference-choice" :tabindex="blockedReasons.get(identity(row)) ? 0 : undefined" :aria-label="blockedReasons.get(identity(row)) || undefined">
             <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || Boolean(blockedReasons.get(identity(row)))" @click="toggleCandidate(row)">
               <span v-if="row.allowedMediaRoles.includes('reference_audio')" class="reference-audio-label">
                 <IconMusic :size="22" aria-hidden="true" />
-                <span class="reference-audio-name" :title="row.displayName">{{ row.displayName }}</span>
+                <span class="reference-audio-name" :data-studio-hint="blockedReasons.get(identity(row)) ? undefined : row.displayName">{{ row.displayName }}</span>
               </span>
               <ReferenceThumbnail v-else-if="row.primaryAssetVersionId || row.assetVersionIds[0]" :version-id="row.primaryAssetVersionId || row.assetVersionIds[0]!" :alt="row.displayName" :allow-original="row.allowedMediaRoles.includes('reference_image') && Number(row.byteSize || 0) > 0 && Number(row.byteSize) <= 20 * 1024 * 1024" fill passive />
               <span v-if="!row.assetVersionIds.length" class="reference-no-image">暂无元素素材</span>
@@ -543,18 +543,18 @@ defineExpose({ show })
             </span>
             </ElTooltip>
             <div v-if="row.assetVersionIds.length" class="reference-candidate-tools">
-              <button type="button" :aria-label="`预览 ${row.displayName}`" title="预览" @click="preview.show(row)"><IconMaximize :size="16" /></button>
-              <button v-if="row.kind === 'asset' && row.allowedMediaRoles.includes('reference_image')" type="button" :aria-label="`裁剪 ${row.displayName}`" title="裁剪后新增素材" :disabled="disabled" @click="showCrop(row)"><IconCrop :size="16" /></button>
+              <button type="button" :aria-label="`预览 ${row.displayName}`" data-studio-hint="预览" @click="preview.show(row)"><IconMaximize :size="16" /></button>
+              <button v-if="row.kind === 'asset' && row.allowedMediaRoles.includes('reference_image')" type="button" :aria-label="`裁剪 ${row.displayName}`" data-studio-hint="裁剪后新增素材" :disabled="disabled" @click="showCrop(row)"><IconCrop :size="16" /></button>
               <button v-if="portraitShortcut(row)" type="button" class="portrait-toggle"
                 :aria-label="`虚拟人物 ${row.displayName}`" :aria-pressed="!!row.isFictionalPerson"
-                :title="row.isFictionalPerson ? '取消虚拟人物标记' : '标记为虚拟人物（仅限虚构角色，真人实拍请勿标记）'"
+                :data-studio-hint="row.isFictionalPerson ? '取消虚拟人物标记' : '标记为虚拟人物（仅限虚构角色，真人实拍请勿标记）'"
                 :disabled="disabled || !row.allowedActions?.includes('asset:edit') || portraitSetting.pending.has(row.id)"
                 @click="applyPortrait(row, !row.isFictionalPerson)"><IconUser :size="16" /></button>
               <ElPopover v-else-if="row.kind === 'element' || (!elementMedia && model && options(row).length > 1)" trigger="click" placement="right" :width="260" :show-arrow="false">
-                <template #reference><button type="button" :aria-label="`引用设置 ${row.displayName}`" title="选择引用用途"><IconAdjustments :size="16" /></button></template>
+                <template #reference><button type="button" :aria-label="`引用设置 ${row.displayName}`" data-studio-hint="选择引用用途"><IconAdjustments :size="16" /></button></template>
                 <div class="reference-purpose">
-                <strong class="reference-purpose-title" :title="row.displayName">{{ row.displayName }}</strong>
-                <span v-if="row.kind === 'element'" class="reference-candidate-alias" :title="row.alias || ''">@{{ row.alias }}</span>
+                <strong class="reference-purpose-title" :data-studio-hint="row.displayName">{{ row.displayName }}</strong>
+                <span v-if="row.kind === 'element'" class="reference-candidate-alias" :data-studio-hint="row.alias || ''">@{{ row.alias }}</span>
                 <fieldset>
                   <legend>引用用途</legend>
                   <label v-for="role in options(row)" :key="role">
@@ -563,17 +563,17 @@ defineExpose({ show })
                   </label>
                 </fieldset>
                 <div v-if="row.kind === 'element' && ['reference_image', 'reference_person'].includes(selectedRole(row) || compatibleReferenceRoles(row, model)[0] || '')" class="reference-media-options">
-                  <ElTooltip v-for="id in row.assetVersionIds" :key="id" :content="elementMediaIssue(row, id)" :disabled="!elementMediaIssue(row, id)">
+                  <ElTooltip popper-class="studio-hint" v-for="id in row.assetVersionIds" :key="id" :content="elementMediaIssue(row, id)" :disabled="!elementMediaIssue(row, id)">
                     <label :tabindex="elementMediaIssue(row, id) ? 0 : undefined"><input type="checkbox" :checked="selectedMedia(row).includes(id)" :disabled="disabled || Boolean(elementMediaIssue(row, id))" :aria-label="`选择素材版本 ${id}`" @change="toggleMedia(row, id, ($event.target as HTMLInputElement).checked)" /><ReferenceThumbnail :version-id="id" /><span>{{ id === row.primaryAssetVersionId ? '主图' : '附图' }}</span></label>
                   </ElTooltip>
                 </div>
                 <Button :disabled="disabled || !options(row).length" @click="add(row)">加入引用</Button>
                 </div>
               </ElPopover>
-              <button v-if="row.kind === 'asset' && row.allowedActions?.includes('asset:remove')" type="button" :aria-label="`删除素材 ${row.displayName}`" title="将原素材移入回收站" :disabled="disabled || deletion.checking.value || deletion.actions.actionsLocked.value" @click="deletion.remove(row)"><IconTrash :size="16" /></button>
+              <button v-if="row.kind === 'asset' && row.allowedActions?.includes('asset:remove')" type="button" :aria-label="`删除素材 ${row.displayName}`" data-studio-hint="将原素材移入回收站" :disabled="disabled || deletion.checking.value || deletion.actions.actionsLocked.value" @click="deletion.remove(row)"><IconTrash :size="16" /></button>
             </div>
           </div>
-          <ElTooltip v-if="row.kind === 'element'" placement="top" trigger="focus">
+          <ElTooltip popper-class="studio-hint" v-if="row.kind === 'element'" placement="top" trigger="focus">
             <template #content>
               <div class="reference-element-details">
                 <span>{{ categories.find(item => item.value === row.category)?.label || '元素' }} · {{ row.displayName }}</span>
