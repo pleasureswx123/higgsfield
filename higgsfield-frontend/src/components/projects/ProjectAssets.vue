@@ -142,10 +142,8 @@ function stageLabel(origin?: VideoOrigin | null) {
   return label && [label, origin?.resolution === '4k' ? '4K' : origin?.resolution].filter(Boolean).join(' · ')
 }
 const progressJob = ref<string>()
-const playVersion = ref<string>()
-async function openVersion(id: string, play = false) {
+async function openVersion(id: string) {
   if (comments.value && !(await comments.value.confirmLeave())) return
-  playVersion.value = play ? id : undefined
   await locationRouter.push({ query: { ...locationRoute.query, asset: undefined, assetVersion: id } })
 }
 async function openProgress(id: string) {
@@ -700,11 +698,12 @@ defineExpose({ includeDescendants })
       />
       <video
         v-if="mediaUrl && selected?.mediaType === 'video'"
-        ref="previewPlayer" :autoplay="playVersion === selected?.currentVersionId && !!playVersion" :key="mediaUrl"
+        ref="previewPlayer" :key="mediaUrl"
         @timeupdate="syncPlayback" @loadedmetadata="syncPlayback" @play="syncPlayback" @pause="syncPlayback" @ended="syncPlayback"
         class="asset-media"
         :src="mediaUrl"
-        preload="metadata"
+        autoplay
+        playsinline
       />
       <audio v-if="mediaUrl && selected?.mediaType === 'audio'" :src="mediaUrl" controls preload="metadata" aria-label="素材音频试听" />
       <AssetPdfPreview v-if="pdfBlob" :source="pdfBlob" />
@@ -734,7 +733,7 @@ defineExpose({ includeDescendants })
           </div>
           <section v-show="previewTab === 'info'" id="asset-preview-info" class="asset-preview-info" role="tabpanel" aria-labelledby="asset-preview-info-tab">
             <SampleFinalControls v-if="selected?.generation?.sample" :key="selected.currentVersionId" :sample="selected.generation.sample"
-              :can-generate="!!canGenerate && selected.generation.sample.canGenerate" @play="openVersion($event, true)" @accepted="openProgress" />
+              :can-generate="!!canGenerate && selected.generation.sample.canGenerate" @play="openVersion" @accepted="openProgress" />
             <div v-else-if="stageLabel(selected?.generation)" class="asset-preview-origin">
               <strong class="asset-stage">{{ stageLabel(selected?.generation) }}</strong>
               <Button v-if="selected?.generation?.sourceSampleVersionId" variant="ghost" @click="openVersion(selected.generation.sourceSampleVersionId)">查看来源样片</Button>
