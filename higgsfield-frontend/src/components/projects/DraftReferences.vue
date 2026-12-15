@@ -37,6 +37,7 @@ const props = defineProps<{
   requiredMediaType?: 'image' | 'video' | 'audio'
   selectedVersionIds?: string[]
   appendTo?: HTMLElement
+  fixedAnchor?: boolean
   linkPrompt?: boolean
   projectId: string
   folderId?: string | null
@@ -325,7 +326,15 @@ function move(index: number, offset: number) {
 const anchor = shallowRef<HTMLElement>()
 const popover = shallowRef<InstanceType<typeof ElPopover>>()
 const availableHeight = ref<number>()
-watch([anchor, open], ([target, visible], _, onCleanup) => {
+// 吸底创作栏相对视口定位，避免浮层先跟随页面滚动、再由 Popper 校正位置。
+const pickerOptions = computed(() => ({
+  strategy: props.fixedAnchor ? 'fixed' as const : 'absolute' as const,
+  modifiers: [
+    { name: 'flip', options: { fallbackPlacements: ['bottom-start', 'top-end'] } },
+    { name: 'eventListeners', options: { scroll: !props.fixedAnchor } },
+  ],
+}))
+watch([anchor, open, () => props.fixedAnchor], ([target, visible, fixed], _, onCleanup) => {
   if (!target || !visible) return
   const update = () => {
     const rect = target.getBoundingClientRect()
@@ -340,7 +349,7 @@ watch([anchor, open], ([target, visible], _, onCleanup) => {
   const onScroll = (event: Event) => {
     if (event.target instanceof Node && event.target.contains(target)) update()
   }
-  window.addEventListener('scroll', onScroll, true)
+  if (!fixed) window.addEventListener('scroll', onScroll, true)
   onCleanup(() => {
     observer.disconnect()
     window.removeEventListener('resize', update)
@@ -412,7 +421,7 @@ const categories = [
   { value: 'prop', label: '道具', icon: IconBox },
   { value: 'other', label: '其他', icon: IconBox },
 ] as const
-defineExpose({ show })
+defineExpose({ show, close })
 </script>
 
 <template>
@@ -476,7 +485,7 @@ defineExpose({ show })
       </li>
     </ul>
     </template>
-    <ElPopover ref="popover" :visible="open" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="{ modifiers: [{ name: 'flip', options: { fallbackPlacements: ['bottom-start', 'top-end'] } }] }">
+    <ElPopover ref="popover" :visible="open" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="pickerOptions">
       <section class="reference-picker-panel" :style="{ maxHeight: availableHeight === undefined ? undefined : availableHeight + 'px' }" role="dialog" :aria-label="frameRole ? '选择' + pickerRoleLabel : '选择参考素材'" @keydown.esc.stop="close">
       <header class="reference-picker-tabs">
         <strong v-if="frameRole">选择{{ pickerRoleLabel }}</strong>

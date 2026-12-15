@@ -10,7 +10,7 @@ import { generationRequestPreview } from '@/utils/generationRequestPreview'
 import GenerationFeedbackCard from './GenerationFeedbackCard.vue'
 import StudioPagination from '@/components/ui/StudioPagination.vue'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { IconX, IconHistory, IconCode } from '@tabler/icons-vue'
+import { IconX, IconHistory, IconCode, IconChevronDown, IconSparkles } from '@tabler/icons-vue'
 import { ElForm, ElFormItem, ElMessage } from 'element-plus'
 
 import { supportsAssetReference, supportsImageEdit, supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
@@ -20,7 +20,8 @@ import { selectCandidate, seedanceDurationIssue } from '@/utils/draftReferences'
 import EstimateDetails from '../creation/EstimateDetails.vue'
 import CreationComposer from '@/components/creation/CreationComposer.vue'
 import CreationDestination from '@/components/creation/CreationDestination.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useCreationDock } from '@/composables/useCreationDock'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import Button from '@/components/ui/Button.vue'
 import { useElementUse } from '@/composables/useElementUse'
@@ -46,10 +47,29 @@ const route = useRoute()
 const router = useRouter()
 const destinationBlock = ref('正在检查保存位置')
 const generationLocationBlock = computed(() => props.currentFolder ? '' : destinationBlock.value)
-const draftsOpen = ref(false)
-const requestPreviewOpen = ref(false)
 const referencePicker = ref<InstanceType<typeof DraftReferences>>()
-const pickerOpen = ref(false)
+const activePanel = ref<'picker' | 'drafts' | 'request'>()
+const draftsOpen = computed(() => activePanel.value === 'drafts')
+const requestPreviewOpen = computed(() => activePanel.value === 'request')
+function syncPicker(open: boolean) {
+  if (open) activePanel.value = 'picker'
+  else if (activePanel.value === 'picker') activePanel.value = undefined
+}
+function togglePanel(panel?: 'drafts' | 'request') {
+  if (activePanel.value === 'picker') referencePicker.value?.close()
+  activePanel.value = activePanel.value === panel ? undefined : panel
+}
+const dockControls = ref<HTMLElement>()
+const { dockFrame, compact, reservedHeight, expand, collapse } = useCreationDock(
+  () => !!props.dock, () => props.currentFolder, () => !!activePanel.value,
+)
+async function toggleDock() {
+  togglePanel()
+  if (compact.value) expand()
+  else collapse()
+  await nextTick()
+  dockControls.value?.querySelector('button')?.focus({ preventScroll: true })
+}
 const promptField = ref<InstanceType<typeof ElFormItem>>()
 const promptEditor = ref<InstanceType<typeof ComposerPrompt>>()
 const {
@@ -99,7 +119,7 @@ const {
   return route.params.id === props.projectId && typeof folder === 'string' && /^[1-9]\d*$/.test(folder)
     ? folder
     : null
-}, { prompt: props.initialPrompt, kind: props.initialKind, autoSave: true, pauseAutoSave: () => pickerOpen.value })
+}, { prompt: props.initialPrompt, kind: props.initialKind, autoSave: true, pauseAutoSave: () => activePanel.value === 'picker' })
 // 文件夹页以当前目录为准；草稿载入完成后再更新归属，让自动保存记录这次变化。
 watch([() => props.currentFolder, folderId, opening, draftLocked], () => {
   if (props.currentFolder && !opening.value && !draftLocked.value) folderId.value = props.currentFolder
@@ -275,7 +295,7 @@ watch(
 async function restoreDraft(id: string) {
   await openDraft(id)
   if (draft.value?.id !== id || opening.value || error.value) return
-  draftsOpen.value = false
+  if (draftsOpen.value) activePanel.value = undefined
   await router.replace({ query: { ...route.query, draft: id } })
 }
 const promptSession = ref(0)
@@ -289,7 +309,7 @@ async function startCreation() {
     resetMethod()
     resetImageMethod()
     promptSession.value++
-    draftsOpen.value = false
+    if (draftsOpen.value) activePanel.value = undefined
     if (route.query.draft) await router.replace({ query: { ...route.query, draft: undefined } })
     promptEditor.value?.focus()
   } finally {
@@ -389,6 +409,7 @@ const elementUse = useElementUse(
 )
 const useAsset: UsePreviewAsset = (asset, targetKind, action, fallback) => {
   if (draftLocked.value || opening.value || generation.locked.value) throw new Error('创作栏正忙，请稍后再试。')
+  expand()
   const previousVersion = selected.value?.versionId
   changeKind(targetKind)
   if (kind.value !== targetKind) throw new Error('暂时无法切换创作方式，请稍后再试。')
@@ -483,14 +504,16 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 </script>
 
 <template>
-  <section class="creation-panel" :class="{ 'creation-dock': dock, 'creation-landing': landing, 'creation-folder-landing': emptyFolder }">
+  <section class="creation-panel" :class="{ 'creation-dock': dock, 'is-folded': compact, 'creation-landing': landing, 'creation-folder-landing': emptyFolder }">
     <header v-if="landing" class="creation-welcome">
       <span class="creation-eyebrow">创作空间</span>
       <h1>{{ emptyFolder ? '在这里开始新的创作' : '让灵感成为画面' }}</h1>
       <p>描述你的想法，添加参考素材，开始创作图片或视频。</p>
       <div class="creation-guides"><span>输入描述</span><span>添加素材或 @ 元素</span><span>生成并保存到项目</span></div>
     </header>
-    <div v-if="!currentFolder" class="creation-save-location"><CreationDestination v-model="folderId" :project-id="projectId" :can-create="canCreateFolder" @generation-block="destinationBlock = $event" @created="emit('foldersChanged')" :disabled="draftLocked || opening || generation.locked.value || generation.generating.value" /></div>
+    <div ref="dockFrame" class="dock-frame" :style="compact && reservedHeight ? { minHeight: reservedHeight + 'px' } : undefined">
+    <div class="dock-body">
+    <div v-if="!currentFolder" class="creation-save-location dock-extra" :inert="compact"><CreationDestination v-model="folderId" :project-id="projectId" :can-create="canCreateFolder" @generation-block="destinationBlock = $event" @created="emit('foldersChanged')" :disabled="draftLocked || opening || generation.locked.value || generation.generating.value" /></div>
     <Dialog :open="Boolean(generation.quote.value?.unresolvedJobId)" @update:open="value => { if (!value) generation.invalidate() }">
       <DialogContent class="studio-dialog">
         <DialogHeader>
@@ -516,12 +539,21 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <GenerationFeedbackCard v-if="latestSubmitted || progress.awaitingAccepted.value"
+    <GenerationFeedbackCard v-if="latestSubmitted || progress.awaitingAccepted.value" class="dock-extra" :inert="compact"
       :row="latestSubmitted" :awaiting="progress.awaitingAccepted.value" :error="progress.error.value" :loading="progress.loading.value"
       @refresh="progress.reload()" @detail="taskId = $event" />
     <div class="creation-composer-area">
+    <div v-if="dock" ref="dockControls" class="dock-controls">
+      <Button v-if="!compact" type="button" variant="ghost" class="dock-collapse" aria-label="收起创作栏"
+        data-studio-hint="收起创作栏" aria-expanded="true" @click="toggleDock"><IconChevronDown :size="17" /></Button>
+      <Button v-else type="button" variant="ghost" class="dock-summary" aria-label="展开创作栏"
+        aria-expanded="false" @click="toggleDock">
+        <span class="dock-text">{{ prompt.trim() || (kind === 'video' ? '描述你想创作的视频…' : '描述你想创作的画面…') }}</span>
+        <span class="dock-spark"><IconSparkles :size="16" /></span>
+      </Button>
+    </div>
     <section v-if="requestPreviewOpen" class="creation-expanded request-preview" aria-label="生成请求预览">
-      <header><strong>生成请求预览</strong><button type="button" class="creation-history-toggle" aria-label="关闭请求预览" @click="requestPreviewOpen = false"><IconX :size="16" /></button></header>
+      <header><strong>生成请求预览</strong><button type="button" class="creation-history-toggle" aria-label="关闭请求预览" @click="activePanel = undefined"><IconX :size="16" /></button></header>
       <template v-if="requestPreview">
         <small v-if="method === 'edit' && kind === 'video' && !sourceVideo">请选择待编辑的原片。</small>
         <small v-else-if="needsEditInstructions">已指定原片为视频 1，请填写要修改的内容后再生成。</small>
@@ -530,7 +562,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
       </template>
       <p v-else>{{ selected ? '当前模型暂未提供请求预览。' : '请选择模型。' }}</p>
     </section>
-    <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" @submit.prevent>
+    <ElForm ref="formRef" :model="form" :rules="rules" class="composer-validation" :inert="compact" @submit.prevent>
     <ElFormItem ref="promptField" prop="prompt" :show-message="false">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
       :has-reference-video="videos.length > 0" :needs-source-video="Boolean(operation && !sourceVideo)" @source-video="pickSource"
@@ -548,8 +580,8 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
           @apply="value => { promptDocument = value.prompt; references = value.references }" />
       </template>
       <template #history>
-        <button type="button" class="creation-history-toggle" data-studio-hint="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="draftsOpen = !draftsOpen; requestPreviewOpen = false"><IconHistory :size="16" /></button>
-        <button type="button" class="creation-history-toggle" data-studio-hint="生成请求预览" aria-label="生成请求预览" :aria-expanded="requestPreviewOpen" @click="requestPreviewOpen = !requestPreviewOpen; draftsOpen = false"><IconCode :size="16" /></button>
+        <button type="button" class="creation-history-toggle" data-studio-hint="已保存的创作参数" aria-label="已保存的创作参数" :aria-expanded="draftsOpen" aria-controls="creation-parameter-history" @click="togglePanel('drafts')"><IconHistory :size="16" /></button>
+        <button type="button" class="creation-history-toggle" data-studio-hint="生成请求预览" aria-label="生成请求预览" :aria-expanded="requestPreviewOpen" @click="togglePanel('request')"><IconCode :size="16" /></button>
       </template>
       <template v-if="imageEdit || frames || operation || imageReferences.length || videos.length || audios.length" #images>
         <button v-if="imageEdit && !originalImage && 0 < Math.min(imageRole?.maxCount ?? 0, selected?.referenceRules.maxTotal ?? 0)" type="button" class="frame-picker-button" data-studio-hint="选择要编辑的图片" aria-label="选择要编辑的图片" :disabled="editingLocked || opening || generation.locked.value" @click="referencePicker?.show('asset', $event.currentTarget as HTMLElement, 'reference_image', true)"><span aria-hidden="true">＋</span>原图</button>
@@ -660,7 +692,7 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
         <h2>已保存的{{ kind === 'image' ? '图片' : '视频' }}创作参数</h2>
         <p class="muted">保存提示词、模型、参数和参考素材；选择一条可载入创作栏继续编辑。</p>
       </div>
-      <Button variant="ghost" class="creation-drafts-close" aria-label="关闭创作参数记录" data-studio-hint="关闭" @click="draftsOpen = false"><IconX :size="16" /></Button>
+      <Button variant="ghost" class="creation-drafts-close" aria-label="关闭创作参数记录" data-studio-hint="关闭" @click="activePanel = undefined"><IconX :size="16" /></Button>
     </div>
     <section class="creation-drafts" aria-label="已保存的创作参数列表">
       <p v-if="draftsLoading" :class="{ 'sr-only': drafts.length }" role="status">读取中…</p>
@@ -692,7 +724,9 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
     <p v-if="notice" role="status">{{ notice }}</p>
     </div>
     </div>
-    <DraftReferences :required-media-type="frames || kind === 'image' ? 'image' : undefined" :key="hasMethods ? method : kind" ref="referencePicker" picker-only link-prompt @element-select="(candidate, role) => promptEditor?.insert(candidate, role)" @uploaded="emit('assetsChanged', [body.folderId ?? null])" @picker-open="pickerOpen = $event"
+    </div>
+    </div>
+    <DraftReferences :fixed-anchor="dock" :required-media-type="frames || kind === 'image' ? 'image' : undefined" :key="hasMethods ? method : kind" ref="referencePicker" picker-only link-prompt @element-select="(candidate, role) => promptEditor?.insert(candidate, role)" @uploaded="emit('assetsChanged', [body.folderId ?? null])" @picker-open="syncPicker"
       :choose-source="imageEdit ? chooseOriginalImage : chooseSource" :source-version-id="imageEdit ? originalImage?.assetVersionId : sourceVideo?.assetVersionId" @asset-deleted="removeDeletedAsset" :folder-id="body.folderId ?? null" v-model="references" :project-id="projectId"
       :disabled="draftLocked || opening || generation.locked.value" :protected-keys="protectedReferenceKeys" :model="inputModel" />
 
@@ -725,16 +759,65 @@ const rules = { prompt: [{ max: 50000, message: '提示词不能超过50000字�
 .request-preview small { color:var(--muted-foreground); }
 .request-preview pre { max-height: min(35vh, 26rem); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; padding:10px; border-radius:8px; background:var(--surface-hover); color:var(--foreground); line-height:1.5; }
 .creation-expanded { position:absolute; z-index:20; bottom:100%; inset-inline:0; max-height:55vh; overflow:auto; padding:12px; margin-bottom:8px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); box-shadow:0 -12px 40px #0002; }
-.creation-dock :deep(.creation-composer-bar) {
-  padding:4px;
+.creation-dock :deep(.creation-composer-bar) { padding:5px; }
+.creation-dock :deep(.composer-main-panel > .composer-tool-strip) { padding-right:36px; }
+/* 编辑区保持原宽度，外框从底部中心收放，避免长提示词在动画中反复换行。 */
+.creation-dock .dock-frame {
+  --dock-motion: 310ms cubic-bezier(.22,.72,.22,1);
+  --folded-height:48px;
+  display:grid;
+  align-content:end;
+  grid-template-rows:minmax(var(--folded-height),1fr);
+  transition:grid-template-rows var(--dock-motion);
+}
+.creation-dock .dock-body { min-width:0; min-height:0; display:flex; flex-direction:column; justify-content:flex-end; }
+.creation-dock .dock-body > * { flex-shrink:0; }
+.creation-dock.is-folded { pointer-events:none; }
+.is-folded .dock-frame { grid-template-rows:minmax(var(--folded-height),0fr); }
+.dock-controls {
+  position:absolute;
+  inset:auto 0 0;
+  margin-inline:auto;
+  width:100%;
+  height:100%;
+  pointer-events:none;
   background:var(--surface);
   border:1px solid var(--border);
   border-radius:24px;
   box-shadow:0 2px 5px rgb(0 0 0 / 9%), 0 6px 18px rgb(0 0 0 / 13%);
+  transition:width var(--dock-motion), height var(--dock-motion), border-radius var(--dock-motion);
 }
-:root.dark .creation-dock :deep(.creation-composer-bar) {
+:root.dark .dock-controls {
   border-top-color:color-mix(in srgb, var(--border), white 14%);
   box-shadow:0 2px 5px rgb(0 0 0 / 24%), 0 6px 18px rgb(0 0 0 / 34%);
+}
+.is-folded .dock-controls { width:min(100%,500px); height:var(--folded-height); border-radius:15px; }
+.creation-dock .composer-validation { position:relative; }
+.creation-dock :is(.composer-validation,.dock-extra) { transition:opacity 155ms ease 145ms, visibility 0s 145ms; }
+.is-folded :is(.composer-validation,.dock-extra) {
+  opacity:0;
+  visibility:hidden;
+  transition:opacity 105ms ease, visibility 0s 105ms;
+}
+.dock-controls .ui-button { position:absolute; z-index:3; pointer-events:auto; color:var(--foreground); }
+.dock-controls .dock-collapse {
+  top:9px; right:13px; width:28px; height:28px; min-height:0; padding:0;
+  background:var(--surface-raised); border:1px solid var(--border); border-radius:9px;
+  animation:dock-appear 145ms ease 135ms backwards;
+}
+.creation-composer-area:not(:has(.composer-selected-images)) .dock-collapse { top:-12px; right:24px; }
+.creation-dock:not(:has(.composer-selected-images)) .creation-save-location { padding-right:64px; }
+.dock-controls .dock-summary {
+  inset:3px; height:auto; min-height:0; min-width:0; padding:4px 5px 4px 12px; gap:10px;
+  background:var(--surface-raised); border-radius:12px; text-align:left;
+  animation:dock-appear 145ms ease 135ms backwards;
+}
+.dock-text { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted-foreground); font-size:12px; font-weight:500; }
+.dock-spark { display:grid; place-items:center; flex:0 0 30px; height:30px; border-radius:9px; background:var(--primary); color:var(--primary-foreground); }
+@keyframes dock-appear { from { opacity:0; } }
+@media (prefers-reduced-motion:reduce) {
+  .creation-dock :is(.dock-frame,.dock-controls,.composer-validation,.dock-extra) { transition:none; }
+  .dock-controls .ui-button { animation:none; }
 }
 
 .creation-element-target {
