@@ -51,8 +51,10 @@ class OutputReadService:
                 'not_applicable',
             )[int(output.archive_state)],
             'actualMetadata': metadata,
+            'downloadRequests': [entry for rows in (output.actual_metadata.get('downloadAttempts') or {}).values()
+                                 for entry in rows] if 'asset:download' in allowed else [],
             'archiveProgress': {key: value for key, value in (output.actual_metadata.get('archiveDownload') or {}).items()
-                                if key in {'stage', 'bytes', 'totalBytes', 'elapsedSeconds', 'bytesPerSecond',
+                                if key in {'stage', 'errorCode', 'requests', 'bytes', 'totalBytes', 'elapsedSeconds', 'bytesPerSecond',
                                            'networkSeconds', 'writeSeconds', 'verifySeconds'}},
             'destinationIssue': output.actual_metadata.get('destinationIssue'),
             'archivePaused': bool((output.actual_metadata.get('archiveRecovery') or {}).get('paused')),

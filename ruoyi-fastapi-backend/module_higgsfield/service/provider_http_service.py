@@ -180,6 +180,12 @@ class ProviderHttpService:
             raise ValueError('无法访问供应商虚拟人像素材组，请检查凭据的素材库权限')
         return body['data']
 
+    async def group_assets(self, project: str, group_id: int) -> ProviderHttpResult:
+        """仅查询原项目和原组，不创建分组，也不向任务详情暴露整组素材。"""
+        if not native_gateway(self.connection) or project not in {'eva', 'nova'}:
+            raise ValueError('素材组查询需要新版网关和固定项目')
+        return await self._request('GET', f'v1/assets/group/{self.group_id(group_id)}?projectName={project}', None)
+
     async def register_asset(self, url: str, *, project: str, asset_type: str, name: str = '', group_id: int | None = None) -> ProviderHttpResult:
         """注册已上传的素材；不重试注册，也不将临时签名地址写入普通日志。"""
         validate_output_source(url)

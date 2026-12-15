@@ -80,12 +80,21 @@ class GenerationTraceService:
     def call(call, *, include_body=True, replay_urls=None):
         metadata = call.request_metadata or {}
         exchanges = []
-        for row in sorted(metadata.get('exchanges', {}).values(), key=lambda item: item.get('startedAt') or '')[-20:]:
+        for row in sorted(metadata.get('exchanges', {}).values(), key=lambda item: item.get('startedAt') or ''):
             request = row.get('request') or {}
             response = row.get('response')
             upload_issue = (call.response_metadata or {}).get('issue') if call.operation == 'upload' else None
             message = response.get('msg') if isinstance(response, dict) else None
+            body = ProviderExchangeService.redact(request.get('body')) if include_body else None
+            # 浏览器解析 JSON 数字会损失大整数精度；仅在展示层转为十进制文本，cURL 保留原类型。
+            if isinstance(body, dict) and type(body.get('GroupId')) is int:
+                body['GroupId'] = str(body['GroupId'])
+            if include_body and isinstance(response, dict) and type(response.get('GroupId')) is int:
+                response = {**response, 'GroupId': str(response['GroupId'])}
             exchanges.append({
+                'method': request.get('method') if include_body else None,
+                'headers': ProviderExchangeService.redact(request.get('headers')) if include_body else None,
+                'endpoint': request.get('url') if include_body else None,
                 'uploadIssue': upload_issue,
                 'uploadReason': message[:300] if include_body and upload_issue == 'UPLOAD_REJECTED' and isinstance(message, str) else None,
                 'uploadEndpoint': request.get('url') if include_body and call.operation == 'upload' else None,
@@ -95,9 +104,11 @@ class GenerationTraceService:
                 'responseBodyAt': row.get('responseBodyAt'), 'timingsMs': row.get('timingsMs', {}),
                 'requestBodyBytes': row.get('requestBodyBytes'),
                 'requestBodySha256': row.get('requestBodySha256'),
-                'curl': ProviderExchangeService.apifox_curl(request, (replay_urls or {}).get(row.get('id'))) if include_body else None,
+                'curl': ProviderExchangeService.apifox_curl(
+                    request, (replay_urls or {}).get(row.get('id')), upload=metadata if call.operation == 'upload' else None
+                ) if include_body else None,
                 'httpStatus': row.get('httpStatus'), 'transport': row.get('transport'),
-                'request': ProviderExchangeService.redact(request.get('body')) if include_body else None,
+                'request': body,
                 'response': ProviderExchangeService.redact(row.get('response')) if include_body else None,
                 'issue': ProviderExchangeService.redact(row.get('issue')),
                 'diagnostic': {key: (row.get('diagnostic') or {}).get(key)
@@ -108,7 +119,13 @@ class GenerationTraceService:
                                             'httpxVersion', 'httpVersion', 'responseHeaders', 'outboundLocalAddress',
                                            'newConnectionObserved', 'peerIp', 'peerPort')},
             })
+        facts = getattr(call, 'response_metadata', None) or {}
         return {'id': str(call.call_id), 'operation': call.operation,
+                'groupAction': metadata.get('groupAction'), 'outcome': facts.get('outcome'),
+                'expiresAt': facts.get('expiresAt'), 'issue': facts.get('issue'),
+                'assetStatus': facts.get('assetStatus'), 'urlExpired': facts.get('urlExpired', False),
+                'file': {key: metadata.get(key) for key in ('byteSize', 'mimeType', 'sha256')}
+                        if include_body and call.operation == 'upload' else None,
                 'httpStatus': call.http_status, 'acceptance': call.acceptance,
                 'startedAt': call.started_time, 'finishedAt': call.finished_time,
                 'exchanges': exchanges}
@@ -172,8 +189,24 @@ class GenerationTraceService:
                 timeline.append(item)
         media = (job.input_snapshot or {}).get('compiled', {}).get('media', [])
         reused = await GenerationTraceDao.reused_ordinals(db, job.job_id) if media else set()
+        prepared, uploads_by_id = await GenerationTraceDao.preparation(db, job, media, calls) if media else ([], {})
+        all_calls = sorted([*prepared, *calls], key=lambda item: item.call_id)
         replay_urls = {}
-        for call in calls if include_media_urls and include_body and media else ():
+        for call in all_calls if include_media_urls and include_body and media else ():
+            if call.operation == 'register':
+                upload = uploads_by_id.get(str(call.request_metadata.get('providerUploadId')))
+                if not upload or str(upload.asset_version_id) != str(call.request_metadata.get('assetVersionId')):
+                    continue
+                try:
+                    url = ProviderUploadCryptoService().decrypt(upload.url_ciphertext, upload.provider_upload_id,
+                                                               upload.credential_version_id)
+                except (ServiceWarning, TypeError):
+                    continue
+                for row in call.request_metadata.get('exchanges', {}).values():
+                    digest = (row.get('mediaUrlHashes') or {}).get('0')
+                    if row.get('id') and (not digest or sha256(url.encode()).hexdigest() == digest):
+                        replay_urls[row['id']] = {0: url}
+                continue
             if call.operation not in ('image', 'video_submit'):
                 continue
             for row in (call.request_metadata or {}).get('exchanges', {}).values():
@@ -199,7 +232,19 @@ class GenerationTraceService:
                             resolved[index] = url
                             break
                 replay_urls[row['id']] = resolved
-        return {**cls.transfer_summary(media, reused, calls, include_versions=include_body),
+        projected = []
+        for call in all_calls:
+            record = cls.call(call, include_body=include_body, replay_urls=replay_urls)
+            meta = call.request_metadata or {}
+            record['preparation'] = call.job_id is None
+            record['beforeSubmit'] = bool(call.started_time and call.started_time < job.create_time)
+            record['ordinals'] = [item.get('ordinal', i) for i, item in enumerate(media)
+                                  if item.get('assetVersionId') and str(item['assetVersionId']) == str(meta.get('assetVersionId'))]
+            projected.append(record)
+        summary = cls.transfer_summary(media, reused, calls, include_versions=include_body)
+        for ref, source in zip(summary['references'], media, strict=True):
+            ref['portrait'] = source.get('mediaRole') == 'reference_person' or source.get('virtualPortrait') is True
+        return {**summary,
                 'pollSummary': await GenerationTraceDao.poll_summary(db, job.job_id), 'attemptCount': job.attempt_count,
                 'events': timeline,
-                'calls': [cls.call(call, include_body=include_body, replay_urls=replay_urls) for call in calls]}
+                'calls': projected}

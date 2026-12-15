@@ -74,11 +74,11 @@ class MediaExpiryTests(unittest.IsolatedAsyncioTestCase):
                              preparation_project_id=int(self.project_id), actor_id=actor)
                 async def group(_site):
                     await barrier.wait()
-                    return 'group-shared'
+                    return 7
                 transport = SimpleNamespace(virtual_asset_group=group, register_asset=register,
                                             get_asset=AsyncMock(return_value=response))
                 await ReferencePreparationService.register_portrait(db, owner, transport, self.upload_crypto,
-                    upload, {'assetVersionId': str(self.asset_version_id)}, 'nova')
+                    upload, {'assetVersionId': str(self.asset_version_id), 'mediaType': 'image'}, 'nova')
                 await db.commit()
 
         await asyncio.wait_for(asyncio.gather(prepare(1), prepare(2)), timeout=15)

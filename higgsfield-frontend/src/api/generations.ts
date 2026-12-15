@@ -115,7 +115,8 @@ export interface GenerationOutput {
     format?: string
     revisedPrompt?: string
   }
-  archiveProgress?: { stage?: 'downloading' | 'verifying' | 'complete' | 'failed'; bytes?: number; totalBytes?: number | null; elapsedSeconds?: number
+  downloadRequests?: { startedAt: string; range?: string; conditional: boolean; httpStatus?: number; error?: string }[]
+  archiveProgress?: { errorCode?: string; requests?: number; stage?: 'downloading' | 'verifying' | 'complete' | 'failed'; bytes?: number; totalBytes?: number | null; elapsedSeconds?: number
     bytesPerSecond?: number; networkSeconds?: number; writeSeconds?: number; verifySeconds?: number
   }
   archiveState:
@@ -159,17 +160,22 @@ export interface GenerationSnapshot extends GenerationSummary {
   sampleFinals?: SampleFinalSource['sampleFinals']
   execution?: {
     pollSummary?: { firstQueryAt?: string | null; resultAt?: string | null; resultWaitMs?: number | null; count: number; finishedCount: number; requestMs: number | null }
-    references?: { assetVersionId?: string; ordinal: number; mediaType: string; transfers: {
+    references?: { portrait?: boolean; assetVersionId?: string; ordinal: number; mediaType: string; transfers: {
       mode: 'upload' | 'inline' | 'reuse'; bytes: number | null; durationMs: number | null
     }[] }[]
     supplierWaits?: { operation: string; sent: boolean; finished: boolean; videoResultMs?: number | null; headersMs: number | null; bodyMs: number | null; elapsedMs: number | null }[]
     attemptCount: number
     events: { id: string; time: string; label: string; code?: string; outputId?: string; archiveState?: string; sincePreviousMs?: number | null }[]
     calls: {
+      preparation?: boolean; beforeSubmit?: boolean; ordinals?: number[]
+      assetStatus?: string; urlExpired?: boolean
+      groupAction?: 'resolve' | 'reconcile'; outcome?: string; expiresAt?: string; issue?: string
+      file?: { byteSize?: string; mimeType?: string; sha256?: string }
       id: string; operation: string; httpStatus: number | null; acceptance: string
       startedAt: string | null; finishedAt: string | null
       exchanges: {
         startedAt: string | null; finishedAt: string | null; httpStatus: number | null
+        method?: string; endpoint?: string; headers?: Record<string,string>
         uploadIssue?: string | null; uploadReason?: string | null; uploadEndpoint?: string | null; gatewaySessionId?: string | null
         requestSentAt?: string | null; responseHeadersAt?: string | null; responseBodyAt?: string | null
         timingsMs?: Record<string, number>

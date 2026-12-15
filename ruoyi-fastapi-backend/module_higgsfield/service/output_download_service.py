@@ -7,6 +7,7 @@ import os
 import re
 import socket
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from uuid import uuid4
 from time import perf_counter
@@ -90,6 +91,7 @@ class OutputDownloadService:
         sample_time, sample_bytes = started, 0
         metrics = {'writeSeconds': 0.0, 'slowSwitches': 0, 'requests': 0, 'resumeCount': 0, 'receivedBytes': 0, 'connections': 1,
                    'dnsSeconds': None, 'firstByteSeconds': None}
+        metrics['requestLog'] = []
         async def report(size, total, stage='downloading', force=False):
             nonlocal last_report, sample_time, sample_bytes
             now = perf_counter()
@@ -122,9 +124,16 @@ class OutputDownloadService:
                             extensions={'sni_hostname': tls_name,
                                         'timeout': {'connect': 10, 'read': read_timeout, 'write': 30, 'pool': 10}})
                         metrics['requests'] += 1
+                        entry = {'startedAt': datetime.now(timezone.utc).isoformat(),
+                                 'range': request.headers.get('range'), 'conditional': 'if-range' in request.headers}
+                        metrics['requestLog'].append(entry)
                         try:
                             response = await transport.handle_async_request(request)
-                        except (httpx.ConnectTimeout, httpx.ConnectError):
+                            entry['httpStatus'] = response.status_code
+                        except httpx.TransportError as exc:
+                            entry['error'] = 'timeout' if isinstance(exc, httpx.TimeoutException) else 'network'
+                            if not isinstance(exc, (httpx.ConnectTimeout, httpx.ConnectError)):
+                                raise
                             preferred = (index + 1) % len(targets)
                             if attempt + 1 == attempts:
                                 raise

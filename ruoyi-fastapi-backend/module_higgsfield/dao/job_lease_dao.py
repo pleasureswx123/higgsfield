@@ -6,6 +6,12 @@ from module_higgsfield.entity.do.outbox_do import HfTaskEvent, HfOutboxEvent
 
 class JobLeaseDao:
     @staticmethod
+    async def preparation_start(db, job_id):
+        return await db.scalar(select(HfTaskEvent.occurred_time).where(
+            HfTaskEvent.job_id == job_id, HfTaskEvent.payload['stage'].astext == 'references_preparing',
+        ).order_by(HfTaskEvent.sequence).limit(1))
+
+    @staticmethod
     async def has_execution_capacity(db, row, now):
         """正式生成和管理员测试共享凭据容量。"""
         from module_higgsfield.dao.production_capacity_dao import ProductionCapacityDao

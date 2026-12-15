@@ -73,7 +73,7 @@ class ProviderExchangeService:
         return command
 
     @classmethod
-    def apifox_curl(cls, request, media_urls=None):
+    def apifox_curl(cls, request, media_urls=None, *, upload=None):
         """按保存的交换记录生成导入命令，用 Apifox 变量标明需要补齐的值。"""
         if not request.get('method') or not request.get('url') or not isinstance(request.get('headers'), dict):
             return None
@@ -83,7 +83,12 @@ class ProviderExchangeService:
             headers['Authorization'] = 'Bearer {{API_KEY}}'
         if headers.get('Content-Type', '').startswith('multipart/'):
             headers.pop('Content-Type')
-            return cls.curl({**request, 'headers': headers, 'body': None}) + " --form 'file=@/path/to/file'"
+            field = 'file=@/path/to/file'
+            if upload and re.fullmatch(r'(image|video|audio)/[a-z0-9.+-]+', upload.get('mimeType') or ''):
+                field += ';type=' + upload['mimeType']
+                if str(upload.get('fileId')).isdecimal():
+                    field += ';filename=reference-' + str(upload['fileId'])
+            return cls.curl({**request, 'headers': headers, 'body': None}) + ' --form ' + shlex.quote(field)
         body = cls.redact(request.get('body'), parse_embedded=False)
         for index, (container, key) in enumerate(cls.media_slots(body)):
             if container[key] == '[媒体或外部地址已脱敏]' and index in (media_urls or {}):
@@ -97,6 +102,9 @@ class ProviderExchangeService:
     def media_slots(body):
         """按适配器发送顺序定位媒体字段，保留素材 ID 和内嵌媒体的序号。"""
         if not isinstance(body, dict):
+            return
+        if 'URL' in body and 'AssetType' in body and 'ProjectName' in body:
+            yield body, 'URL'
             return
         images = body.get('images')
         if isinstance(images, list):
@@ -272,6 +280,11 @@ class ProviderExchangeService:
             'diagnostic': {**(result.diagnostic or {}), **network},
             'response': cls.redact(result.body if result.body is not None else result.diagnostic_body, secret),
         }
+        # 分组查询可能包含其他项目素材，只保留本次查询的业务码与条数。
+        if path.startswith(('v1/assets/group/', 'v1/asset-groups/')) and isinstance(result.body, dict):
+            data = result.body.get('data')
+            evidence['response'] = {'code': result.body.get('code'),
+                                    'count': len(data) if isinstance(data, list) else None}
         try:
             await writer(identity, evidence)
         except Exception as exc:

@@ -145,7 +145,8 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
         <p v-if="loading" role="status" :class="detail ? 'sr-only' : 'muted'">正在读取任务详情…</p>
         <p v-if="error" role="alert" class="project-error">{{ error }}</p>
         <section v-if="detail" class="generation-detail">
-          <p v-if="!failure && taskFeedback && taskFeedback.tone !== 'success'" class="record-diagnostic" role="status">{{ taskFeedback.description }}</p>
+          <p v-if="detail.diagnostic?.phase === 'prepare'" class="record-diagnostic" role="status">{{ detail.diagnostic.message }}</p>
+          <p v-else-if="!failure && taskFeedback && taskFeedback.tone !== 'success'" class="record-diagnostic" role="status">{{ taskFeedback.description }}</p>
           <Button v-if="detail.execution" variant="ghost" @click="showExecution">查看执行过程与调用详情</Button>
           <div class="result-preview">
             <img v-if="mediaUrl && mediaKind === 'image'" :src="mediaUrl" alt="生成结果预览" />
@@ -177,8 +178,8 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           </div>
           <p v-if="submissionIssue(detail)" class="record-diagnostic" role="status">{{ policy?.expectedFree ? '本次提交已被拒绝，按模型规则不收取视频生成费。' : '本次提交已被拒绝，费用以账单核查结果为准。' }}</p>
           <p v-else-if="detail.orchestrationState === 'submission_unknown'" class="record-diagnostic" role="status">供应商是否受理仍待核实，可能已经产生费用。系统不会自动重新生成，请联系管理员核查任务 #{{ detail.id }}。</p>
-          <p v-else-if="detail.diagnostic && !failure" role="status" class="record-diagnostic">{{ detail.diagnostic.message }}</p>
-          <p v-else-if="!failure && summaryStatus === '生成失败'" class="muted">任务已失败，未记录具体原因。</p>
+          <p v-else-if="detail.diagnostic && detail.diagnostic.phase !== 'prepare' && !failure" role="status" class="record-diagnostic">{{ detail.diagnostic.message }}</p>
+          <p v-else-if="!failure && !detail.diagnostic && summaryStatus === '生成失败'" class="muted">任务已失败，未记录具体原因。</p>
           <p v-else-if="summaryStatus === '异常'" class="muted">本次提交结果尚未确认。</p>
           <div v-if="chosenOutput" class="result-actions">
             <Button v-if="chosenOutput.downloadUrl" :disabled="downloadLoading" @click="media(chosenOutput, true)">{{ downloadLoading ? '下载中…' : '下载' }}</Button>
@@ -188,11 +189,11 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           <p v-if="chosenOutput?.destinationIssue" class="muted">生成结果已保留，但未能加入原素材目录。</p>
           <p v-if="chosenOutput?.file?.state === 'unavailable'" class="muted">文件当前不可用</p>
           <GenerationOutputMetadata v-if="chosenOutput" :output="chosenOutput" hide-work-status />
-          <GenerationTimingSummary :detail="detail" :now="feedbackNow" />
-          <details v-if="detail.execution" ref="executionPanel" class="detail-section execution-section">
+          <details v-if="detail.execution" :key="detail.id" ref="executionPanel" class="detail-section execution-section" :open="detail.kind === 'video'">
             <summary>执行过程与调用详情</summary>
-            <GenerationExecution :execution="detail.execution" :outputs="detail.outputs" />
+            <GenerationExecution :detail="detail" :execution="detail.execution" :outputs="detail.outputs" />
           </details>
+          <GenerationTimingSummary :detail="detail" :now="feedbackNow" />
           <details v-if="detail.kind !== 'chat'" class="detail-section" @toggle="event => { if ((event.target as HTMLDetailsElement).open && !input && !inputLoading) readInput() }">
             <summary>提示词与参数</summary>
             <p v-if="inputLoading" role="status">正在读取…</p>

@@ -115,7 +115,7 @@ class ProviderUploadService:
                     if registration.get('state') != 'invalid':
                         if ordinal is not None:
                             job.event_sequence += 1
-                            await JobEventDao.state(db, job, now, lease.worker, reused_ordinal=ordinal)
+                            await JobEventDao.state(db, job, now, lease.worker, reused_ordinal=ordinal, upload_id=registered.provider_upload_id)
                         await db.commit()
                         return UploadPreparation(registered.provider_upload_id, 'registered')
             reusable = await ProviderUploadDao.reusable(
@@ -133,7 +133,7 @@ class ProviderUploadService:
                 result = UploadPreparation(reusable.provider_upload_id, 'ready', url=SecretStr(url))
                 if ordinal is not None:
                     job.event_sequence += 1
-                    await JobEventDao.state(db, job, now, lease.worker, reused_ordinal=ordinal)
+                    await JobEventDao.state(db, job, now, lease.worker, reused_ordinal=ordinal, upload_id=reusable.provider_upload_id)
                 await db.commit()
                 return result
             native = native_upload(config.base_url, 'v1/assets/upload')
@@ -292,6 +292,11 @@ class ProviderUploadService:
             )
             upload.expires_time = parsed.expires_at
             call.response_metadata = parsed.model_dump(mode='json', by_alias=True, exclude={'source_url'})
+        elif (call.request_metadata.get('nativeUpload') and
+              (result.transport == 'timeout' or result.http_status in {408, 502, 504})):
+            # 上传未取得可用地址，仅允许原文件再传一次；注册与付费提交不走该分支。
+            upload.state = '2'
+            call.response_metadata = {'issue': 'UPLOAD_ADDRESS_UNUSABLE', 'transport': result.transport}
         elif call.request_metadata.get('nativeUpload') and result.transport == 'response' and (
             result.http_status in {400, 401, 403, 404, 413, 415, 422}
             or isinstance(result.body, dict) and type(result.body.get('code')) is int

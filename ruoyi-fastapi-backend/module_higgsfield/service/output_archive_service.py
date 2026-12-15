@@ -21,14 +21,17 @@ class OutputArchiveService:
     async def progress(cls, db, output_id, *, revision, worker, facts):
         """沿用归档版本栅栏；进度不改变输出版本，以免使当前下载租约失效。"""
         JobLeaseService.validate_worker(worker)
-        progress = ArchiveDownloadProgress.model_validate(facts).model_dump(exclude_none=True)
+        progress = ArchiveDownloadProgress.model_validate(facts).model_dump(mode='json', exclude_none=True)
         try:
             job, output = await GeneratedOutputDao.locked(db, output_id)
             now = await JobLeaseDao.now(db)
             if (output is None or job is None or output.revision != revision or output.archive_state != '1'
                     or output.next_retry_time is None or output.next_retry_time <= now):
                 WorkspaceService.conflict('OUTPUT_REVISION_CHANGED', '归档占用已变化，停止写入下载进度')
-            output.actual_metadata = {**output.actual_metadata, 'archiveDownload': progress}
+            logs = dict(output.actual_metadata.get('downloadAttempts') or {})
+            if 'requestLog' in progress:
+                logs[str(revision)] = progress.pop('requestLog')
+            output.actual_metadata = {**output.actual_metadata, 'archiveDownload': progress, 'downloadAttempts': logs}
             output.update_time, output.update_by = now, worker
             job.revision += 1
             job.event_sequence += 1

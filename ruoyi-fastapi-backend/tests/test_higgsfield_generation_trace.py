@@ -6,6 +6,24 @@ from module_higgsfield.service.videoplus_response_service import VideoPlusRespon
 
 
 class GenerationTraceTests(unittest.TestCase):
+    def test_registration_group_precision_and_upload_curl(self):
+        request = dict(method='POST', url='https://example.com/v1/register/assets',
+                       headers={'Authorization': 'secret', 'Content-Type': 'application/json'},
+                       body={'GroupId': 2128716887477284866, 'URL': '[媒体或外部地址已脱敏]',
+                             'ProjectName': 'eva', 'AssetType': 'Video'})
+        call = SimpleNamespace(call_id=3, operation='register', response_metadata={}, http_status=502, acceptance='unknown',
+                               started_time='start', finished_time='end',
+                               request_metadata={'exchanges': {'a': {'request': request, 'id': 'a'}}})
+        row = GenerationTraceService.call(call)['exchanges'][0]
+        self.assertEqual(row['request']['GroupId'], '2128716887477284866')
+        self.assertIn('"GroupId": 2128716887477284866', row['curl'])
+        self.assertNotIn('secret', str(row))
+        request['headers']['Content-Type'] = 'multipart/form-data'
+        call.operation = 'upload'
+        call.request_metadata.update(mimeType='video/mp4', fileId='19')
+        self.assertIn('file=@/path/to/file;type=video/mp4;filename=reference-19',
+                      GenerationTraceService.call(call)['exchanges'][0]['curl'])
+
     def test_native_privacy_rejection_for_new_and_historical_submissions(self):
         for media in ('Image', 'Video'):
             body = {'id': '', 'base_resp': {'status_code': 1033},

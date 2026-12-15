@@ -104,8 +104,17 @@ class GenerationDiagnosticService:
         if job.orchestration_state in {'3', '4'} and job.next_action_time is None:
             return {'code': 'MEDIA_MANUAL_REVIEW_REQUIRED', 'phase': 'poll' if job.upstream_task_id else 'submit',
                     'message': '自动核查已暂停，生成结果尚未确认，供应商名额暂保留。请管理员核查后继续查询或结束追踪并释放名额；不会自动重新生成。'}
-        if job.orchestration_state in {'0', '1'}:
-            return await PreparationDiagnosticService.read(db, job)
+        if job.orchestration_state in {'0', '1'} or (job.orchestration_state == '6' and job.upstream_state == '0'):
+            diagnostic = await PreparationDiagnosticService.read(db, job)
+            if diagnostic or job.orchestration_state != '6':
+                return diagnostic
+            issue = await GenerationReadDao.upload_issue(db, job.job_id)
+            reason = {
+                'UPLOAD_REJECTED': '供应商拒绝了参考素材，请检查文件格式、大小及账号权限后再生成。',
+                'UPLOAD_RESULT_UNKNOWN': '上传结果未确认，已停止自动处理。请联系管理员核查上传接口，尚未提交生成。',
+                'UPLOAD_ADDRESS_UNUSABLE': '重新上传后仍未获得有效链接，已停止重试。请联系管理员检查上传服务。',
+            }.get(issue)
+            return {'code': issue, 'phase': 'prepare', 'message': reason} if reason else None
         if job.upstream_state not in {'4', '6'} and job.orchestration_state != '3':
             return None
         return cls.project(job, await GenerationReadDao.latest_execution_call(db, job.job_id))

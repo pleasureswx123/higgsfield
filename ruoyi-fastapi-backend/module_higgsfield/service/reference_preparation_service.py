@@ -14,6 +14,7 @@ from module_higgsfield.dao.model_catalog_dao import ModelCatalogDao
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.dao.provider_dao import ProviderDao
 from module_higgsfield.dao.provider_upload_dao import ProviderUploadDao
+from module_higgsfield.service.asset_registration_recovery import AssetRegistrationRecovery
 from module_higgsfield.service.credential_crypto_service import CredentialCryptoService
 from module_higgsfield.service.gateway_image_test import IMAGE_PATH, native_gateway, probe_path
 from module_higgsfield.service.generation_route_service import GenerationRouteService
@@ -203,7 +204,8 @@ class ReferencePreparationService:
                 old = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
                 if old:
                     call = await ProviderCallDao.get(db, old.provider_call_id)
-                    if call.response_metadata['assetRegistrations'][site]['state'] != 'invalid':
+                    entry = call.response_metadata['assetRegistrations'][site]
+                    if entry['state'] != 'invalid' or entry.get('refreshUpload'):
                         await db.commit()
                         return
             upload = await ProviderUploadDao.reusable(
@@ -310,8 +312,17 @@ class ReferencePreparationService:
         upload_id = upload.provider_upload_id
         url = crypto.decrypt(upload.url_ciphertext, upload_id, owner['credential_version_id'])
         await db.commit()
-        transport.evidence_writer = None
-        group = await transport.virtual_asset_group(site)
+        group_call = await cls.intent(db, owner, 'asset_get', dict(
+            project=site, providerUploadId=str(upload_id), assetVersionId=item['assetVersionId'], groupAction='resolve'
+        ), await JobLeaseDao.now(db))
+        await db.commit()
+        cls.bind_evidence(db, transport, group_call.call_id)
+        group = None
+        try:
+            group = await transport.virtual_asset_group(site)
+        finally:
+            await AssetRegistrationRecovery.finish_group(
+                db, group_call.call_id, await JobLeaseDao.now(db), 'resolved' if group else 'unknown')
         scope = (upload.asset_version_id, owner['account_id'], owner['credential_version_id'])
         await ProviderUploadDao.lock_scope(db, *scope)
         original = await ProviderCallDao.get(db, upload.provider_call_id)
@@ -326,6 +337,10 @@ class ReferencePreparationService:
         if registry.get(site, {}).get('state') in {'registered', 'registering'}:
             await db.commit()
             return
+        now = await JobLeaseDao.now(db)
+        if AssetRegistrationRecovery.needs_refresh(upload, call, now):
+            await db.commit()
+            return
         registration = await cls.intent(
             db,
             owner,
@@ -333,14 +348,16 @@ class ReferencePreparationService:
             dict(project=site, providerUploadId=str(upload_id), assetVersionId=item['assetVersionId']),
             await JobLeaseDao.now(db),
         )
-        registry[site] = dict(state='registering', callId=str(registration.call_id))
+        asset_type = {'image': 'Image', 'video': 'Video'}[item['mediaType']]
+        pending = AssetRegistrationRecovery.pending(registration.call_id, asset_type, group)
+        registry[site] = pending
         call.response_metadata = {**call.response_metadata, 'assetRegistrations': registry}
         await db.commit()
         cls.bind_evidence(db, transport, registration.call_id)
-        asset_type = {'image': 'Image', 'video': 'Video'}[item['mediaType']]
         response = await transport.register_asset(
-            url, project=site, asset_type=asset_type, name='人物参考视频' if asset_type == 'Video' else '人物参考图', group_id=group
+            url, project=site, asset_type=asset_type, name=pending['name'], group_id=group
         )
+        upload = await ProviderUploadDao.locked(db, upload_id)
         call = await ProviderCallDao.locked(db, upload.provider_call_id)
         registration = await ProviderCallDao.locked(db, registration.call_id)
         registration.state = '2' if response.transport == 'response' else '3'
@@ -350,9 +367,18 @@ class ReferencePreparationService:
         try:
             identity = VideoPlusAssetResponseService.registration(response.http_status or 0, response.body)
         except ValueError:
+            failure = AssetRegistrationRecovery.failure(response.body, response.http_status)
+            registration.response_metadata = {**registration.response_metadata, **failure}
+            if failure.get('urlExpired') and call.response_metadata['assetRegistrations'].get(site) == pending:
+                upload.state = '4'
+                AssetRegistrationRecovery.save(call, site, dict(pending, state='invalid', refreshUpload=True),
+                                               registration.finished_time, 'reference-preparation')
             await db.commit()
             return
         registry = dict(call.response_metadata['assetRegistrations'])
+        if registry.get(site) != pending:
+            await db.commit()
+            return
         registry[site] = dict(state='registered', id=identity, callId=str(registration.call_id))
         call.response_metadata = {**call.response_metadata, 'assetRegistrations': registry}
         registration.acceptance = 'not_applicable'

@@ -61,3 +61,37 @@ test('供应商名额与未知占用有明确原因且不持续转圈', () => {
  assert.match(unknown.description, /无法确认是否成功或扣费/)
  assert.match(unknown.description, /不会自动重新生成/)
  })
+
+const stepsModule = {}
+runInNewContext(ts.transpileModule(readFileSync('src/utils/generationSteps.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+}).outputText, { exports: stepsModule, Date })
+
+test('视频预处理异常按环节呈现，核查成功保留历史 502，已受理不再显示等待', () => {
+  const upload = { operation: 'upload', beforeSubmit: true, httpStatus: 200, exchanges: [] }
+  const register = { operation: 'register', beforeSubmit: true, httpStatus: 502, exchanges: [] }
+  const lookup = { operation: 'asset_get', groupAction: 'reconcile', httpStatus: 200, exchanges: [] }
+  const detail = { ...base, kind: 'video', orchestrationState: 'preparing',
+    diagnostic: { phase: 'prepare', code: 'ASSET_REGISTRATION_CHECKING' },
+    execution: { references: [{ ordinal: 0, portrait: true, transfers: [{ mode: 'reuse' }] }], calls: [upload, register, lookup] } }
+  const steps = stepsModule.generationSteps(detail)
+  assert.equal(steps.length, 6)
+  assert.equal(steps[0].label, '已复用')
+  assert.equal(steps[1].state, 'active')
+  assert.equal(steps[1].calls.length, 2)
+  assert.equal(steps[2].calls.length, 0)
+  assert.equal(steps[3].state, 'pending')
+  detail.orchestrationState = 'blocked'
+  detail.diagnostic.code = 'ASSET_REGISTRATION_BLOCKED'
+  assert.equal(stepsModule.generationSteps(detail)[1].label, '已停止')
+  detail.orchestrationState = 'running'
+  detail.upstreamState = 'running'
+  detail.diagnostic = null
+  detail.execution.calls.push({ operation: 'asset_get', assetStatus: 'Active', ordinals: [0], exchanges: [] },
+    { operation: 'video_submit', acceptance: 'accepted', exchanges: [] })
+  const active = stepsModule.generationSteps(detail)
+  assert.equal(active[1].state, 'recovered')
+  assert.equal(active[2].state, 'done')
+  assert.equal(active[3].label, '已受理')
+  assert.equal(active[4].state, 'active')
+})

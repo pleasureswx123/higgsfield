@@ -16,6 +16,12 @@ from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion
 
 class GenerationReadDao:
     @staticmethod
+    async def upload_issue(db, job_id):
+        return await db.scalar(select(HfProviderCall.response_metadata['issue'].astext).where(
+            HfProviderCall.job_id == job_id, HfProviderCall.operation == 'upload'
+        ).order_by(HfProviderCall.call_id.desc()).limit(1))
+
+    @staticmethod
     def video_version(job_id):
         """定位原始归档的固定版本，避免播放素材后来替换的文件。"""
         return (select(HfAssetVersion.version_id).select_from(HfGeneratedOutput)

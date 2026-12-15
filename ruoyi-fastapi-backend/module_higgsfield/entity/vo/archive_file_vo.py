@@ -1,9 +1,20 @@
 """仅供归档工作进程提交的已验证文件事实，不接受客户端指定文件状态。"""
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Self, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class DownloadRequest(BaseModel):
+    """不保存签名地址，按下载尝试保留各分段的请求事实。"""
+    model_config = ConfigDict(extra='forbid')
+    startedAt: datetime
+    range: str | None = Field(default=None, pattern=r'^bytes=[0-9]+-[0-9]*$')
+    conditional: bool
+    httpStatus: int | None = None
+    error: Literal['timeout', 'network'] | None = None
 
 
 class ArchiveDownloadProgress(BaseModel):
@@ -21,6 +32,7 @@ class ArchiveDownloadProgress(BaseModel):
     writeSeconds: float | None = Field(default=None, ge=0)
     verifySeconds: float | None = Field(default=None, ge=0)
     slowSwitches: int | None = Field(default=None, strict=True, ge=0)
+    requestLog: list[DownloadRequest] | None = None
     requests: int = Field(strict=True, ge=0)
     resumeCount: int = Field(strict=True, ge=0)
     receivedBytes: int = Field(strict=True, ge=0)

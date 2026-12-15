@@ -145,11 +145,26 @@ class JobLeaseService:
             raise ValueError('调度延迟必须为0到86400秒')
         try:
             row, now = await cls.guard(db, lease, expected_revision=lease.revision)
-            if diagnostic_code is not None:
-                await PreparationDiagnosticService.record(db, row, now, lease.worker, diagnostic_code)
+            # 仅阻断尚未提交的准备任务，诊断与状态事件原子落库。
+            limits = {'UPLOAD_WAIT_LIMIT', 'ASSET_WAIT_LIMIT', 'PREPARATION_WAIT_LIMIT'}
+            if diagnostic_code and row.kind == 'video' and row.orchestration_state == '1':
+                start = await JobLeaseDao.preparation_start(db, row.job_id)
+                if row.attempt_count >= 120 or (start and now - start >= timedelta(minutes=15)):
+                    if diagnostic_code.startswith(('UPLOAD_', 'PROVIDER_UPLOAD_')):
+                        diagnostic_code = 'UPLOAD_WAIT_LIMIT'
+                    elif diagnostic_code.startswith('ASSET_'):
+                        diagnostic_code = 'ASSET_WAIT_LIMIT'
+                    else:
+                        diagnostic_code = 'PREPARATION_WAIT_LIMIT'
+            blocked = (diagnostic_code in limits | {'ASSET_REGISTRATION_BLOCKED', 'ASSET_REGISTRATION_REJECTED'}
+                       and row.orchestration_state == '1' and row.upstream_state == '0' and not row.upstream_task_id)
+            if blocked:
+                row.orchestration_state = '6'
             row.lease_owner = None
             row.lease_until = None
-            row.next_action_time = now + timedelta(seconds=retry_after_seconds)
+            row.next_action_time = None if blocked else now + timedelta(seconds=retry_after_seconds)
+            if diagnostic_code is not None:
+                await PreparationDiagnosticService.record(db, row, now, lease.worker, diagnostic_code)
             await db.commit()
         except Exception:
             await db.rollback()

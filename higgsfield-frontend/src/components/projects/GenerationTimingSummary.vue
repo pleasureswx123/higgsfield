@@ -78,7 +78,15 @@ const stages = computed(() => {
     points.push({ id: 'result-poll', code: 'poll_result', time: poll.resultAt, label: '查到视频结果' })
   }
   points.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
-  const main = points.filter(point => !point.outputId && point.code !== 'usage.updated' &&
+  // 后台每次核查都会再次领取，阶段耗时只展示首轮起点，逐次证据保留在执行时间线。
+  const repeated = new Set<string>()
+  const main = points.filter(point => {
+    if (point.code && ['worker_claimed', 'references_preparing', 'preparing'].includes(point.code)) {
+      if (repeated.has(point.code)) return false
+      repeated.add(point.code)
+    }
+    return true
+  }).filter(point => !point.outputId && point.code !== 'usage.updated' &&
     !(point.code === 'running' && poll?.firstQueryAt &&
       Date.parse(point.time) >= Date.parse(poll.firstQueryAt) && (!poll.resultAt || Date.parse(point.time) < Date.parse(poll.resultAt))))
   const refusalPoint = rejected.value && (main.find(item => item.code === 'submission_unknown') ?? main.find(item => item.code === 'finished'))

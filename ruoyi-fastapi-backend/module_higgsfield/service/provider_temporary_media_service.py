@@ -115,5 +115,7 @@ class ProviderTemporaryMediaService:
             await context.advance('block')
             WorkspaceService.conflict('UPLOAD_STOPPED', '素材上传已停止，请查看任务详情')
         elif prepared.status not in {'ready', 'registered'}:
+            if prepared.status == 'busy':
+                WorkspaceService.conflict('UPLOAD_IN_PROGRESS', '正在等待已有上传完成')
             WorkspaceService.conflict('PROVIDER_UPLOAD_UNRESOLVED', '上传尚未确认可用，不能提交生成')
         return prepared

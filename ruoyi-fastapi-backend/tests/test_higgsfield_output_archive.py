@@ -71,6 +71,11 @@ class OutputArchiveTests(unittest.IsolatedAsyncioTestCase):
             output = await GeneratedOutputDao.get(db, self.identity)
             self.assertEqual(output.revision, revision)
             self.assertEqual(output.actual_metadata['archiveDownload'], facts)
+            log = [{'startedAt': '2026-12-15T02:39:20Z', 'range': 'bytes=0-0', 'conditional': False, 'httpStatus': 206}]
+            await OutputArchiveService.progress(db, self.identity, revision=revision, worker='archiver',
+                                                facts={**facts, 'requestLog': log})
+            output = await GeneratedOutputDao.get(db, self.identity)
+            self.assertEqual(output.actual_metadata['downloadAttempts'][str(revision)], log)
             await db.rollback()
             with self.assertRaises(ServiceWarning):
                 await OutputArchiveService.progress(db, self.identity, revision=revision-1, worker='old', facts=facts)

@@ -81,7 +81,7 @@ class JobEventDao:
         await ProjectActivityNotificationDao.publish(db, job)
 
     @classmethod
-    async def state(cls, db: AsyncSession, row: HfCreationJob, now: datetime, worker: str, *, stage=None, reused_ordinal=None) -> None:
+    async def state(cls, db: AsyncSession, row: HfCreationJob, now: datetime, worker: str, *, stage=None, reused_ordinal=None, upload_id=None) -> None:
         # 与任务写入同事务提交，回滚不会误唤醒；通知不携带提示词或凭据。
         if stage is None and reused_ordinal is None:
             await db.execute(text("SELECT pg_notify('hf_generation_ready_' || md5(current_schema()), '')"))
@@ -95,6 +95,7 @@ class JobEventDao:
                 payload={
                     'revision': str(row.revision),
                     **({'stage': stage} if stage else {}),
+                    **({'providerUploadId': str(upload_id)} if upload_id is not None else {}),
                     **({'reusedOrdinal': reused_ordinal} if reused_ordinal is not None else {}),
                     'orchestrationState': cls.ORCHESTRATION[int(row.orchestration_state)],
                     'upstreamState': cls.UPSTREAM[int(row.upstream_state)],

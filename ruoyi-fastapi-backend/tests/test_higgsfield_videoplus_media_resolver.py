@@ -183,6 +183,8 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 response = {'id': 'task', 'status': 'succeeded',
                     'content': {'video_url': getattr(self, 'output_url', 'https://example.com/video?signature=secret')},
                     'usage': {'completion_tokens': 123}}
+            elif lines[0] == 'GET /v1/assets/group/7?projectName=eva HTTP/1.1':
+                response = self.group_response
             elif lines[0] == 'POST /v1/asset-groups/page HTTP/1.1':
                 response = {'code': 0, 'data': {'records': [{'id': 7, 'name': '虚拟人像-eva',
                                                             'groupType': 'AIGC', 'projectName': 'eva'}]}}
@@ -191,7 +193,10 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(payload['ProjectName'], getattr(self, 'register_project', 'eva'))
                 self.assertEqual(payload['AssetType'], getattr(self, 'registered_type', 'Image'))
                 self.assertEqual(payload['URL'], 'https://example.com/reference?signature=secret')
+                http_status = getattr(self, 'registration_status', 200)
                 response = {'Id': getattr(self, 'registered_identity', 'asset-20261102155631-test'), 'base_resp': {'status_code': 0}}
+                if getattr(self, 'registration_expired', False):
+                    response = {'Id': '', 'base_resp': {'status_code': 2013, 'status_msg': 'URL has expired'}}
             elif lines[0] in ('POST /v1/mm/assets/get HTTP/1.1', 'POST /v1/assets/get HTTP/1.1'):
                 if getattr(self, 'asset_disconnect', False):
                     return  # 模拟查询响应前连接断开，客户端必须保留原素材身份。
@@ -447,7 +452,138 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_video_portrait_worker_registration(self):
         await self.check_native_portrait('reference_video')
 
-    async def check_native_portrait(self, role, prewarm=False):
+    async def recovery_step(self):
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_creation_job SET next_action_time=clock_timestamp()"))
+            await db.execute(text("UPDATE hf_provider_call SET response_metadata=response_metadata #- "
+                                  "'{assetRegistrations,eva,nextCheck}' WHERE operation='upload'"))
+            await db.commit()
+        await self.worker.run_once()
+        self.assertEqual(self.errors, [])
+
+    async def test_recovery_prewarm_502_finds_video(self):
+        self.registration_status = 502
+        await self.prepare_native_portrait('reference_video', prewarm=True)
+        name = json.loads(self.requests[-1][1])['Name']
+        self.assertTrue(name.startswith('人物参考视频-'))
+        self.group_response = {'code': 0, 'data': [
+            dict(groupId='7', projectName='eva', assetType='Video', name='人物参考视频', assetId='asset-other'),
+            dict(groupId='7', projectName='eva', assetType='Video', name=name, assetId='asset-20261102155631-test')]}
+        await self.recovery_step()
+        self.assertEqual([line.split()[1] for line, _ in self.requests], [
+            '/v1/assets/upload', '/v1/asset-groups/page', '/v1/register/assets',
+            '/v1/assets/group/7?projectName=eva', '/v1/assets/get', '/v1/contents/generations/tasks'])
+
+        from module_higgsfield.entity.do.job_do import HfCreationJob
+        from module_higgsfield.service.generation_trace_service import GenerationTraceService
+        from unittest.mock import patch
+        async with self.sessions() as db:
+            job = await db.get(HfCreationJob, self.lease.job_id)
+            with patch('module_higgsfield.service.generation_trace_service.ProviderUploadCryptoService',
+                       return_value=self.upload_crypto):
+                trace = await GenerationTraceService.read(db, job, include_media_urls=True)
+            hidden = await GenerationTraceService.read(db, job, include_body=False)
+        self.assertTrue(trace['references'][0]['portrait'])
+        self.assertEqual(len(trace['calls']), 6)
+        self.assertTrue(all(call['exchanges'][0]['curl'] for call in trace['calls']))
+        self.assertTrue(trace['calls'][2]['preparation'])
+        self.assertEqual(trace['calls'][2]['httpStatus'], 502)
+        self.assertIn('https://example.com/reference?signature=secret', trace['calls'][2]['exchanges'][0]['curl'])
+        self.assertNotIn('asset-other', str(trace))
+        self.assertTrue(all(not c['exchanges'][0]['curl'] for c in hidden['calls']))
+
+    async def test_recovery_timeout_requires_two_misses_before_retry(self):
+        from unittest.mock import patch, AsyncMock
+        from module_higgsfield.service.provider_http_service import ProviderHttpResult, ProviderHttpService
+        await self.prepare_native_portrait('reference_person')
+        with patch.object(ProviderHttpService, 'register_asset', AsyncMock(return_value=ProviderHttpResult('timeout'))) as mock:
+            await self.worker.run_once()
+            name = mock.await_args.kwargs['name']
+        self.group_response = {'code': 0, 'data': []}
+        await self.recovery_step()
+        self.assertEqual(self.requests[-1][0].split()[1], '/v1/assets/group/7?projectName=eva')
+        await self.recovery_step()
+        self.assertEqual([line.split()[1] for line, _ in self.requests][-5:], [
+            '/v1/assets/group/7?projectName=eva', '/v1/assets/group/7?projectName=eva',
+            '/v1/register/assets', '/v1/assets/get', '/v1/contents/generations/tasks'])
+        self.assertEqual(json.loads(self.requests[-3][1])['Name'], name)
+
+    async def test_recovery_upload_timeout_retries_once_then_diagnoses(self):
+        from unittest.mock import patch, AsyncMock
+        from module_higgsfield.service.provider_http_service import ProviderHttpResult, ProviderHttpService
+        from module_higgsfield.entity.do.job_do import HfCreationJob
+        from module_higgsfield.service.generation_diagnostic_service import GenerationDiagnosticService
+
+        await self.prepare_native_portrait('first_frame')
+        with patch.object(ProviderHttpService, 'upload', AsyncMock(return_value=ProviderHttpResult('timeout'))) as mock:
+            for _ in range(3):
+                await self.recovery_step()
+            self.assertEqual(mock.await_count, 2)
+        self.assertFalse(self.requests)
+        async with self.sessions() as db:
+            job = await db.get(HfCreationJob, self.lease.job_id)
+            self.assertEqual(job.orchestration_state, '6')
+            self.assertEqual((await GenerationDiagnosticService.read(db, job))['code'], 'UPLOAD_ADDRESS_UNUSABLE')
+
+    async def test_recovery_expired_url_refreshes_before_registering(self):
+        await self.prepare_native_portrait('first_frame')
+        self.registration_expired = True
+        await self.worker.run_once()
+        self.registration_expired = False
+        await self.recovery_step()
+        self.assertEqual([line.split()[1] for line, _ in self.requests], [
+            '/v1/assets/upload', '/v1/asset-groups/page', '/v1/register/assets',
+            '/v1/assets/upload', '/v1/register/assets', '/v1/assets/get', '/v1/contents/generations/tasks'])
+
+    async def test_recovery_processing_stops_at_wait_limit(self):
+        await self.prepare_native_portrait('first_frame')
+        self.asset_status = 'Processing'
+        await self.worker.run_once()
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_creation_job SET attempt_count=120"))
+            await db.commit()
+        await self.recovery_step()
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text("SELECT orchestration_state FROM hf_creation_job")), '6')
+        self.assertEqual([line.split()[1] for line, _ in self.requests].count('/v1/register/assets'), 1)
+        self.assertNotIn('/v1/contents/generations/tasks', [line.split()[1] for line, _ in self.requests])
+
+    async def test_recovery_repeated_502_has_only_one_retry(self):
+        self.registration_status = 502
+        await self.prepare_native_portrait('first_frame')
+        await self.worker.run_once()
+        self.group_response = {'code': 0, 'data': []}
+        for _ in range(6):
+            await self.recovery_step()
+        paths = [line.split()[1] for line, _ in self.requests]
+        self.assertEqual(paths.count('/v1/register/assets'), 2)
+        self.assertNotIn('/v1/contents/generations/tasks', paths)
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text("SELECT orchestration_state FROM hf_creation_job")), '6')
+
+    async def test_recovery_group_error_stops_without_resend(self):
+        self.registration_status = 502
+        await self.prepare_native_portrait('first_frame')
+        await self.worker.run_once()
+        self.group_response = {'code': 404, 'data': None}
+        for _ in range(4):
+            await self.recovery_step()
+        self.assertEqual(await self.worker.run_once(), [])
+        paths = [line.split()[1] for line, _ in self.requests]
+        self.assertEqual(paths.count('/v1/register/assets'), 1)
+        self.assertEqual(paths.count('/v1/assets/group/7?projectName=eva'), 4)
+        self.assertNotIn('/v1/contents/generations/tasks', paths)
+        async with self.sessions() as db:
+            row = (await db.execute(text("SELECT orchestration_state,upstream_state,next_action_time FROM hf_creation_job"))).one()
+            self.assertEqual(tuple(row), ('6', '0', None))
+            from module_higgsfield.service.generation_diagnostic_service import GenerationDiagnosticService
+            from module_higgsfield.entity.do.job_do import HfCreationJob
+            from sqlalchemy import select
+            job = await db.scalar(select(HfCreationJob))
+            diagnostic = await GenerationDiagnosticService.read(db, job)
+            self.assertEqual(diagnostic['code'], 'ASSET_REGISTRATION_BLOCKED')
+
+    async def prepare_native_portrait(self, role, prewarm=False):
         from unittest.mock import patch
         self.mode = 'native_video'
         port = self.server.sockets[0].getsockname()[1]
@@ -505,6 +641,10 @@ class MediaResolverTests(unittest.IsolatedAsyncioTestCase):
                     'module_higgsfield.service.reference_preparation_service.StorageService', return_value=self.storage), patch.dict(
                     os.environ, {'HF_PROVIDER_MEDIA_POLICY': policy.model_dump_json(by_alias=True)}):
                 await ReferencePreparationService.run(self.engine, self.owner, payload, AsyncMock(return_value=False))
+
+    async def check_native_portrait(self, role, prewarm=False):
+        await self.prepare_native_portrait(role, prewarm)
+        if prewarm:
             self.assertEqual([row[0].split(' ')[1] for row in self.requests],
                 ['/v1/assets/upload', '/v1/asset-groups/page', '/v1/register/assets', '/v1/assets/get'])
         self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')

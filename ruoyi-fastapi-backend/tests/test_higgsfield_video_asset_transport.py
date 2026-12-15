@@ -9,6 +9,30 @@ from module_higgsfield.service.provider_http_service import ProviderHttpService
 
 
 class VideoAssetTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_group_lookup_does_not_treat_uncertainty_as_absence(self):
+        from module_higgsfield.service.asset_registration_recovery import AssetRegistrationRecovery
+        from module_higgsfield.service.provider_http_service import ProviderHttpResult
+
+        transport = object.__new__(ProviderHttpService)
+        transport.connection = SimpleNamespace(base_url='https://mode-gw.videoplus.cc/gw')
+        entry = AssetRegistrationRecovery.pending(1, 'Video', 2128716887477284866)
+        row = dict(name=entry['name'], assetId='asset-test', assetType='Video', projectName='eva',
+                   groupId=str(entry['groupId']))
+        for data, expected in [
+            (None, 'unknown'), ({}, 'unknown'), ([{}], 'unknown'),
+            ([dict(row, projectName='nova')], 'unknown'), ([dict(row, groupId='1')], 'unknown'),
+            ([dict(row, assetType='Image')], 'ambiguous'), ([row, row], 'ambiguous'),
+            ([dict(row, assetId='invalid')], 'ambiguous'), ([], 'missing'), ([row], 'found'),
+        ]:
+            with self.subTest(data=data):
+                transport._request = AsyncMock(return_value=ProviderHttpResult('response', 200, {'code': 0, 'data': data}))
+                actual, identity = await AssetRegistrationRecovery.lookup(transport, entry, 'eva', 'Video')
+                self.assertEqual(actual, expected)
+                self.assertEqual(identity, 'asset-test' if expected == 'found' else None)
+                transport._request.assert_awaited_once_with('GET', 'v1/assets/group/2128716887477284866?projectName=eva', None)
+        transport._request = AsyncMock(side_effect=TimeoutError)
+        self.assertEqual(await AssetRegistrationRecovery.lookup(transport, entry, 'eva', 'Video'), ('unknown', None))
+
     async def test_reuse_group_with_decimal_string_id(self):
         from module_higgsfield.service.provider_http_service import ProviderHttpResult
         transport = object.__new__(ProviderHttpService)
