@@ -420,7 +420,6 @@ for (const downloadMessage of [batchDownload.message, previewDownload.message]) 
   })
 }
 const cardMenus = new Map<string, InstanceType<typeof AssetCardMenu>>()
-const videoCards = new Map<string, InstanceType<typeof AssetHoverVideo>>()
 watch(() => selection.selected.value.length, count => emit('selectionChange', count), { immediate: true })
 watch(() => props.folderId, () => { selection.selected.value = [] })
 const statusMoreOpen = ref(false), statusOptionsOpen = ref(false)
@@ -536,7 +535,7 @@ defineExpose({ includeDescendants })
       <div :class="layout === 'masonry' ? 'asset-masonry' : compact ? 'asset-filmstrip' : 'asset-grid'">
       <article v-for="(entry, entryIndex) in dateGroup.rows" :key="entry.id" class="asset-card"
         @contextmenu="cardMenus.get(entry.id)?.openAt($event)"
-        :class="{ 'is-selected': selection.selected.value.includes(entry.asset.id), 'is-new-result': arrivals.highlighted.value.includes(entry.asset.id) }" @mouseenter="videoCards.get(entry.id)?.start()" @mouseleave="videoCards.get(entry.id)?.stop()" :inert="batchBusy" :style="compact && layout === 'square' ? { width: dateGroup.widths[entryIndex] ? `${dateGroup.widths[entryIndex]}px` : undefined, '--media-ratio': entry.asset.file.width && entry.asset.file.height ? entry.asset.file.width / entry.asset.file.height : 0.8 } : undefined">
+        :class="{ 'is-selected': selection.selected.value.includes(entry.asset.id), 'is-new-result': arrivals.highlighted.value.includes(entry.asset.id) }" :inert="batchBusy" :style="compact && layout === 'square' ? { width: dateGroup.widths[entryIndex] ? `${dateGroup.widths[entryIndex]}px` : undefined, '--media-ratio': entry.asset.file.width && entry.asset.file.height ? entry.asset.file.width / entry.asset.file.height : 0.8 } : undefined">
         <span v-if="arrivals.highlighted.value.includes(entry.asset.id)" class="asset-new-result">新增素材</span>
         <ElCheckbox :model-value="selection.selected.value.includes(entry.asset.id)" :aria-label="`选择素材 ${entry.name}`" :disabled="actionsLocked || batchBusy" @change="selection.toggle(entry.asset.id, Boolean($event))" />
         <button
@@ -545,7 +544,7 @@ defineExpose({ includeDescendants })
           :aria-label="'预览 ' + entry.name"
           @click="openMedia(entry.asset)"
         >
-          <AssetHoverVideo v-if="entry.asset.mediaType === 'video'" :ref="el => { if (el) videoCards.set(entry.id, el as InstanceType<typeof AssetHoverVideo>); else videoCards.delete(entry.id) }" :version-id="entry.asset.currentVersionId" :name="entry.name" :enabled="visible !== false && !selected && !selection.selected.value.length" />
+          <AssetHoverVideo v-if="entry.asset.mediaType === 'video'" :version-id="entry.asset.currentVersionId" :name="entry.name" :enabled="visible !== false && !selected && !selection.selected.value.length" />
           <ReferenceThumbnail v-else-if="entry.asset.mediaType === 'image'" :version-id="entry.asset.currentVersionId" :alt="entry.name" :allow-original="entry.asset.mediaType === 'image' && Number(entry.asset.file.byteSize) <= 20 * 1024 * 1024" fill passive />
           <span v-else-if="entry.asset.mediaType === 'audio'" aria-label="音频素材">♫ {{ entry.name.split('.').pop()?.toUpperCase() }}</span>
           <template v-else><IconFileText :size="44" /><span>{{ entry.name.split('.').pop()?.toUpperCase() }}</span></template>
