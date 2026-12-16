@@ -277,6 +277,9 @@ const generationHint = computed(() => props.generationBlock ||
   (props.activeTask ? '本次内容已提交，请修改创作内容后再生成' : props.frameGuidance
     ? '开始或结束画面将通过提示词引导，生成结果可能与指定图片有差异。可在生成请求预览中查看。'
     : props.estimateDetail))
+// 复核结束时提示可能从短状态变为多行原因，鼠标未移动也要按新尺寸定位。
+const generationTooltip = ref<{ updatePopper: () => void }>()
+watch(generationHint, () => generationTooltip.value?.updatePopper(), { flush: 'post' })
 const generationLabel = computed(() => {
   if (props.kind === 'image') {
     const batch = quickParameters.value.find(([name]) => ['count', 'n', 'num_images', 'batch_size'].includes(name))
@@ -580,10 +583,10 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         <button v-else-if="needsSourceVideo && !jobBusy && !checking && !activeTask" type="button" class="composer-generate" :disabled="disabled || saving" @click="emit('sourceVideo', $event.currentTarget as HTMLElement)">
           <strong>{{ creationMethod === 'extend' ? '选择待延长视频' : '选择待编辑视频' }}</strong>
         </button>
-        <ElTooltip v-else placement="top" :offset="10" :show-after="280" :hide-after="60"
+        <ElTooltip v-else ref="generationTooltip" placement="top" :offset="10" :show-after="280" :hide-after="60"
           :popper-style="overEstimate ? { visibility: 'hidden' } : {}"
           :disabled="!generationHint" :content="generationHint" :enterable="false"
-          :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }"
+          :popper-options="{ strategy: 'fixed', modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }"
           popper-class="composer-generation-hint">
           <div class="generate-surface" @pointerleave="overEstimate = false">
             <button type="button" class="composer-generate" :aria-description="generationHint" :aria-busy="checking || jobBusy || checkingReferences" :disabled="Boolean(generationBlock) || Boolean(materialLabel) || checkingReferences || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
