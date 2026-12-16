@@ -14,17 +14,26 @@ export function useReferenceUpdates(projectId: () => string, references: Ref<Dra
   async function check() {
     const ticket = ++epoch
     request?.abort()
-    items.value = []; error.value = ''; loading.value = false
-    if (!active || !auth.token || disabled() || !identities.value.length) return
+    items.value = []
+    if (!active || !auth.token || disabled() || !identities.value.length) {
+      error.value = ''
+      loading.value = false
+      return
+    }
     request = new AbortController(); loading.value = true
     try {
       const result = await checkReferenceUpdates(projectId(), identities.value, request.signal)
       if (ticket === epoch && !disabled()) {
+        error.value = ''
         items.value = result.data.items
         apply?.(items.value)
       }
     } catch (cause) {
-      if (ticket === epoch) error.value = cause instanceof Error ? cause.message : '修订检查失败，旧引用保持不变'
+      if (ticket !== epoch) return
+      const code = (cause as { code?: number })?.code
+      error.value = code && code >= 400 && code < 500 && cause instanceof Error
+        ? cause.message
+        : '元素更新检查失败，已保留原引用。'
     } finally { if (ticket === epoch) loading.value = false }
   }
   async function upgrade(key: string, confirm: (message: string) => Promise<boolean>) {

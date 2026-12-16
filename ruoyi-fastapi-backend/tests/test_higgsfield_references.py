@@ -140,7 +140,7 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
         reader = SimpleNamespace(user=self.owner.user, permissions=['generation:create', 'project:read', 'asset:read', 'asset:reference'])
         await check(reader, False)
 
-    async def test_deleted_media_and_revoked_usage_remove_candidates(self):
+    async def test_revoked_usage_hides_all_but_deleted_source_keeps_element(self):
         await self.use_member()
         async with self.sessions() as db:
             await db.execute(text("DELETE FROM hf_project_role_permission WHERE permission_code='asset:reference'"))
@@ -154,7 +154,12 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
             )
             await db.execute(text("UPDATE hf_asset SET del_flag='2'"))
             await db.commit()
-        self.assertEqual((await self.search()).total, 0)
+        # 删除原件后只能引用已有元素，不能直接搜索被删除的素材。
+        remaining = await self.search()
+        self.assertEqual(remaining.total, 1)
+        self.assertEqual(remaining.rows[0]['kind'], 'element')
+        self.assertEqual(remaining.rows[0]['elementRevisionId'], self.source['currentRevision']['id'])
+        self.assertEqual((await self.search(kind='asset')).total, 0)
 
     async def test_system_permissions_and_own_scope(self):
         await self.use_member()

@@ -138,8 +138,8 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
       <header ref="heading" tabindex="-1" class="detail-heading outline-none">
         <div><SheetTitle>{{ detail?.model.displayName || '生成任务详情' }}</SheetTitle><SheetDescription>{{ detail?.videoStage === 'sample' ? '480p 样片 · ' : detail?.videoStage === 'final' ? '正式视频 · ' : '' }}{{ summaryStatus }}<span v-if="detail"> · 任务 {{ detail.id }}<span v-if="detail.creatorName"> · 创建人 {{ detail.creatorName }}</span> · {{ generationElapsed(detail, feedbackNow) || formatProjectDate(detail.createTime) }}</span></SheetDescription></div>
         <Button v-if="detail?.allowedActions.includes('generation:copy-input')" variant="outline" class="shrink-0"
-          :disabled="regenerate.pending.value || loading" aria-label="重新编辑并生成，带入创作栏修改后手动提交"
-          @click="openCreationDraft">{{ regenerate.pending.value ? '打开中…' : regenerate.retryable.value ? '重试打开' : '重新编辑并生成' }}</Button>
+          :disabled="regenerate.pending.value || loading" data-studio-hint="载入创作栏，点击「生成」后才会提交"
+          @click="openCreationDraft">{{ regenerate.pending.value ? '打开中…' : regenerate.retryable.value ? '重试打开' : '重新编辑' }}</Button>
         <Button variant="ghost" class="detail-refresh" aria-label="刷新详情" data-studio-hint="刷新详情" :disabled="loading" @click="refresh"><IconLoader2 v-if="loading" class="preview-spinner" :size="17" /><IconRefresh v-else :size="17" /></Button>
       </header>
       <div class="detail-scroll">

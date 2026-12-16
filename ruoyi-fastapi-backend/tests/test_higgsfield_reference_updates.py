@@ -4,7 +4,9 @@ import unittest
 from uuid import uuid4
 from sqlalchemy import text
 from module_higgsfield.entity.vo.reference_vo import ReferenceUpdatesQuery
-from module_higgsfield.entity.vo.element_vo import ElementRevisionCreate
+from module_higgsfield.entity.vo.asset_vo import AssetCreate
+from module_higgsfield.entity.vo.element_vo import ElementCreate, ElementRevisionCreate
+from module_higgsfield.service.asset_service import AssetService
 from module_higgsfield.service.element_service import ElementService
 from module_higgsfield.service.reference_update_service import ReferenceUpdateService
 from tests import test_higgsfield_references as fixtures
@@ -39,6 +41,29 @@ class ReferenceUpdateTests(unittest.IsolatedAsyncioTestCase):
                              {'id': int(self.source['element']['id'])})
             await db.commit()
         self.assertEqual((await self.check())['items'][0]['state'], 'unavailable')
+
+    async def test_video_then_image_across_transaction_release(self):
+        # 让首个元素走视频检查的事务释放路径，后续图片仍应正确关联。
+        upload = await self.ready_upload()
+        async with self.sessions() as db:
+            asset, _ = await AssetService.bind(db, self.owner, AssetCreate(
+                projectId=self.project_id, uploadId=str(upload), name='场景图'), str(uuid4()))
+            image, _ = await ElementService.create(db, self.owner, ElementCreate(
+                projectId=self.project_id, name='房间', alias='room', category='scene',
+                media=[{'assetVersionId': asset['data']['currentVersionId'], 'ordinal': 0, 'isPrimary': True}],
+            ), str(uuid4()))
+            await db.execute(text("UPDATE hf_asset SET media_type='video' WHERE asset_id=:id"),
+                             {'id': int(self.asset['id'])})
+            await db.execute(text("UPDATE hf_stored_file SET mime_type='video/mp4' WHERE file_id="
+                                  "(SELECT file_id FROM hf_asset_version WHERE version_id=:id)"),
+                             {'id': int(self.asset['currentVersionId'])})
+            await db.commit()
+        elements = [self.source, image['data']]
+        async with self.sessions() as db:
+            result = await ReferenceUpdateService.check(db, self.owner, ReferenceUpdatesQuery(
+                projectId=self.project_id, elementRevisionIds=[e['currentRevision']['id'] for e in elements]))
+        self.assertEqual([(i['elementId'], i['state']) for i in result['items']],
+                         [(e['element']['id'], 'current') for e in elements])
 
     async def test_new_revision_is_suggestion_only(self):
         old = self.source['currentRevision']['id']

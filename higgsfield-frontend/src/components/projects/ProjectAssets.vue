@@ -703,7 +703,7 @@ defineExpose({ includeDescendants })
           </template>
           <component v-if="entry.asset.generated && canGenerate && projectActions?.includes('generation:read')"
             :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="actionsLocked || cardCopy.pending.value"
-            @[menuAction]="reopenGeneration(entry.asset)"><IconArrowBackUp :size="18" />重新编辑并生成</component>
+            data-studio-hint="载入创作栏，点击「生成」后才会提交" @[menuAction]="reopenGeneration(entry.asset)"><IconArrowBackUp :size="18" />重新编辑</component>
           <component v-for="item in creationActions(entry.asset)" :key="item.label"
             :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="actionsLocked || cardCopy.pending.value"
             @[menuAction]="sendAssetToComposer(entry.asset, item.kind, item.action)">

@@ -40,7 +40,7 @@ test('显式升级采用新修订的人物性质，保留引用键及旧输入',
 })
 function setup(){
  const calls=[],hooks={},auth=vue.reactive({token:'one',user:{user:{userId:1},permissions:[]}}),refs=vue.ref(original())
- const exports=load('composables/useReferenceUpdates.ts',id=>id==='vue'?{...vue,onActivated:fn=>hooks.activate=fn,onDeactivated:fn=>hooks.stop=fn,onBeforeUnmount:fn=>hooks.close=fn}:id.includes('stores/auth')?{useAuthStore:()=>auth}:id.includes('draftReferences')?utils:{checkReferenceUpdates:(...args)=>new Promise(resolve=>calls.push({args,resolve}))})
+ const exports=load('composables/useReferenceUpdates.ts',id=>id==='vue'?{...vue,onActivated:fn=>hooks.activate=fn,onDeactivated:fn=>hooks.stop=fn,onBeforeUnmount:fn=>hooks.close=fn}:id.includes('stores/auth')?{useAuthStore:()=>auth}:id.includes('draftReferences')?utils:{checkReferenceUpdates:(...args)=>new Promise((resolve,reject)=>calls.push({args,resolve,reject}))})
  const scope=vue.effectScope(),state=scope.run(()=>exports.useReferenceUpdates(()=>'3',refs,()=>false,()=>null))
  return {state,refs,auth,calls,hooks,close(){hooks.close();scope.stop()}}
 }
@@ -123,4 +123,19 @@ test('元素进入回收站或永久删除后保留原标签与版本，恢复�
   const restored = syncElementReferences('3', frozen.prompt, frozen.references, [update])
   assert.equal(restored.references[0].assetVersionId, '12')
   assert.equal(restored.labels.get('7'), 'new')
+})
+
+test('元素检查服务异常保留引用，重试成功后清除提示', async () => {
+  const h = setup()
+  const before = JSON.stringify(h.refs.value)
+  h.calls[0].reject(Object.assign(new Error('服务暂时不可用'), { code: 500 }))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(h.state.error.value, /元素更新检查失败/)
+  const retry = h.state.check()
+  assert.ok(h.state.error.value)
+  await ready(h, 1)
+  await retry
+  assert.equal(h.state.error.value, '')
+  assert.equal(JSON.stringify(h.refs.value), before)
+  h.close()
 })

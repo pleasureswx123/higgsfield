@@ -664,9 +664,6 @@ watch(notice, value => {
       :row="latestSubmitted" :awaiting="progress.awaitingAccepted.value" :error="progress.error.value" :loading="progress.loading.value"
       @refresh="progress.reload()" @detail="taskId = $event" />
     <div class="creation-composer-area">
-    <p v-if="elementNotice && !compact && !activePanel" class="compact-notice project-error element-notice" role="alert">
-      {{ elementNotice }} <button type="button" @click="retryElement">重新检查</button>
-    </p>
     <div v-if="dock" ref="dockControls" class="dock-controls">
       <Button v-if="!compact" type="button" variant="ghost" class="dock-collapse" aria-label="收起创作栏"
         data-studio-hint="收起创作栏" aria-expanded="true" @click="toggleDock"><IconChevronDown :size="17" /></Button>
@@ -735,6 +732,10 @@ watch(notice, value => {
       </template>
 
       <template #notices>
+        <p v-if="elementNotice && !compact && !activePanel" class="compact-notice project-error" role="alert">
+          {{ elementNotice }}
+          <button type="button" :disabled="elementSync.loading.value" @click="retryElement">{{ elementSync.loading.value ? '检查中…' : '重新检查' }}</button>
+        </p>
         <p v-if="promptIssue || promptField?.validateState === 'error'" class="compact-notice project-error" role="alert">{{ promptIssue || promptField?.validateMessage }}</p>
         <section v-if="otherQuoteIssues.length || submitError || generation.uncertain.value || generation.acceptedId.value && (generation.error.value || quoteIssues.length)" class="generation-submit">
           <p v-if="submitError" class="project-error" role="alert">
@@ -885,11 +886,6 @@ watch(notice, value => {
 /* 不使用 transform 居中，避免后代固定弹层被限制在创作栏内。 */
 .creation-dock { position:sticky; z-index:20; bottom:50px; width:min(100%, 1000px); margin:16px auto 0 !important; overflow:visible; }
 .creation-composer-area { position:relative; }
-.creation-dock .element-notice {
-  position:absolute; z-index:10; bottom:calc(100% + 10px); left:50%; transform:translateX(-50%);
-  margin:0; padding:7px 12px; width:max-content; max-width:95%; border-radius:12px;
-  background:var(--background); border:1px solid var(--border); box-shadow:0 4px 18px #0002;
-}
 .request-preview header { display:flex; align-items:center; justify-content:space-between; }
 .request-preview small { color:var(--muted-foreground); }
 .request-preview pre { max-height: min(35vh, 26rem); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; padding:10px; border-radius:8px; background:var(--surface-hover); color:var(--foreground); line-height:1.5; }

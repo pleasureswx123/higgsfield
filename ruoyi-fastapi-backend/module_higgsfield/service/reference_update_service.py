@@ -28,15 +28,17 @@ class ReferenceUpdateService:
                             item.update(state='snapshot', alias=snapshot.get('alias'))
                         items.append(item)
                         continue
+                    # 视频探测前会回滚只读事务，之后不能再访问过期的 ORM 对象。
+                    element_id = str(element.element_id)
                     result = await ReferenceService.search(db, user, ReferenceQuery(
-                        projectId=payload.project_id, kind='element', elementId=str(element.element_id), pageSize=1,
+                        projectId=payload.project_id, kind='element', elementId=element_id, pageSize=1,
                     ))
                 except PermissionException:
                     pass
                 else:
                     if result.rows:
                         candidate = result.rows[0]
-                        item['elementId'] = str(element.element_id)
+                        item['elementId'] = element_id
                         item['displayName'] = candidate['displayName']
                         item['alias'] = candidate.get('alias')
                         item['state'] = 'current' if candidate['elementRevisionId'] == identity else 'updated'
