@@ -14,10 +14,11 @@ function load(name) {
   return result
 }
 const { generationRequestPreview } = load('generationRequestPreview')
-test('切换 Eva 和 Nova 丢弃迟到响应，关闭预览清空链接', async () => {
+test('切换 Eva 和 Nova 丢弃迟到响应，预览开关只控制地址展示，不重启核验', async () => {
   const vue = require('vue')
   const source = fs.readFileSync(path.join(__dirname, '../src/composables/usePreparedReferencePreview.ts'), 'utf8')
   const result = {}, calls = [], timers = []
+  let now = Date.now()
   const modules = {
     vue,
     '@/stores/auth': { useAuthStore: () => ({ token: 'test' }) },
@@ -26,15 +27,21 @@ test('切换 Eva 和 Nova 丢弃迟到响应，关闭预览清空链接', async 
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports: result, require: name => modules[name], AbortController,
+    Date: class extends Date { static now() { return now } },
     setTimeout: fn => timers.push(fn), clearTimeout: () => {} })
   const refs = [{ ordinal: 0, assetVersionId: '144' }, { ordinal: 1, assetVersionId: '194' }]
   const input = vue.ref({ modelVersionId: 'eva', references: refs })
-  const show = vue.ref(true)
+  const show = vue.ref(false), download = vue.ref(true)
+  let renewals = 0
   const scope = vue.effectScope()
-  const state = scope.run(() => result.usePreparedReferencePreview(() => input.value, () => false, () => show.value, () => {}))
+  const state = scope.run(() => result.usePreparedReferencePreview(() => input.value, () => false, () => download.value, () => show.value, () => { renewals++ }))
   const first = timers.shift()()
   input.value = { modelVersionId: 'nova', references: refs }
+  show.value = true
+  show.value = false
+  assert.equal(timers.length, 1)
   const second = timers.shift()()
+  assert.equal(calls[1].includeUrls, true)
   assert.ok(calls[0].signal.aborted)
   const ready = refs.map(item => ({ ...item, state: 'ready', url: 'asset://asset-nova' }))
   const response = rows => ({ data: { required: true, rows } })
@@ -42,9 +49,20 @@ test('切换 Eva 和 Nova 丢弃迟到响应，关闭预览清空链接', async 
   await second
   calls[0].resolve(response([]))
   await first
-  assert.equal(state.rows.value[0].url, 'asset://asset-nova')
+  assert.equal(state.rows.value[0].url, undefined)
+  for (let i = 0; i < 3; i++) {
+    show.value = true
+    assert.equal(state.rows.value[0].url, 'asset://asset-nova')
+    show.value = false
+    assert.equal(state.rows.value[0].url, undefined)
+    assert.equal(state.label.value, '')
+  }
+  assert.equal(timers.length, 0)
+  assert.equal(renewals, 0)
+  assert.equal(calls.length, 2)
   assert.equal(state.status.value, '')
-  show.value = false
+  show.value = true
+  download.value = false
   assert.equal(state.rows.value.length, 0)
   assert.ok(state.status.value)
   const closed = timers.shift()()
@@ -52,7 +70,15 @@ test('切换 Eva 和 Nova 丢弃迟到响应，关闭预览清空链接', async 
   calls[2].resolve(response([{ ...refs[0], state: 'failed', reason: '版权限制' }, ready[1]]))
   await closed
   assert.equal(state.label.value, '请更换参考素材')
-  assert.match(state.status.value, /版权限制/)
+  for (const open of [false, true, false, true]) {
+    show.value = open
+    assert.match(state.status.value, /版权限制/)
+    assert.equal(state.rows.value[1].url, undefined)
+    assert.equal(state.retryable.value, true)
+    assert.equal(timers.length, 0)
+    assert.equal(calls.length, 3)
+    assert.equal(renewals, 0)
+  }
   for (const rows of [[], ready.slice(1), [ready[1], ready[1]], [{ ...ready[0], state: 'unknown' }, ready[1]]]) {
     state.refresh()
     const check = timers.shift()()
@@ -60,6 +86,24 @@ test('切换 Eva 和 Nova 丢弃迟到响应，关闭预览清空链接', async 
     await check
     assert.ok(state.status.value)
   }
+  download.value = true
+  const loaded = timers.shift()()
+  calls.at(-1).resolve(response([{ ...ready[0], validUntil: new Date(now + 30 * 86400000).toISOString() }, ready[1]]))
+  await loaded
+  show.value = false
+  show.value = true
+  assert.equal(timers.length, 1)
+  const beforeExpiry = renewals
+  now += 2147483647
+  timers.shift()()
+  assert.equal(renewals, beforeExpiry)
+  assert.equal(state.label.value, '')
+  assert.equal(timers.length, 1)
+  now += 30 * 86400000 - 2147483647
+  timers.shift()()
+  assert.equal(state.label.value, '更新地址中…')
+  assert.equal(renewals, beforeExpiry + 1)
+  assert.equal(state.rows.value.length, 0)
   input.value = undefined
   assert.equal(state.status.value, '')
   scope.stop()

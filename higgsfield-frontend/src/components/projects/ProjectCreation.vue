@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useEventListener } from '@vueuse/core'
+import { useElementBounding, useEventListener } from '@vueuse/core'
 import { useReferenceUpdates } from '@/composables/useReferenceUpdates'
 import { syncElementReferences } from '@/utils/liveElementReferences'
 import { studioMessage } from '@/utils/studioMessage'
@@ -60,6 +60,13 @@ const referencePicker = ref<InstanceType<typeof DraftReferences>>()
 const activePanel = ref<'picker' | 'drafts' | 'request'>()
 const draftsOpen = computed(() => activePanel.value === 'drafts')
 const requestPreviewOpen = computed(() => activePanel.value === 'request')
+const composerArea = ref<HTMLElement>()
+const { top: composerTop, update: measureComposer } = useElementBounding(composerArea)
+// 页面滚动、提示词增高或在不同工作区之间切换后，按当前创作栏位置重新计算。
+watch([activePanel, () => props.hidden, () => props.dock], () => {
+  if (requestPreviewOpen.value || draftsOpen.value) measureComposer()
+}, { flush: 'post' })
+const panelStyle = computed(() => ({ '--composer-top': composerTop.value + 'px' }))
 function syncPicker(open: boolean) {
   if (open) activePanel.value = 'picker'
   else if (activePanel.value === 'picker') activePanel.value = undefined
@@ -276,11 +283,12 @@ watch(() => route.query.tab === 'creation' || (route.query.tab === 'folders' && 
 })
 const referenceCheck = useVideoReferenceCheck(() => kind.value === 'video' ? referenceInput.value : undefined)
 const preparation = useReferencePreparation(() => referenceInput.value)
-const { rows: previewRows, status: previewStatus, refresh: refreshPreview, label: materialLabel, retryable: retryMaterial } =
+const { rows: previewRows, status: materialStatus, refresh: recheckMaterials, label: materialLabel, retryable: retryMaterial } =
   usePreparedReferencePreview(
     () => referenceInput.value,
     () => preparation.preparing.value,
-    () => Boolean(requestPreviewOpen.value && !props.hidden && props.canDownload),
+    () => Boolean(props.canDownload),
+    () => requestPreviewOpen.value && !props.hidden,
     preparation.retry,
   )
 function reviewError(item: DraftReference) {
@@ -301,7 +309,7 @@ const promptRequirement = computed(() => {
 const needsEditInstructions = computed(() => operation.value && method.value === 'edit'
   && Boolean(sourceVideo.value && promptRequirement.value))
 const referenceNotice = computed(() => mediaCheck.issue.value || referenceDurationIssue.value || referenceCheck.error.value)
-const generationBlock = computed(() => frameIssue.value || elementIssue.value || elementSync.error.value || (elementSync.loading.value ? '正在同步元素…' : '') || promptRequirement.value || promptIssue.value || (imageEdit.value && !originalImage.value ? '请选择要编辑的图片' : '') || ('') || (operation.value && !sourceVideo.value ? '请添加待处理的视频' : '') || mediaCheck.issue.value || (mediaCheck.checking.value ? '正在检查已选素材…' : '') || referenceDurationIssue.value || referenceCheck.block.value || previewStatus.value || submissionMaterialBlock.value || generationLocationBlock.value)
+const generationBlock = computed(() => frameIssue.value || elementIssue.value || elementSync.error.value || (elementSync.loading.value ? '正在同步元素…' : '') || promptRequirement.value || promptIssue.value || (imageEdit.value && !originalImage.value ? '请选择要编辑的图片' : '') || ('') || (operation.value && !sourceVideo.value ? '请添加待处理的视频' : '') || mediaCheck.issue.value || (mediaCheck.checking.value ? '正在检查已选素材…' : '') || referenceDurationIssue.value || referenceCheck.block.value || materialStatus.value || submissionMaterialBlock.value || generationLocationBlock.value)
 function removeSelected(item: DraftReference) {
   if (draftLocked.value || opening.value || generation.locked.value) return
   removeReference(item)
@@ -461,10 +469,10 @@ const generation = useGenerationSubmit(() =>
       }
     : undefined,
   () => props.projectId,
-  refreshPreview,
+  recheckMaterials,
 )
 // 校验报价期间若地址失效或切换通道，取消本轮预检，不能在恢复后自动提交。
-watch(previewStatus, status => {
+watch(materialStatus, status => {
   if (status && !generation.submitting.value) generation.invalidate()
 }, { flush: 'sync' })
 const elementIds = ref(new Map<string, string>())
@@ -693,7 +701,7 @@ watch(notice, value => {
     <GenerationFeedbackCard v-if="latestSubmitted || progress.awaitingAccepted.value" class="dock-extra" :inert="compact"
       :row="latestSubmitted" :awaiting="progress.awaitingAccepted.value" :error="progress.error.value" :loading="progress.loading.value"
       @refresh="progress.reload()" @detail="taskId = $event" />
-    <div class="creation-composer-area">
+    <div ref="composerArea" class="creation-composer-area">
     <div v-if="dock" ref="dockControls" class="dock-controls">
       <Button v-if="!compact" type="button" variant="ghost" class="dock-collapse" aria-label="收起创作栏"
         data-studio-hint="收起创作栏" aria-expanded="true" @click="toggleDock"><IconChevronDown :size="17" /></Button>
@@ -703,13 +711,13 @@ watch(notice, value => {
         <span class="dock-spark"><IconSparkles :size="16" /></span>
       </Button>
     </div>
-    <section v-if="requestPreviewOpen" class="creation-expanded request-preview" aria-label="生成请求预览">
+    <section v-if="requestPreviewOpen" class="creation-expanded request-preview" :style="panelStyle" aria-label="生成请求预览">
       <header><strong>生成请求预览</strong><button type="button" class="creation-history-toggle" aria-label="关闭请求预览" @click="activePanel = undefined"><IconX :size="16" /></button></header>
       <template v-if="requestPreview">
         <small v-if="method === 'edit' && kind === 'video' && !sourceVideo">请选择待编辑的原片。</small>
         <small v-else-if="needsEditInstructions">已指定原片为视频 1，请填写要修改的内容后再生成。</small>
-        <small v-else-if="references.length">{{ previewStatus || (!referenceInput ? '请先检查参考素材和创作参数' : canDownload ? '显示当前通道的素材 ID 或临时链接，请勿外传。' : '素材已就绪，当前账号无下载权限。') }}
-          <button v-if="referenceInput" type="button" class="text-primary" @click="refreshPreview">刷新地址</button>
+        <small v-else-if="references.length">{{ materialStatus || (!referenceInput ? '请先检查参考素材和创作参数' : canDownload ? '显示当前通道的素材 ID 或临时链接，请勿外传。' : '素材已就绪，当前账号无下载权限。') }}
+          <button v-if="referenceInput && !materialStatus && canDownload" type="button" class="text-primary" @click="recheckMaterials">刷新地址</button>
         </small>
         <small v-else>随创作参数实时更新。</small>
         <pre tabindex="0">{{ JSON.stringify(requestPreview, null, 2) }}</pre>
@@ -720,7 +728,7 @@ watch(notice, value => {
     <ElFormItem ref="promptField" prop="prompt" :show-message="false">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
       :has-reference-video="videos.length > 0" :needs-source-video="Boolean(operation && !sourceVideo)" @source-video="pickSource"
-      :estimated-cost="quote.label" :estimate-detail="imageQuote?.detail" :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :frame-issue="frameIssue" :missing-first-frame="missingFirstFrame" @keep-frames="keepFrames" @restore-references="restoreReferences" :material-label="materialLabel" :retry-material="retryMaterial" @retry-material="refreshPreview" :checking-references="referenceCheck.checking.value || mediaCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :h3-text-only="h3TextOnly" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-guidance="frameGuidance" :frame-ratio-locked="(frames && !frameGuidance) || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+      :estimated-cost="quote.label" :estimate-detail="imageQuote?.detail" :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :frame-issue="frameIssue" :missing-first-frame="missingFirstFrame" @keep-frames="keepFrames" @restore-references="restoreReferences" :material-label="materialLabel" :retry-material="retryMaterial" @retry-material="recheckMaterials" :checking-references="referenceCheck.checking.value || mediaCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :h3-text-only="h3TextOnly" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-guidance="frameGuidance" :frame-ratio-locked="(frames && !frameGuidance) || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
       @kind="changeKind" @model="choose" @parameter="setParameter" @reference="(source, anchor) => referencePicker?.show(source, anchor)"
@@ -808,7 +816,7 @@ watch(notice, value => {
     </CreationComposer>
     </ElFormItem>
     </ElForm>
-    <div v-show="draftsOpen" id="creation-parameter-history" class="creation-expanded">
+    <div v-show="draftsOpen" id="creation-parameter-history" class="creation-expanded" :style="panelStyle">
 
     <Button variant="outline" :disabled="startingFresh || draftLocked || opening || generation.locked.value || generation.generating.value" @click="startCreation">开始新创作</Button>
     <section
@@ -916,10 +924,15 @@ watch(notice, value => {
 /* 不使用 transform 居中，避免后代固定弹层被限制在创作栏内。 */
 .creation-dock { position:sticky; z-index:20; bottom:50px; width:min(100%, 1000px); margin:16px auto 0 !important; overflow:visible; }
 .creation-composer-area { position:relative; }
-.request-preview header { display:flex; align-items:center; justify-content:space-between; }
+.request-preview { display:flex; flex-direction:column; }
+.request-preview header { flex:none; display:flex; align-items:center; justify-content:space-between; }
 .request-preview small { color:var(--muted-foreground); }
-.request-preview pre { max-height: min(35vh, 26rem); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; padding:10px; border-radius:8px; background:var(--surface-hover); color:var(--foreground); line-height:1.5; }
-.creation-expanded { position:absolute; z-index:20; bottom:100%; inset-inline:0; max-height:55vh; overflow:auto; padding:12px; margin-bottom:8px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); box-shadow:0 -12px 40px #0002; }
+.request-preview pre { min-height:0; max-height: min(35vh, 26rem); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; padding:10px; border-radius:8px; background:var(--surface-hover); color:var(--foreground); line-height:1.5; }
+.creation-expanded { position:absolute; z-index:20; bottom:100%; inset-inline:0; /* 上沿留 12px，距创作栏 8px。极矮窗口允许覆盖部分输入区，保留可读高度。 */
+  --panel-room:max(220px, calc(var(--composer-top) - 20px));
+  box-sizing:border-box; max-height:min(55dvh, var(--panel-room));
+  margin-bottom:calc(var(--composer-top) - var(--panel-room) - 12px);
+  overflow:auto; overscroll-behavior:contain; padding:12px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); box-shadow:0 -12px 40px #0002; }
 .creation-dock :deep(.creation-composer-bar) { padding:5px; }
 .creation-dock :deep(.composer-main-panel > .composer-tool-strip) { padding-right:36px; }
 /* 编辑区保持原宽度，外框从底部中心收放，避免长提示词在动画中反复换行。 */
