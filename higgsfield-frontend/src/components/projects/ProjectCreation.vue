@@ -275,11 +275,18 @@ watch(() => route.query.tab === 'creation' || (route.query.tab === 'folders' && 
   if (visible && references.value.some(item => item.elementRevisionId)) mediaCheck.retry()
 })
 const referenceCheck = useVideoReferenceCheck(() => kind.value === 'video' ? referenceInput.value : undefined)
-const preparingReferences = useReferencePreparation(() => referenceInput.value)
-const { rows: previewRows, status: previewStatus, refresh: refreshPreview } = usePreparedReferencePreview(
-  () => requestPreviewOpen.value && !props.hidden ? referenceInput.value : undefined,
-  () => preparingReferences.value,
-)
+const preparation = useReferencePreparation(() => referenceInput.value)
+const { rows: previewRows, status: previewStatus, refresh: refreshPreview, label: materialLabel, retryable: retryMaterial } =
+  usePreparedReferencePreview(
+    () => referenceInput.value,
+    () => preparation.preparing.value,
+    () => Boolean(requestPreviewOpen.value && !props.hidden && props.canDownload),
+    preparation.retry,
+  )
+function reviewError(item: DraftReference) {
+  const row = previewRows.value.find(value => value.ordinal === item.ordinal && value.assetVersionId === item.assetVersionId)
+  return row?.state === 'failed' ? '审核失败，' + (row.reason || '请更换参考素材') : ''
+}
 const h3Prompt = computed(() => isH3(selected.value) ? promptText(promptDocument.value) : undefined)
 const promptIssue = computed(() => {
   if (kind.value === 'image') return imagePromptIssue(promptDocument.value, references.value)
@@ -294,7 +301,7 @@ const promptRequirement = computed(() => {
 const needsEditInstructions = computed(() => operation.value && method.value === 'edit'
   && Boolean(sourceVideo.value && promptRequirement.value))
 const referenceNotice = computed(() => mediaCheck.issue.value || referenceDurationIssue.value || referenceCheck.error.value)
-const generationBlock = computed(() => frameIssue.value || elementIssue.value || elementSync.error.value || (elementSync.loading.value ? '正在同步元素…' : '') || promptRequirement.value || promptIssue.value || (imageEdit.value && !originalImage.value ? '请选择要编辑的图片' : '') || ('') || (operation.value && !sourceVideo.value ? '请添加待处理的视频' : '') || mediaCheck.issue.value || (mediaCheck.checking.value ? '正在检查已选素材…' : '') || referenceDurationIssue.value || referenceCheck.block.value || submissionMaterialBlock.value || generationLocationBlock.value)
+const generationBlock = computed(() => frameIssue.value || elementIssue.value || elementSync.error.value || (elementSync.loading.value ? '正在同步元素…' : '') || promptRequirement.value || promptIssue.value || (imageEdit.value && !originalImage.value ? '请选择要编辑的图片' : '') || ('') || (operation.value && !sourceVideo.value ? '请添加待处理的视频' : '') || mediaCheck.issue.value || (mediaCheck.checking.value ? '正在检查已选素材…' : '') || referenceDurationIssue.value || referenceCheck.block.value || previewStatus.value || submissionMaterialBlock.value || generationLocationBlock.value)
 function removeSelected(item: DraftReference) {
   if (draftLocked.value || opening.value || generation.locked.value) return
   removeReference(item)
@@ -304,7 +311,13 @@ function removeDeletedAsset(versionIds: string[]) {
     if (!item.elementRevisionId && versionIds.includes(item.assetVersionId)) removeReference(item)
   }
 }
+const clearReferencesOpen = ref(false)
+const clearReferencesLocked = computed(() => editingLocked.value || opening.value || generationBusy.value || generation.locked.value)
+// 切换草稿或引用变化后，旧确认不能作用于新内容。
+watch([references, promptDocument, opening, kind], () => { clearReferencesOpen.value = false }, { flush: 'sync' })
 function clearReferences() {
+  if (!clearReferencesOpen.value || clearReferencesLocked.value) return
+  clearReferencesOpen.value = false
   promptDocument.value = withoutMentions(promptDocument.value)
   references.value = []
   sourceVideoVersionId.value = null
@@ -448,7 +461,12 @@ const generation = useGenerationSubmit(() =>
       }
     : undefined,
   () => props.projectId,
+  refreshPreview,
 )
+// 校验报价期间若地址失效或切换通道，取消本轮预检，不能在恢复后自动提交。
+watch(previewStatus, status => {
+  if (status && !generation.submitting.value) generation.invalidate()
+}, { flush: 'sync' })
 const elementIds = ref(new Map<string, string>())
 const elementLabels = ref(new Map<string, string>())
 const elementIssue = ref('')
@@ -643,8 +661,20 @@ watch(notice, value => {
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" :disabled="generation.submitting.value" @click="generation.invalidate()">暂不生成</Button>
-          <Button variant="outline" :disabled="generation.submitting.value" @click="generation.submit(generation.quote.value?.unresolvedJobId)">确认再次生成</Button>
+          <Button variant="outline" :disabled="generation.submitting.value || Boolean(generationBlock)" @click="generation.submit(generation.quote.value?.unresolvedJobId)">确认再次生成</Button>
           <Button :disabled="generation.submitting.value" @click="taskId = generation.quote.value?.unresolvedJobId; generation.invalidate()">查看原任务</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <Dialog v-model:open="clearReferencesOpen">
+      <DialogContent class="studio-dialog">
+        <DialogHeader>
+          <DialogTitle>清空 {{ references.length }} 项参考素材？</DialogTitle>
+          <DialogDescription>提示词中的对应 @ 标签也会移除，正文和素材库中的原文件会保留。修改会自动保存到草稿。</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="clearReferencesOpen = false">取消</Button>
+          <Button :disabled="clearReferencesLocked" @click="clearReferences">确认清空</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -678,7 +708,7 @@ watch(notice, value => {
       <template v-if="requestPreview">
         <small v-if="method === 'edit' && kind === 'video' && !sourceVideo">请选择待编辑的原片。</small>
         <small v-else-if="needsEditInstructions">已指定原片为视频 1，请填写要修改的内容后再生成。</small>
-        <small v-else-if="references.length">{{ previewStatus || (!referenceInput ? '请先检查参考素材和创作参数' : '显示当前通道的素材 ID 或临时链接，请勿外传。') }}
+        <small v-else-if="references.length">{{ previewStatus || (!referenceInput ? '请先检查参考素材和创作参数' : canDownload ? '显示当前通道的素材 ID 或临时链接，请勿外传。' : '素材已就绪，当前账号无下载权限。') }}
           <button v-if="referenceInput" type="button" class="text-primary" @click="refreshPreview">刷新地址</button>
         </small>
         <small v-else>随创作参数实时更新。</small>
@@ -690,7 +720,7 @@ watch(notice, value => {
     <ElFormItem ref="promptField" prop="prompt" :show-message="false">
     <CreationComposer v-model:prompt="prompt" :kind="kind" :models="models" :selected="selected"
       :has-reference-video="videos.length > 0" :needs-source-video="Boolean(operation && !sourceVideo)" @source-video="pickSource"
-      :estimated-cost="quote.label" :estimate-detail="imageQuote?.detail" :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :frame-issue="frameIssue" :missing-first-frame="missingFirstFrame" @keep-frames="keepFrames" @restore-references="restoreReferences" :checking-references="referenceCheck.checking.value || mediaCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :h3-text-only="h3TextOnly" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-guidance="frameGuidance" :frame-ratio-locked="(frames && !frameGuidance) || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
+      :estimated-cost="quote.label" :estimate-detail="imageQuote?.detail" :needs-edit-instructions="needsEditInstructions" :generation-block="generationBlock" :frame-issue="frameIssue" :missing-first-frame="missingFirstFrame" @keep-frames="keepFrames" @restore-references="restoreReferences" :material-label="materialLabel" :retry-material="retryMaterial" @retry-material="refreshPreview" :checking-references="referenceCheck.checking.value || mediaCheck.checking.value" :job-busy="generationBusy" :job-label="buttonLabel" :job-spinning="submissionFeedback?.spinning" :active-task="generation.sameAsAccepted.value && !generationBusy" :h3-text-only="h3TextOnly" :creation-method="hasMethods ? method : undefined" @method="switchMethod" :frame-guidance="frameGuidance" :frame-ratio-locked="(frames && !frameGuidance) || frameRatioLocked" v-model:sample="sample" :parameters="sample ? { ...body.parameters, resolution: '480p' } : body.parameters"  :image-edit="imageEdit" @image-method="switchImageMethod" :disabled="editingLocked || opening || generation.locked.value || generation.generating.value"
       :loading="loading" :saving="saving" :checking="generation.generating.value || generation.submitting.value"
       :estimate="generation.visibleEstimate.value ? `${generation.visibleEstimate.value.amount} ${generation.visibleEstimate.value.currency}` : undefined"
       @kind="changeKind" @model="choose" @parameter="setParameter" @reference="(source, anchor) => referencePicker?.show(source, anchor)"
@@ -712,9 +742,9 @@ watch(notice, value => {
           <button v-if="operation && !sourceVideo" type="button" class="frame-picker-button" :data-studio-hint="method === 'edit' ? '选择待编辑原片' : '选择待延长原片'" :aria-label="method === 'edit' ? '选择待编辑原片' : '选择待延长原片'" :disabled="editingLocked || opening || generation.locked.value || generationBusy" @click="pickSource($event.currentTarget as HTMLElement)">
             <span aria-hidden="true">＋</span>原片
           </button>
-        <SelectedReference :can-download="canDownload" :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-for="item in imageReferences" :original-image="item === originalImage" @source="referencePicker?.show('asset', $event, 'reference_image', true)" :key="`${item.referenceKey}:${item.assetVersionId}`" :item="item" :element-alias="elementLabels.get(item.referenceKey)" :element-id="elementIds.get(item.elementRevisionId || '')" @detail="showReferenceElement" :options="roleOptions(item)" @role="changeRole(item, $event)" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
-          <SelectedReference :can-download="canDownload" v-for="(audio, index) in audios" :key="audio.referenceKey" :item="audio" :element-alias="elementLabels.get(audio.referenceKey)" :element-id="elementIds.get(audio.elementRevisionId || '')" @detail="showReferenceElement" :project-id="projectId" :label="'音频' + (index + 1)" :disabled="editingLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(audio.referenceKey)" @remove="removeSelected(audio)" />
-          <SelectedReference :can-download="canDownload" v-for="(video, index) in videos" :key="video.referenceKey" :item="video" :element-alias="elementLabels.get(video.referenceKey)" :element-id="elementIds.get(video.elementRevisionId || '')" @detail="showReferenceElement" :project-id="projectId" video
+        <SelectedReference :can-download="canDownload" :project-id="projectId" :video-model-version="selected?.kind === 'video' ? selected.versionId : undefined" v-for="item in imageReferences" :original-image="item === originalImage" @source="referencePicker?.show('asset', $event, 'reference_image', true)" :key="`${item.referenceKey}:${item.assetVersionId}`" :item="item" :review-error="reviewError(item)" :element-alias="elementLabels.get(item.referenceKey)" :element-id="elementIds.get(item.elementRevisionId || '')" @detail="showReferenceElement" :options="roleOptions(item)" @role="changeRole(item, $event)" :disabled="draftLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(item.referenceKey)" @remove="removeSelected(item)" />
+          <SelectedReference :can-download="canDownload" v-for="(audio, index) in audios" :key="audio.referenceKey" :item="audio" :review-error="reviewError(audio)" :element-alias="elementLabels.get(audio.referenceKey)" :element-id="elementIds.get(audio.elementRevisionId || '')" @detail="showReferenceElement" :project-id="projectId" :label="'音频' + (index + 1)" :disabled="editingLocked || opening || generation.locked.value" :protected="protectedReferenceKeys.includes(audio.referenceKey)" @remove="removeSelected(audio)" />
+          <SelectedReference :can-download="canDownload" v-for="(video, index) in videos" :key="video.referenceKey" :item="video" :review-error="reviewError(video)" :element-alias="elementLabels.get(video.referenceKey)" :element-id="elementIds.get(video.elementRevisionId || '')" @detail="showReferenceElement" :project-id="projectId" video
             :edit-source="operation && video === sourceVideo"
             :label="(operation ? video === sourceVideo ? '原片 · 视频 ' : '参考视频 ' : '视频 ') + (index + 1) + (referenceCheck.durations.value[video.assetVersionId] ? ' · ' + Number(referenceCheck.durations.value[video.assetVersionId]) + ' 秒' : '')"
             :video-summary="'已选视频 ' + videos.length + '/' + (selected?.videoReferenceMode?.maxReferenceVideos ?? selected?.referenceRules.roles.reference_video?.maxCount ?? videos.length) + referenceCheck.videoDuration.value"
@@ -727,8 +757,8 @@ watch(notice, value => {
             <span aria-hidden="true">＋</span>参考
           </button>
         <button v-if="references.length > 1" type="button" class="clear-references" aria-label="清空参考素材"
-          data-studio-hint="清空参考素材及对应标签" :disabled="editingLocked || opening || generationBusy || generation.locked.value"
-          @click="clearReferences"><IconTrash :size="16" /></button>
+          data-studio-hint="清空参考素材及对应标签" :disabled="clearReferencesLocked"
+          @click="clearReferencesOpen = true"><IconTrash :size="16" /></button>
       </template>
 
       <template #notices>

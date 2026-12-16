@@ -5,7 +5,7 @@ const { runInNewContext } = require('node:vm')
 const ts = require('typescript')
 const vue = require('vue')
 
-function harness(recovery) {
+function harness(recovery, onReferenceRejected) {
   if (!recovery) {
     recovery = {}
     runInNewContext(ts.transpileModule(readFileSync(require('node:path').join(__dirname,
@@ -65,7 +65,7 @@ function harness(recovery) {
               },
   })
   const scope = vue.effectScope()
-  const state = scope.run(() => exports.useGenerationSubmit(() => input.value))
+  const state = scope.run(() => exports.useGenerationSubmit(() => input.value, undefined, onReferenceRejected))
   return {
     recovery,
     state,
@@ -428,4 +428,22 @@ test('样片预览选择 1080p、4K 分别提交同一样片，再次查看打�
   await controls.submit()
   assert.equal(requests.length, before + 1)
   assert.equal(requests.at(-1).key, `sample-final-123-4k-${final.id}`)
+})
+
+test('提交时素材失效只触发素材复核，不重放生成请求', async () => {
+  for (const errorCode of ['REFERENCE_NOT_READY', 'REFERENCE_CHECK_FAILED', 'REFERENCE_ROUTE_CHANGED']) {
+    let refreshed = 0
+    const h = harness(undefined, () => refreshed++)
+    const check = h.state.check()
+    h.calls[0].resolve({ data: valid() })
+    await check
+    const submit = h.state.submit()
+    h.calls[1].reject(Object.assign(new Error('请重新检查素材'), { code: 601, errorCode }))
+    await submit
+    assert.equal(refreshed, 1)
+    assert.equal(h.state.uncertain.value, false)
+    assert.equal(h.state.quote.value, undefined)
+    assert.deepEqual(h.calls.map(call => call.type), ['validate', 'submit'])
+    h.cleanup()
+  }
 })

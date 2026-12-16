@@ -9,7 +9,7 @@ import { useReferencePreview } from '@/composables/useReferencePreview'
 import type { DraftReference } from '@/api/creation'
 import ReferenceThumbnail from './ReferenceThumbnail.vue'
 import { useReferenceName } from '@/composables/useReferenceName'
-const props = defineProps<{ canDownload?: boolean; item: DraftReference; elementAlias?: string; elementId?: string; options?: RoleOption[]; projectId: string; disabled: boolean; protected: boolean; video?: boolean; editSource?: boolean; originalImage?: boolean; label?: string; videoSummary?: string; canMoveEarlier?: boolean; sourceAction?: string; videoModelVersion?: string }>()
+const props = defineProps<{ reviewError?: string; canDownload?: boolean; item: DraftReference; elementAlias?: string; elementId?: string; options?: RoleOption[]; projectId: string; disabled: boolean; protected: boolean; video?: boolean; editSource?: boolean; originalImage?: boolean; label?: string; videoSummary?: string; canMoveEarlier?: boolean; sourceAction?: string; videoModelVersion?: string }>()
 const emit = defineEmits<{ detail: [id: string, version: string]; role: [role: string]; remove: []; moveEarlier: []; source: [anchor: HTMLElement] }>()
 const preview = useReferencePreview(() => !props.disabled, () => props.videoModelVersion, true)
 watch(() => [props.item.assetVersionId, props.item.elementRevisionId], (next, previous) => {
@@ -39,6 +39,7 @@ function enlarge() {
       :aria-label="'查看元素 @' + name" :data-studio-hint="'@' + name" @click="emit('detail', elementId, item.assetVersionId)">@{{ name }}</button>
       <button type="button" class="reference-remove" :disabled="disabled" :aria-label="'移除' + label" @click="emit('remove')"><IconX :size="12" /></button>
     </div>
+    <span v-if="reviewError" role="img" class="review-error" :aria-label="reviewError" :data-studio-hint="reviewError">!</span>
   </figure>
   <figure v-else class="selected-reference-item" :class="{ 'source-first': editSource }">
   <div ref="thumbnail" class="selected-reference" :aria-label="audio ? '已选参考音频' : video ? '已选参考视频' : '已选参考图片'">
@@ -69,6 +70,7 @@ function enlarge() {
     <button v-if="slotLabel && !frameLabel()" class="reference-replace" type="button" :disabled="disabled" :aria-label="'更换' + slotLabel" :data-studio-hint="'更换' + slotLabel" @click="thumbnail && emit('source', thumbnail)"><IconReplace :size="13" /></button>
     <button class="reference-remove" type="button" :disabled="disabled" :aria-label="`移除${audio ? '音频' : video ? '视频' : '图片'}引用 ${item.assetVersionId}`" data-studio-hint="移除引用及提示词中的对应标签" @click="$emit('remove')"><IconX :size="12" /></button>
   </div>
+    <span v-if="reviewError" role="img" class="review-error" :aria-label="reviewError" :data-studio-hint="reviewError">!</span>
   </figure>
   <ReferenceDetailDialog v-if="preview.candidate.value" :detail="preview.detail.value" :url="preview.url.value"
     :loading="preview.loading.value" :error="preview.error.value" :alias="elementAlias" :item="item"
@@ -84,7 +86,9 @@ function enlarge() {
 .selected-reference button.audio-preview { inset:0; width:100%; height:100%; align-content:center; gap:2px; border-radius:inherit; background:transparent; opacity:1; }
 .audio-preview span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; }
 .selected-reference-item.source-first { order:-1; }
-.selected-reference-item { flex:0 0 var(--composer-thumbnail-size); width:var(--composer-thumbnail-size); margin:0; }
+.review-error { position:absolute; z-index:4; top:0; left:0; display:grid; place-items:center; width:16px; height:16px; border-radius:50%; background:var(--destructive); color:var(--destructive-foreground); font-size:12px; font-weight:800; }
+.selected-reference-item:has(.review-error) .selected-reference { box-shadow:0 0 0 2px var(--destructive); }
+.selected-reference-item { position:relative; flex:0 0 var(--composer-thumbnail-size); width:var(--composer-thumbnail-size); margin:0; }
 .element-caption { position:absolute; bottom:0; left:0; right:0; z-index:1; padding:8px 3px 3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:0 0 7px 7px; background:linear-gradient(transparent,#000b); color:white; font-size:10px; line-height:14px; pointer-events:none; }
 .selected-reference { position:relative; width:100%; aspect-ratio:1; border-radius:7px; background:var(--surface-hover); }
 .selected-reference :deep(.reference-thumbnail img) { object-fit:cover; }

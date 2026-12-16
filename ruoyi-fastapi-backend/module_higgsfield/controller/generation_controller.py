@@ -28,12 +28,24 @@ generation_controller = APIRouterPro(
 
 
 @generation_controller.post('/generations/prepare-references', summary='提前准备已选参考素材')
-async def prepare_references(request: Request, payload: VideoReferenceCheck, db: Db, user: User):
+async def prepare_references(request: Request, payload: VideoReferenceCheck, db: Db, user: User, renew: bool = False):
     try:
-        await ReferencePreparationService.run(db.bind, user, payload, request.is_disconnected)
+        await ReferencePreparationService.run(db.bind, user, payload, request.is_disconnected, renew=renew)
     except ValueError:
-        WorkspaceService.conflict('REFERENCE_PREPARATION_FAILED', '参考素材尚未准备完成，提交时将重新核对')
+        WorkspaceService.conflict('REFERENCE_PREPARATION_FAILED', '参考素材尚未准备完成，请重新检查')
     return ResponseUtil.success()
+
+
+@generation_controller.post('/generations/reference-status', summary='核对参考素材可用性，下载地址按权限返回')
+async def reference_status(request: Request, payload: VideoReferenceCheck, db: Db, user: User, include_urls: bool = False):
+    try:
+        rows = await ReferencePreparationService.prepare(
+            db, user, payload, request.is_disconnected, preview=True, status_only=not include_urls
+        )
+    except ValueError:
+        WorkspaceService.conflict('REFERENCE_CHECK_FAILED', '暂时无法核对参考素材，请重新检查')
+    return ResponseUtil.success(data={'required': rows is not None, 'rows': rows or []},
+                                headers={'Cache-Control': 'no-store'})
 
 
 @generation_controller.post('/generations/preview-references', summary='查看当前模型已准备的参考地址和审核状态')

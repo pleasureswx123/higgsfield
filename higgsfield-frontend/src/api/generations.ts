@@ -45,13 +45,14 @@ export interface PreparedReference {
   validUntil?: string
   reason?: string
 }
-export const previewReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
-  request<{ code: number; data: PreparedReference[] }>({
-    url: '/api/v1/generations/preview-references', method: 'post', data, signal, timeout: 60000,
+export const referenceStatus = (data: VideoReferenceInput, signal: AbortSignal, includeUrls: boolean) =>
+  request<{ code: number; data: { required: boolean; rows: PreparedReference[] } }>({
+    url: '/api/v1/generations/reference-status', method: 'post', params: { include_urls: includeUrls },
+    data, signal, timeout: 90000,
   })
-export const prepareReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
+export const prepareReferences = (data: VideoReferenceInput, signal: AbortSignal, renew = false) =>
   request<{ code: number }>({
-    url: '/api/v1/generations/prepare-references', method: 'post', data, signal, timeout: 300000,
+    url: '/api/v1/generations/prepare-references', method: 'post', params: { renew }, data, signal, timeout: 300000,
   })
 export const checkVideoReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
   request<{ code: number; data: { issues: string[]; adapted: string[]; videoSeconds?: string; videoDurations?: Record<string, string> } }>({
@@ -85,6 +86,7 @@ export const submitGeneration = (data: GenerationSubmission, key: string) =>
   request<{ code: number; data: GenerationAccepted }>({
     url: '/api/v1/generations',
     method: 'post',
+    timeout: data.references.length ? 90000 : 15000,
     data,
     headers: { 'Idempotency-Key': key },
   })

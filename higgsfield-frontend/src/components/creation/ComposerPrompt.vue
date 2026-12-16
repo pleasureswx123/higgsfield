@@ -119,7 +119,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
 </script>
 
 <template>
-  <div class="composer-rich-prompt" :data-video-action="videoAction" :class="{ disabled, 'is-image-edit': imageEdit }">
+  <div class="composer-rich-prompt" :data-video-action="videoAction" :class="{ disabled, 'is-image-edit': imageEdit, 'is-empty': !hasPrompt }">
     <button v-if="hasPrompt || clearedPrompt" type="button" class="prompt-clear" :disabled="disabled"
       :aria-label="clearedPrompt ? '撤销清空提示词' : '清空提示词'" @click="togglePrompt">
       <IconArrowBackUp v-if="clearedPrompt" :size="16" aria-hidden="true" />
@@ -273,7 +273,8 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
   margin: 0;
   padding: 0;
 }
-:deep(.tiptap p:only-child:has(> br:only-child)::before) {
+/* 末尾换行也会产生 br，不能只用子元素数量判断正文为空。 */
+.composer-rich-prompt.is-empty :deep(.tiptap p:only-child:has(> br:only-child)::before) {
   content: var(--prompt-placeholder, '描述你想创作的画面，输入 @ 引用元素…');
   color: var(--muted-foreground);
   float: left;

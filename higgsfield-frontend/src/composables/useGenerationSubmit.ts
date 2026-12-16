@@ -9,7 +9,11 @@ import {
   type GenerationValidation,
 } from '@/api/generations'
 
-export function useGenerationSubmit(input: () => GenerationSubmission | undefined, projectId: () => string = () => input()?.projectId || '') {
+export function useGenerationSubmit(
+  input: () => GenerationSubmission | undefined,
+  projectId: () => string = () => input()?.projectId || '',
+  onReferenceRejected?: () => void,
+) {
   const auth = useAuthStore()
   let active = true,
     epoch = 0
@@ -128,6 +132,10 @@ export function useGenerationSubmit(input: () => GenerationSubmission | undefine
         finishGenerationRecovery(token, project, sent.key)
         attempt = undefined
         invalidate()
+        // 仅刷新素材状态，绝不重放本次生成。
+        const reason = (cause as { errorCode?: string }).errorCode
+        if (reason && ['REFERENCE_NOT_READY', 'REFERENCE_CHECK_FAILED', 'REFERENCE_ROUTE_CHANGED'].includes(reason))
+          onReferenceRejected?.()
       }
       error.value = cause instanceof Error ? cause.message : '提交失败，请重试'
     } finally {

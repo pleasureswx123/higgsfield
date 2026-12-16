@@ -55,3 +55,42 @@ class ReferencePreviewTests(unittest.IsolatedAsyncioTestCase):
         self.crypto.decrypt.assert_not_called()
         self.transport.register_asset.assert_not_called()
         self.transport.upload.assert_not_called()
+
+    async def test_submission_requires_all_current_versions(self):
+        from exceptions.exception import ServiceWarning
+        from module_higgsfield.entity.vo.generation_input_vo import VideoReferenceCheck
+
+        payload = VideoReferenceCheck(projectId='11', modelVersionId='5', references=[
+            dict(ordinal=0, referenceKey='1', assetVersionId='144', mediaRole='reference_video'),
+            dict(ordinal=1, referenceKey='2', assetVersionId='194', mediaRole='reference_image'),
+        ])
+        submission = SimpleNamespace(**dict(payload), parameters={})
+        image = dict(ordinal=1, assetVersionId='194', state='ready')
+        video = dict(ordinal=0, assetVersionId='144', state='ready')
+        with patch.object(ReferencePreparationService, 'prepare') as prepare:
+            for rows in ([], [image], [image, dict(video, assetVersionId='145')],
+                         *([image, dict(video, state=state)] for state in
+                           ('failed', 'unknown', 'processing', 'registering', 'expired', 'pending'))):
+                prepare.return_value = rows
+                with self.assertRaises(ServiceWarning):
+                    await ReferencePreparationService.check_ready(self.db, None, submission)
+            prepare.return_value = [image, video]
+            await ReferencePreparationService.check_ready(self.db, None, submission)
+            self.assertTrue(prepare.call_args.kwargs['status_only'])
+
+    async def test_renew_only_after_confirmed_expiry(self):
+        entry = dict(state='registered', id='asset-nova')
+        call = SimpleNamespace(response_metadata={'assetRegistrations': {'nova': entry}})
+        upload = SimpleNamespace(provider_call_id=1)
+        with (patch.object(ProviderUploadDao, 'registration', return_value=upload),
+              patch.object(ProviderUploadDao, 'lock_scope'),
+              patch.object(ProviderCallDao, 'get', return_value=call),
+              patch.object(ProviderCallDao, 'locked', return_value=call),
+              patch.object(JobLeaseDao, 'now', return_value=datetime.now(timezone.utc)),
+              patch.object(ReferencePreparationService, 'preview_item') as preview):
+            for state in ('failed', 'unknown', 'processing', 'ready', 'expired'):
+                preview.return_value = {'state': state}
+                await ReferencePreparationService.renew_expired(
+                    self.db, self.owner, self.transport, self.crypto, {'assetVersionId': '144'}, None, 3600, 'nova')
+                self.assertEqual(call.response_metadata['assetRegistrations']['nova']['state'],
+                                 'invalid' if state == 'expired' else 'registered')

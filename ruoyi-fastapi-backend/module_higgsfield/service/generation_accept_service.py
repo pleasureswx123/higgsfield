@@ -12,6 +12,7 @@ from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
 from module_higgsfield.service.generation_preparation_service import GenerationPreparationService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.write_service import WriteService
+from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
 from module_higgsfield.service.production_policy_service import ProductionPolicyService
 from utils.response_util import ResponseUtil
 
@@ -45,6 +46,12 @@ class GenerationAcceptService:
         data = payload.model_dump(by_alias=True)
         digest = WriteService.digest({'prefix': '/api/v1', 'method': 'POST', 'path': path, 'key': key})
         try:
+            checked_route = {}
+            if payload.references:
+                await WorkspaceService.authorize(db, user, int(payload.project_id), 'generation:create')
+                # 已受理的请求即使素材后来过期，仍然可以查询原回执。
+                if not await GenerationAcceptDao.existing(db, user.user.user_id, int(payload.project_id), digest):
+                    checked_route = await ReferencePreparationService.check_ready(db, user, payload)
             await WriteService.lock(db, user, path, key)
             await WorkspaceService.authorize(db, user, int(payload.project_id), 'generation:create')
             existing = await GenerationAcceptDao.existing(db, user.user.user_id, int(payload.project_id), digest)
@@ -57,6 +64,8 @@ class GenerationAcceptService:
                 WorkspaceService.conflict('GENERATION_RECEIPT_INCONSISTENT', '受理回执缺少对应任务，请联系管理员核查')
             await ProductionPolicyService.admit(db, user.user.user_id, int(payload.project_id))
             prepared = await GenerationPreparationService.prepare(db, user, payload, currencies=currencies)
+            if any(prepared['route'].get(name) != value for name, value in checked_route.items()):
+                WorkspaceService.conflict('REFERENCE_ROUTE_CHANGED', '生成通道已变化，请重新检查素材')
             previous = await previous_unknown(db, user, payload, prepared)
             if previous and previous != payload.confirmed_unknown_job_id:
                 WorkspaceService.conflict('GENERATION_DUPLICATE_UNKNOWN', '相同请求有新的未决任务，请重新检查并确认是否再次生成')

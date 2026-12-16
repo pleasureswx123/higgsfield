@@ -1,8 +1,9 @@
 """用户选定参考后，在正式提交使用的上传缓存里提前准备当前通道的媒体。"""
 
 import asyncio
-from datetime import timedelta
 from contextlib import ExitStack
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -45,7 +46,7 @@ class ReferencePreparationService:
     running = set()
 
     @classmethod
-    async def run(cls, bind, user, payload, disconnected):
+    async def run(cls, bind, user, payload, disconnected, *, renew=False):
         """断开后停止后续素材；已发出的请求用独立会话保存结果，供下一次选择复用。"""
         stopped = asyncio.Event()
 
@@ -55,7 +56,7 @@ class ReferencePreparationService:
         async def work():
             sessions = async_sessionmaker(bind, expire_on_commit=False)
             async with sessions() as db:
-                await cls.prepare(db, user, payload, obsolete)
+                await cls.prepare(db, user, payload, obsolete, renew=renew)
 
         def finished(task):
             cls.running.discard(task)
@@ -71,17 +72,21 @@ class ReferencePreparationService:
             stopped.set()
 
     @classmethod
-    async def prepare(cls, db, user, payload, disconnected, *, preview=False):
+    async def prepare(cls, db, user, payload, disconnected, *, preview=False, status_only=False, route_out=None, renew=False):
         project, model_id = int(payload.project_id), int(payload.model_version_id)
         async with cls.slots:
             if await disconnected():
                 return
-            if preview:
+            if preview and not status_only:
                 await WorkspaceService.authorize(db, user, project, 'asset:download')
             route = await GenerationRouteService.select(db, user, project, model_id, allow_queue=True)
+            if route_out is not None:
+                route_out.update({key: route[key] for key in ('accountId', 'credentialVersionId', 'connectionVersionId')})
             config = await ProviderDao.version(db, int(route['connectionVersionId']))
             row = await ModelCatalogDao.version(db, project, model_id)
-            if not row or config.adapter_version != 'videoplus-v1' or not native_gateway(config):
+            if not row:
+                WorkspaceService.conflict('REFERENCE_MODEL_UNAVAILABLE', '当前模型不可用，请重新选择')
+            if config.adapter_version != 'videoplus-v1' or not native_gateway(config):
                 return
             model, version = row
             alias = version.gateway_alias
@@ -156,11 +161,16 @@ class ReferencePreparationService:
                     result = await cls.preview_item(db, owner, transport, upload_crypto, item,
                                                     padded.digest if padded else None, policy.required_seconds,
                                                     site if portrait else None)
+                    if status_only:
+                        result.pop('url', None)
                     # 编译时角色可能被归一化或合并，按原始引用序号回传。
                     rows.extend({'ordinal': source['ordinal'], 'assetVersionId': str(item['assetVersionId']),
                                  'compiledOrdinal': item['ordinal'], **result}
                                 for source in compiled['sources'] if source['compiledOrdinal'] == item['ordinal'])
                     continue
+                if renew and portrait:
+                    await cls.renew_expired(db, owner, transport, upload_crypto, item,
+                                            padded.digest if padded else None, policy.required_seconds, site)
                 await cls.prepare_item(
                     db,
                     owner,
@@ -177,6 +187,63 @@ class ReferencePreparationService:
             if preview:
                 return rows
 
+    @classmethod
+    async def renew_expired(cls, db, owner, transport, crypto, item, rendition, seconds, site):
+        # 客户端只能请求复核。只有供应商确认当前身份失效，才允许重新注册。
+        scope = (int(item['assetVersionId']), owner['account_id'], owner['credential_version_id'])
+        upload = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
+        if not upload:
+            return
+        call_id = upload.provider_call_id
+        call = await ProviderCallDao.get(db, call_id)
+        entry = dict(call.response_metadata['assetRegistrations'][site])
+        if entry['state'] != 'registered':
+            return
+        result = await cls.preview_item(db, owner, transport, crypto, item, rendition, seconds, site)
+        if result['state'] != 'expired':
+            return
+        await ProviderUploadDao.lock_scope(db, *scope)
+        latest = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
+        if latest and latest.provider_call_id == call_id:
+            locked = await ProviderCallDao.locked(db, call_id)
+            if locked.response_metadata['assetRegistrations'][site] == entry:
+                AssetRegistrationRecovery.save(locked, site, dict(entry, state='invalid'),
+                                               await JobLeaseDao.now(db), 'reference-preparation')
+        await db.commit()
+
+    @classmethod
+    async def check_ready(cls, db, user, payload):
+        # 在受理事务加锁前核对供应商，避免外部查询占用写锁或提交受理事务。
+        from module_higgsfield.entity.vo.generation_input_vo import VideoReferenceCheck
+
+        async def never_disconnected():
+            return False
+
+        task = payload.parameters.get('omni_reference_task_type')
+        route = {}
+        try:
+            check = VideoReferenceCheck(
+                project_id=payload.project_id, model_version_id=payload.model_version_id,
+                references=payload.references, task_type=task if task in ('edit', 'extend') else None,
+                extend_direction=payload.parameters.get('extend_direction') if task == 'extend' else None,
+            )
+            rows = await cls.prepare(db, user, check, never_disconnected, preview=True, status_only=True, route_out=route)
+        except (ValueError, TimeoutError):
+            WorkspaceService.conflict('REFERENCE_CHECK_FAILED', '暂时无法核对参考素材，请重新检查')
+        # 非直传通道沿用原有的输入校验。
+        if rows is not None:
+            now = await JobLeaseDao.now(db) if any(r.get('validUntil') for r in rows) else None
+            states = {(r['ordinal'], r['assetVersionId']): r for r in rows}
+            for item in payload.references:
+                row = states.get((item.ordinal, str(item.asset_version_id)))
+                if row and row.get('validUntil') and datetime.fromisoformat(row['validUntil']) <= now:
+                    WorkspaceService.conflict('REFERENCE_NOT_READY', '参考素材地址已过期，请重新检查')
+                if not row or row['state'] != 'ready':
+                    reason = '未通过审核，请更换素材' if row and row['state'] == 'failed' else '尚未就绪，请重新检查'
+                    WorkspaceService.conflict('REFERENCE_NOT_READY', f'第 {item.ordinal + 1} 项参考素材{reason}')
+        await db.commit()
+        return route
+
     @staticmethod
     async def preview_item(db, owner, transport, crypto, item, rendition, seconds, site):
         """沿用正式上传的复用范围，不发起上传、注册、重试或生成。"""
@@ -187,6 +254,9 @@ class ReferencePreparationService:
             if not upload or not upload.url_ciphertext:
                 return {'state': 'pending'}
             url = crypto.decrypt(upload.url_ciphertext, upload.provider_upload_id, upload.credential_version_id)
+            address = urlsplit(url)
+            if address.scheme not in ('http', 'https') or not address.hostname:
+                return {'state': 'pending'}
             return {'state': 'ready', 'url': url, 'validUntil': (upload.expires_time - timedelta(seconds=seconds)).isoformat()}
 
         upload = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
@@ -197,6 +267,8 @@ class ReferencePreparationService:
         if entry.get('state') != 'registered':
             return {'state': 'registering' if entry.get('state') == 'registering' else 'unregistered'}
         identity = entry.get('id')
+        if not isinstance(identity, str) or not identity.strip():
+            return {'state': 'unknown'}
         # 查询期间释放数据库事务，下载签名地址不能替代人物素材 ID。
         await db.commit()
         try:
@@ -261,7 +333,7 @@ class ReferencePreparationService:
                 if old:
                     call = await ProviderCallDao.get(db, old.provider_call_id)
                     entry = call.response_metadata['assetRegistrations'][site]
-                    if entry['state'] != 'invalid' or entry.get('refreshUpload'):
+                    if entry['state'] != 'invalid':
                         await db.commit()
                         return
             upload = await ProviderUploadDao.reusable(

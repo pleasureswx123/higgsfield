@@ -86,6 +86,25 @@ class GenerationAcceptTests(unittest.IsolatedAsyncioTestCase):
                     missing_budget_policy='reject',
                 )
 
+    async def test_reference_rejection_before_accept_and_replay(self):
+        from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
+        from module_higgsfield.entity.vo.reference_vo import Reference
+
+        self.payload.references = [Reference(referenceKey='1', assetVersionId='12', mediaRole='reference_image', ordinal=0)]
+        key = str(uuid4())
+        with patch.object(ReferencePreparationService, 'prepare') as check:
+            check.return_value = [dict(ordinal=0, assetVersionId='12', state='failed')]
+            with self.assertRaises(ServiceWarning):
+                await self.accept(key)
+            check.return_value = [dict(ordinal=0, assetVersionId='12', state='ready')]
+            receipt, replay = await self.accept(key)
+            self.assertFalse(replay)
+            check.return_value = []
+            again, replay = await self.accept(key)
+            self.assertTrue(replay)
+            self.assertEqual(again['data']['id'], receipt['data']['id'])
+            self.assertEqual(check.await_count, 2)
+
     async def test_duplicate_unknown_needs_specific_confirmation(self):
         self.prepared['inputSnapshot']['compiled']['promptParagraphs'] = [[{'type': 'text', 'text': '重复核查'}]]
         first, _ = await self.accept(str(uuid4()))

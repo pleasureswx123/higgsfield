@@ -30,6 +30,8 @@ const props = withDefaults(defineProps<{
   needsSourceVideo?: boolean
   hasReferenceVideo?: boolean
   needsEditInstructions?: boolean
+  materialLabel?: string
+  retryMaterial?: boolean
   checkingReferences?: boolean
   generationBlock?: string
   frameGuidance?: boolean
@@ -55,6 +57,7 @@ const props = withDefaults(defineProps<{
 const sample = defineModel<boolean>('sample', { default: false })
 const prompt = defineModel<string>('prompt', { required: true })
 const emit = defineEmits<{
+  retryMaterial: []
   kind: [kind: 'image' | 'video']
   model: [versionId: string]
   parameter: [name: string, value: Scalar | undefined]
@@ -583,10 +586,11 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
           :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }"
           popper-class="composer-generation-hint">
           <div class="generate-surface" @pointerleave="overEstimate = false">
-            <button type="button" class="composer-generate" :aria-description="generationHint" :aria-busy="checking || jobBusy || checkingReferences" :disabled="Boolean(generationBlock) || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
-              <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : checkingReferences ? '检查素材…' : needsEditInstructions ? '填写修改说明' : generationLabel }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
+            <button type="button" class="composer-generate" :aria-description="generationHint" :aria-busy="checking || jobBusy || checkingReferences" :disabled="Boolean(generationBlock) || Boolean(materialLabel) || checkingReferences || disabled || saving || checking || jobBusy || activeTask || (!projectRequired && (!selected || Boolean(sizeIssue)))" @click="projectRequired ? emit('project') : emit('generate')">
+              <strong>{{ projectRequired ? '选择项目' : checking ? (jobLabel || '提交中…') : jobBusy ? (jobLabel || '等待启动') : activeTask ? '已提交' : materialLabel ? materialLabel : checkingReferences ? '检查素材…' : needsEditInstructions ? '填写修改说明' : generationLabel }}<span v-if="checking || (jobBusy && jobSpinning !== false)" class="generate-spinner" aria-hidden="true"></span></strong>
             </button>
-            <span v-if="estimatedCost && !projectRequired && !checking && !jobBusy && !activeTask" class="composer-estimate" aria-live="polite" @pointerenter="overEstimate = true" @pointerleave="overEstimate = false">{{ estimatedCost }} <slot name="estimate-info" /></span>
+            <button v-if="retryMaterial && !projectRequired && !checking && !jobBusy && !activeTask" type="button" class="material-retry" @click.stop="emit('retryMaterial')">重新检查</button>
+            <span v-else-if="estimatedCost && !projectRequired && !checking && !jobBusy && !activeTask" class="composer-estimate" aria-live="polite" @pointerenter="overEstimate = true" @pointerleave="overEstimate = false">{{ estimatedCost }} <slot name="estimate-info" /></span>
           </div>
         </ElTooltip>
       </div>
@@ -652,7 +656,9 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
 .generate-surface:has(.composer-generate:disabled) { cursor:not-allowed; }
 .generate-surface .composer-generate::after { content:""; position:absolute; inset:0; border-radius:13px; }
 .composer-estimate { display:flex; align-items:center; justify-content:center; font-size:11px; gap:2px; pointer-events:none; }
-.composer-submit.has-frame-issue, .composer-submit:has(.composer-estimate) { flex-basis:168px; }
+.generate-surface .material-retry, .generate-surface .composer-estimate { height:20px; min-height:20px; line-height:20px; }
+.material-retry { position:relative; z-index:1; font-size:11px; padding:0 5px; cursor:pointer; text-decoration:underline; }
+.composer-submit:has(.generate-surface), .composer-submit.has-frame-issue { flex-basis:168px; }
 .composer-generate strong { display:flex; align-items:center; gap:6px; font-weight:700; }
 .composer-generate .generate-spinner { width:12px; height:12px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:generate-spin .7s linear infinite; }
 .composer-generate[aria-busy="true"] { cursor:wait; }

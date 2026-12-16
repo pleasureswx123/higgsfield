@@ -21,26 +21,47 @@ test('切换 Eva 和 Nova 丢弃迟到响应，关闭预览清空链接', async 
   const modules = {
     vue,
     '@/stores/auth': { useAuthStore: () => ({ token: 'test' }) },
-    '@/api/generations': { previewReferences: (payload, signal) => new Promise(resolve => calls.push({ payload, signal, resolve })) },
+    '@/api/generations': { referenceStatus: (payload, signal, includeUrls) => new Promise(resolve => calls.push({ payload, signal, includeUrls, resolve })) },
   }
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports: result, require: name => modules[name], AbortController,
     setTimeout: fn => timers.push(fn), clearTimeout: () => {} })
-  const input = vue.ref({ modelVersionId: 'eva' })
+  const refs = [{ ordinal: 0, assetVersionId: '144' }, { ordinal: 1, assetVersionId: '194' }]
+  const input = vue.ref({ modelVersionId: 'eva', references: refs })
+  const show = vue.ref(true)
   const scope = vue.effectScope()
-  const state = scope.run(() => result.usePreparedReferencePreview(() => input.value, () => false))
+  const state = scope.run(() => result.usePreparedReferencePreview(() => input.value, () => false, () => show.value, () => {}))
   const first = timers.shift()()
-  input.value = { modelVersionId: 'nova' }
+  input.value = { modelVersionId: 'nova', references: refs }
   const second = timers.shift()()
   assert.ok(calls[0].signal.aborted)
-  calls[1].resolve({ data: [{ state: 'ready', url: 'asset://asset-nova' }] })
+  const ready = refs.map(item => ({ ...item, state: 'ready', url: 'asset://asset-nova' }))
+  const response = rows => ({ data: { required: true, rows } })
+  calls[1].resolve(response(ready))
   await second
-  calls[0].resolve({ data: [{ state: 'ready', url: 'asset://asset-eva' }] })
+  calls[0].resolve(response([]))
   await first
   assert.equal(state.rows.value[0].url, 'asset://asset-nova')
-  input.value = undefined
+  assert.equal(state.status.value, '')
+  show.value = false
   assert.equal(state.rows.value.length, 0)
+  assert.ok(state.status.value)
+  const closed = timers.shift()()
+  assert.equal(calls[2].includeUrls, false)
+  calls[2].resolve(response([{ ...refs[0], state: 'failed', reason: '版权限制' }, ready[1]]))
+  await closed
+  assert.equal(state.label.value, '请更换参考素材')
+  assert.match(state.status.value, /版权限制/)
+  for (const rows of [[], ready.slice(1), [ready[1], ready[1]], [{ ...ready[0], state: 'unknown' }, ready[1]]]) {
+    state.refresh()
+    const check = timers.shift()()
+    calls.at(-1).resolve(response(rows))
+    await check
+    assert.ok(state.status.value)
+  }
+  input.value = undefined
+  assert.equal(state.status.value, '')
   scope.stop()
 })
 test('视频、图片与音频按素材版本展示链接，保留提示词的媒体序号', () => {
