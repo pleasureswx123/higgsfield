@@ -21,12 +21,12 @@ class AssetDao:
     """上传与素材数据库操作；文件IO不在DAO执行。"""
 
     @staticmethod
-    def version_origins(space_id, version_ids=None):
+    def version_origins(space_id, version_ids=None, *, removed=False):
         # 沿当前不可变版本的复制来源追溯，用 UNION 去重终止意外循环。
         source = select(HfAssetVersion.version_id.label('root_id'), HfAssetVersion.version_id,
             HfAssetVersion.source_asset_version_id, HfAssetVersion.source_output_id).join(
                 HfAsset, HfAsset.current_version_id == HfAssetVersion.version_id
-            ).where(HfAsset.space_id == space_id, HfAsset.del_flag == '0')
+            ).where(HfAsset.space_id == space_id, HfAsset.del_flag == ('2' if removed else '0'))
         if version_ids is not None:
             source = source.where(HfAssetVersion.version_id.in_(version_ids))
         source = source.cte('asset_origin', recursive=True)
@@ -36,10 +36,10 @@ class AssetDao:
         return source
 
     @staticmethod
-    async def generated_versions(db, space_id, version_ids):
+    async def generated_versions(db, space_id, version_ids, *, removed=False):
         if not version_ids:
             return set()
-        source = AssetDao.version_origins(space_id, version_ids)
+        source = AssetDao.version_origins(space_id, version_ids, removed=removed)
         return set(await db.scalars(select(source.c.root_id).where(source.c.source_output_id.is_not(None))))
 
     @staticmethod
@@ -69,8 +69,10 @@ class AssetDao:
     @staticmethod
     async def trash(db, project_id, owner_id, page_num, page_size):
         query = (
-            select(HfRecycleEntry, HfAsset)
+            select(HfRecycleEntry, HfAsset, HfStoredFile.width, HfStoredFile.height)
             .join(HfAsset, HfAsset.asset_id == HfRecycleEntry.target_id)
+            .outerjoin(HfAssetVersion, HfAssetVersion.version_id == HfAsset.current_version_id)
+            .outerjoin(HfStoredFile, HfStoredFile.file_id == HfAssetVersion.file_id)
             .where(
                 HfRecycleEntry.project_id == project_id,
                 HfRecycleEntry.target_kind == 'asset',

@@ -1,7 +1,9 @@
 import { onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue'
+import { canRetainList } from '@/utils/listFeedback'
 import { ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import {
+  copyElement,
   listElements,
   listElementTrash,
   recycleElement,
@@ -15,6 +17,45 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
   const auth = useAuthStore()
   let epoch = 0, interaction = 0, alive = true, active = visible(), mountedActive = true
   const currentSession = (ticket: number) => alive && ticket === epoch && Boolean(auth.token)
+  const pinKey = () => 'element-pins:' + auth.user?.user?.userId + ':' + projectId
+  function readPins(): string[] {
+    try {
+      return (localStorage.getItem(pinKey()) || '').split(',').filter(id => /^[1-9]\d{0,18}$/.test(id)).slice(0, 50)
+    } catch { return [] }
+  }
+  const pins = ref(readPins())
+  const pinned = (id: string) => pins.value.includes(id)
+  function togglePin(id: string) {
+    if (!pinned(id) && pins.value.length >= 50) throw new Error('最多固定 50 个元素，请先取消部分固定')
+    const next = pinned(id) ? pins.value.filter(item => item !== id) : [id, ...pins.value]
+    localStorage.setItem(pinKey(), next.join(','))
+    pins.value = next
+    if (page.value !== 1) page.value = 1
+    else void reconcilePage()
+  }
+  const duplicateKeys = new Map<string, string>()
+  async function duplicate(row: ElementRecord) {
+    if (!active || pending.value || !auth.token) return
+    const ticket = epoch
+    const identity = JSON.stringify([row.id, row.revision, row.currentRevisionId])
+    const key = duplicateKeys.get(identity) || crypto.randomUUID()
+    duplicateKeys.set(identity, key)
+    pending.value = true
+    try {
+      const result = await copyElement(row.id, {
+        targetProjectId: projectId, sourceRevisionId: row.currentRevisionId,
+        targetFolderId: row.folderId, alias: row.alias, autoAlias: true,
+        name: Array.from(row.name).slice(0, 197).join('') + ' 副本',
+      }, key)
+      if (!currentSession(ticket)) return
+      duplicateKeys.delete(identity)
+      if (page.value !== 1) page.value = 1
+      else await reconcilePage()
+      if (currentSession(ticket)) return result.data
+    } finally {
+      if (currentSession(ticket)) pending.value = false
+    }
+  }
   const rows = ref<ElementRecord[]>([]),
     recycled = ref<RecycledElement[]>([]),
     total = ref(0),
@@ -32,6 +73,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
     editingId = ref<string | null>(null)
   let controller: AbortController | undefined
   let correctingPage = false
+  let loadedQuery = ''
   const keys = new Map<string, string>()
   const refresh = () => loadPage(false)
   const reconcilePage = () => loadPage(true)
@@ -43,6 +85,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
     loading.value = !quiet
     error.value = ''
     const requestedPage = page.value
+    const query = JSON.stringify([trash.value, requestedPage, search.value, folderId.value, category.value, group.value, workStatus.value])
     async function correctPage(count: number) {
       const lastPage = Math.max(1, Math.ceil(count / 30))
       if (requestedPage <= lastPage) return false
@@ -62,6 +105,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
           if (await correctPage(result.total)) return
           if (current.signal.aborted) return
           recycled.value = result.rows
+          loadedQuery = query
           total.value = result.total
         }
       } else {
@@ -69,6 +113,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
           projectId,
           {
             pageNum: requestedPage,
+            pinned: pins.value.join(',') || undefined,
             q: search.value,
             folderId: folderId.value || undefined,
             category: category.value || undefined,
@@ -81,12 +126,15 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
           if (await correctPage(result.total)) return
           if (current.signal.aborted) return
           rows.value = result.rows
+          loadedQuery = query
           total.value = result.total
         }
       }
     } catch (cause) {
       if (!current.signal.aborted) {
-        if (!quiet) { rows.value = []; recycled.value = []; total.value = 0 }
+        if (loadedQuery !== query || !canRetainList(cause)) {
+          rows.value = []; recycled.value = []; total.value = 0
+        }
         error.value = cause instanceof Error ? cause.message : '元素加载失败'
       }
     } finally {
@@ -140,7 +188,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
   watch(trash, filter)
   void refresh()
   function clear() {
-    epoch++; controller?.abort(); keys.clear(); rows.value = []; recycled.value = []
+    epoch++; controller?.abort(); keys.clear(); duplicateKeys.clear(); pins.value = readPins(); rows.value = []; recycled.value = []
     total.value = 0; loading.value = false; pending.value = false; error.value = ''
     editorOpen.value = false; editingId.value = null
   }
@@ -165,6 +213,7 @@ export function useElements(projectId: string, visible: () => boolean = () => tr
   return {
     rows,
     recycled,
+    pinned, togglePin, duplicate,
     total,
     page,
     search,

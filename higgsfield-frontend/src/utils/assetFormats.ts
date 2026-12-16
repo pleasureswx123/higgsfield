@@ -3,7 +3,12 @@ export const documentFormats = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 } as const
-export type AssetFileType = 'image' | 'video' | keyof typeof documentFormats
+export const assetMediaLabels = { image: '图片', video: '视频', audio: '音频' } as const
+export type AssetFileType = keyof typeof assetMediaLabels | keyof typeof documentFormats
+export function fileTypeLabel(type: AssetFileType) {
+  const labels: Partial<Record<AssetFileType, string>> = assetMediaLabels
+  return labels[type] ?? type.toUpperCase()
+}
 export const assetAccept = 'image/png,image/jpeg,image/webp,.heic,.heif,video/mp4,video/webm,.mov,.mp3,.wav,.pdf,.txt,.md,.html,.docx,.pptx'
 export function assetUploadMime(file: Pick<File, 'name' | 'type'>): string {
   const suffix = file.name.split('.').pop()?.toLowerCase() || ''

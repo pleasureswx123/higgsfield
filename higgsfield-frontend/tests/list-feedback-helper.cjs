@@ -1,0 +1,6 @@
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { runInNewContext } = require('node:vm')
+const ts = require('typescript')
+const source = readFileSync(join(__dirname, '../src/utils/listFeedback.ts'), 'utf8')
+runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports })

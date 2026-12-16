@@ -78,43 +78,55 @@ class FolderContentService:
                 continue
             for permission in ('asset:read', 'asset:reference'):
                 await WorkspaceService.authorize(db, user, project_id, permission, owner_id=source.create_user_id)
-            version = await AssetDao.version(db, source.current_version_id)
-            file = await AssetDao.file(db, version.file_id)
-            if file.state != '1':
-                WorkspaceService.conflict('FILE_NOT_READY', '目录内容尚未归档，不能复制')
-            copied = await AssetDao.add(
-                db,
-                HfAsset,
-                space_id=space_id,
-                asset_name=source.asset_name,
-                media_type=source.media_type,
-                create_user_id=user.user.user_id,
-                revision=1,
-                del_flag='0',
-                **audit,
-            )
-            copied_version = await AssetDao.add(
-                db,
-                HfAssetVersion,
-                asset_id=copied.asset_id,
-                version_no=1,
-                file_id=file.file_id,
-                create_user_id=user.user.user_id,
-                media_metadata=version.media_metadata,
-                source_asset_version_id=version.version_id,
-                **audit,
-            )
-            copied.current_version_id = copied_version.version_id
-            copied_entry = await AssetDao.add(
-                db,
-                HfFolderEntry,
-                space_id=space_id,
-                folder_id=target_id,
-                asset_id=copied.asset_id,
-                revision=1,
-                order_num=entry.order_num,
-                **audit,
+            copied_entry, _ = await FolderContentService.copy_asset(
+                db, user, source, entry, space_id, target_id, audit
             )
 
         if entry_id is not None:
             return copied_entry
+
+    @staticmethod
+    async def copy_asset(db, user, source, entry, space_id, target_id, audit):
+        """调用者已核验来源、目标权限和目录，在同一事务中复制当前版本。"""
+        version = await AssetDao.version(db, source.current_version_id)
+        if version is None or version.asset_id != source.asset_id:
+            WorkspaceService.conflict('FILE_NOT_READY', '来源素材版本不可用')
+        file = await AssetDao.file(db, version.file_id)
+        if not file or file.state != '1':
+            WorkspaceService.conflict('FILE_NOT_READY', '目录内容尚未归档，不能复制')
+        copied = await AssetDao.add(
+            db,
+            HfAsset,
+            space_id=space_id,
+            asset_name=source.asset_name,
+            media_type=source.media_type,
+            is_fictional_person=source.is_fictional_person,
+            create_user_id=user.user.user_id,
+            revision=1,
+            del_flag='0',
+            **audit,
+        )
+        copied_version = await AssetDao.add(
+            db,
+            HfAssetVersion,
+            asset_id=copied.asset_id,
+            version_no=1,
+            file_id=file.file_id,
+            create_user_id=user.user.user_id,
+            media_metadata=version.media_metadata,
+            source_asset_version_id=version.version_id,
+            **audit,
+        )
+        copied.current_version_id = copied_version.version_id
+        copied_entry = await AssetDao.add(
+            db,
+            HfFolderEntry,
+            space_id=space_id,
+            folder_id=target_id,
+            asset_id=copied.asset_id,
+            revision=1,
+            order_num=entry.order_num,
+            **audit,
+        )
+
+        return copied_entry, copied_version

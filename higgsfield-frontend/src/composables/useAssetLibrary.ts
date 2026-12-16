@@ -1,4 +1,4 @@
-import { onActivated, onBeforeUnmount, onDeactivated, ref, watch, type Ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch, type Ref } from 'vue'
 import {
   listAssets,
   readMedia,
@@ -8,6 +8,7 @@ import {
 } from '@/api/assets'
 import { assetExtension, type AssetFileType } from '@/utils/assetFormats'
 import { useAuthStore } from '@/stores/auth'
+import { canRetainList } from '@/utils/listFeedback'
 import { libraryWindow } from '@/utils/libraryWindow'
 
 export function useAssetLibrary(
@@ -49,53 +50,84 @@ export function useAssetLibrary(
     filter()
   }
   let listController: AbortController | undefined, mediaController: AbortController | undefined
-  let correctingPage = false
-  async function refresh() {
+  const pageSize = 30
+  const loadingMore = ref(false)
+  const moreError = ref('')
+  const hasMore = computed(() => rows.value.length > 0 && page.value * pageSize < total.value)
+  let loadedQuery = ''
+
+  function refresh() {
+    return load(false)
+  }
+  async function loadMore() {
+    if (!hasMore.value || loading.value || loadingMore.value || error.value) return
+    await load(true)
+  }
+  async function load(append: boolean) {
     if (!active || !auth.token) return
     listController?.abort()
     const controller = new AbortController()
     listController = controller
-    loading.value = true
+    const params = {
+      ...libraryWindow(dates.value),
+      folderId: folderId.value,
+      includeDescendants: !folderId.value || includeDescendants.value,
+      creatorId: creatorId.value || undefined,
+      q: search.value,
+      fileType: fileType.value || undefined,
+      activity: activity.value || undefined,
+    }
+    const query = JSON.stringify(params)
+    const sameQuery = query === loadedQuery
+    const target = sameQuery ? page.value + Number(append) : 1
+    loadingMore.value = append && sameQuery
+    loading.value = !loadingMore.value
     error.value = ''
-    const requestedPage = page.value
+    moreError.value = ''
     try {
-      const data = await listAssets(
-        projectId,
-        {
-          ...libraryWindow(dates.value),
-          folderId: folderId.value,
-          includeDescendants: !folderId.value || includeDescendants.value,
-          creatorId: creatorId.value || undefined,
-          q: search.value,
-          pageNum: requestedPage,
-          fileType: fileType.value || undefined,
-          activity: activity.value || undefined,
-        },
-        controller.signal,
-      )
-      if (!controller.signal.aborted) {
-        creators.value = data.creators ?? {}
-        const lastPage = Math.max(1, Math.ceil(data.total / 30))
-        if (requestedPage > lastPage) {
-          correctingPage = true
-          page.value = lastPage
-          correctingPage = false
-          rows.value = []
-          total.value = data.total
-          if (data.total > 0) await refresh()
-          return
+      // 刷新时一次性替换已浏览的范围，避免列表先缩回第一页。
+      const next = new Map<string, LibraryEntry>()
+      let start = 1
+      if (loadingMore.value && rows.value.length === page.value * pageSize) {
+        for (const row of rows.value) next.set(row.id, row)
+        start = target
+      }
+      for (let i = start; i <= target; i++) {
+        const data = await listAssets(projectId, { ...params, pageNum: i }, controller.signal)
+        if (controller.signal.aborted) return
+        // 追加期间有新增或删除，原分页边界已移动，重新对齐已加载的范围。
+        if (start > 1 && data.total !== total.value) {
+          next.clear()
+          start = 1
+          i = 0
+          continue
         }
-        rows.value = data.rows
-        total.value = data.total
+        for (const row of data.rows) next.set(row.id, row)
+        if (i === target || i * pageSize >= data.total) {
+          creators.value = data.creators ?? {}
+          rows.value = [...next.values()]
+          loadedQuery = query
+          total.value = data.total
+          page.value = i
+          break
+        }
       }
     } catch (cause) {
-      if (!controller.signal.aborted) {
+      if (controller.signal.aborted) return
+      if (!sameQuery || !canRetainList(cause)) {
         rows.value = []
         total.value = 0
-        error.value = cause instanceof Error ? cause.message : '素材加载失败'
+        page.value = 1
+        loadedQuery = ''
       }
+      const message = cause instanceof Error ? cause.message : '素材加载失败'
+      if (loadingMore.value && rows.value.length) moreError.value = message
+      else error.value = message
     } finally {
-      if (!controller.signal.aborted) loading.value = false
+      if (!controller.signal.aborted) {
+        loading.value = false
+        loadingMore.value = false
+      }
     }
   }
   function closePreview() {
@@ -153,8 +185,8 @@ export function useAssetLibrary(
     }
   }
   function filter() {
-    if (page.value !== 1) page.value = 1
-    else void refresh()
+    page.value = 1
+    void refresh()
   }
   watch(
     folderId,
@@ -166,14 +198,11 @@ export function useAssetLibrary(
     },
     { immediate: true },
   )
-  watch(
-    page,
-    () => {
-      if (!correctingPage) void refresh()
-    },
-    { flush: 'sync' },
-  )
   function clear() {
+    page.value = 1
+    loadedQuery = ''
+    loadingMore.value = false
+    moreError.value = ''
     creators.value = {}
     creatorId.value = ''
     lastViewedId.value = null
@@ -191,6 +220,7 @@ export function useAssetLibrary(
     active = false
     listController?.abort()
     loading.value = false
+    loadingMore.value = false
     mediaController?.abort()
     mediaLoading.value = false
   }
@@ -233,6 +263,10 @@ export function useAssetLibrary(
     rows,
     total,
     page,
+    hasMore,
+    loadMore,
+    loadingMore,
+    moreError,
     search,
     creators,
     creatorId,

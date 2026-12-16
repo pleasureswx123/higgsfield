@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadFailure from '@/components/shared/LoadFailure.vue'
 import LoadingState from '@/components/shared/LoadingState.vue'
 import { useGenerationActivity } from '@/composables/useGenerationActivity'
 import ProjectSwitcher from './ProjectSwitcher.vue'
@@ -8,7 +9,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { SidebarMenu, SidebarMenuItem, SidebarMenuButton } from '@/components/ui/sidebar'
 import type { ElementRecord } from '@/api/elements'
 import type { Project } from '@/api/projects'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { IconDotsVertical, IconAdjustmentsHorizontal, IconAt, IconPhotoVideo, IconSparkles } from '@tabler/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useProjectWorkspace } from '@/composables/useProjectWorkspace'
@@ -79,6 +80,10 @@ const creation = ref<InstanceType<typeof ProjectCreation>>()
 const permissionEpoch = ref(0)
 function memberChanged() { permissionEpoch.value++; void load() }
 const selectedAssetCount = ref(0)
+const creationVisible = computed(() =>
+  tab.value === 'creation' ||
+  (tab.value === 'folders' && !selectedAssetCount.value && route.query.folderView !== 'trash'),
+)
 const emptyFolderState = ref<{ folderId: string | null; empty: boolean }>({ folderId: null, empty: false })
 const folderLanding = computed(() => tab.value === 'folders' && route.query.folderView !== 'trash' && emptyFolderState.value.empty && emptyFolderState.value.folderId === (typeof route.query.folder === 'string' ? route.query.folder : null))
 const folderWorkspace = ref<InstanceType<typeof ProjectFolders>>()
@@ -86,15 +91,42 @@ const useError = ref('')
 async function useElements(items: ElementRecord[], completed?: () => void) {
   useError.value = ''
   if (!brief.value?.allowedActions.includes('generation:create') || !creation.value) return
-  if (await creation.value.useElements(items)) { completed?.(); tab.value = 'creation' }
-  else useError.value = creation.value?.useError || '创作区正在处理其他操作，请稍后重试'
+  if (!await creation.value.useElements(items)) {
+    useError.value = creation.value?.useError || '创作区正在处理其他操作，请稍后重试'
+    return
+  }
+  completed?.()
+  // 从回收站进入元素库时，先清除旧视图再显示创作栏。
+  const target = brief.value?.allowedActions.includes('asset:read') ? 'folders' : 'creation'
+  await router.replace({ query: {
+    ...route.query, tab: target, folderView: undefined, asset: undefined, assetVersion: undefined,
+    previewFrom: undefined, elementDetail: undefined, element: undefined,
+  } })
 }
 const route = useRoute()
 const router = useRouter()
+// 素材和元素共用窗口滚动条，在较短的列表截断滚动位置前记住各自的浏览进度。
+const scrollPositions = new Map<string, number>()
+const listKey = computed(() => {
+  if (tab.value === 'folders') return 'folders:' + (route.query.folderView || route.query.folder || 'all')
+  return tab.value === 'elements' ? 'elements' : ''
+})
+watch(() => props.projectId, () => scrollPositions.clear())
+watch(listKey, async (key, previous) => {
+  if (previous) scrollPositions.set(previous, window.scrollY)
+  if (!key) return
+  await nextTick()
+  if (key === listKey.value && route.params.id === props.projectId) {
+    window.scrollTo({ top: scrollPositions.get(key) ?? 0, behavior: 'instant' })
+  }
+})
 // 导航选择与地址栏一致，刷新后仍恢复当前页面。
 watch(tab, value => {
   if (route.params.id === props.projectId && route.query.tab !== value)
-    void router.replace({ query: { ...route.query, tab: value } })
+    void router.replace({ query: {
+      ...route.query, tab: value, folderView: undefined, asset: undefined, assetVersion: undefined,
+      previewFrom: undefined, elementDetail: undefined, element: value === 'elements' ? route.query.element : undefined,
+    } })
 })
 watch(
   () => [route.params.id, route.query.tab],
@@ -159,7 +191,8 @@ watch(
   />
   <p v-if="useError" class="project-error" role="alert">{{ useError }}</p>
   <LoadingState v-if="loading && !brief">正在加载项目工作区…</LoadingState>
-  <div v-if="error" class="project-error" role="alert">
+  <LoadFailure v-else-if="error && !brief" title="项目工作区加载失败" :message="error" @retry="reload" />
+  <div v-else-if="error" class="project-error" role="alert">
     <p>{{ error }}</p>
     <Button variant="outline" :disabled="saving" @click="reload">重新加载</Button>
     <p v-if="dirty" class="muted">未保存正文仍保留在编辑区，请先复制需要保留的内容。</p>
@@ -205,7 +238,7 @@ watch(
   />
 
   </TabsContent>
-  <ProjectFolders @empty-change="emptyFolderState = $event" ref="folderWorkspace" @selection-change="selectedAssetCount = $event"
+  <ProjectFolders @use-elements="useElements" @empty-change="emptyFolderState = $event" ref="folderWorkspace" @selection-change="selectedAssetCount = $event"
     v-if="brief?.allowedActions.includes('asset:read')"
     v-show="tab === 'folders'"
     :visible="route.params.id === projectId"
@@ -231,9 +264,10 @@ watch(
     :use-error="useError"
     @use="useElements"
   />
-  <ProjectCreation :current-folder="tab === 'folders' && typeof route.query.folder === 'string' ? route.query.folder : null" :can-create-folder="brief?.allowedActions.includes('folder:write')" @folders-changed="folderWorkspace?.refreshAll()" ref="creation" :activity="activity" :dock="tab === 'folders' && !folderLanding" :landing="tab === 'creation' || folderLanding" :empty-folder="folderLanding" :project-name="project.name" @assets-changed="folders => folderWorkspace?.refreshGenerated(folders)"
+  <ProjectCreation :actions="brief?.allowedActions" :can-download="brief?.allowedActions.includes('asset:download')" :current-folder="tab === 'folders' && typeof route.query.folder === 'string' ? route.query.folder : null" :can-create-folder="brief?.allowedActions.includes('folder:write')" @folders-changed="folderWorkspace?.refreshAll()" ref="creation" :activity="activity" :dock="tab === 'folders' && !folderLanding" :landing="tab === 'creation' || folderLanding" :empty-folder="folderLanding" :project-name="project.name" @assets-changed="folders => folderWorkspace?.refreshGenerated(folders)"
     v-if="brief?.allowedActions.includes('generation:create')"
-    v-show="tab === 'creation' || (tab === 'folders' && !selectedAssetCount && route.query.folderView !== 'trash')"
+    v-show="creationVisible"
+    :hidden="!creationVisible"
     :project-id="projectId"
   />
   </Tabs>

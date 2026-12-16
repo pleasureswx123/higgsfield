@@ -299,7 +299,7 @@ test('删除当前目录后返回父目录，不再读取已删除目录', async
   const h=harness(), parent={id:'20',name:'父目录',projectId:'9007199254740993'}, child={id:'21',name:'子目录',revision:'1'}
   const loaded=[]
   h.api.listFolders=async (_id,params)=>{loaded.push(params.parentId);return {rows:[],total:0,hasNext:false}}
-  h.api.readFolder=async id=>({data:{ancestors:[],folder:parent}})
+  h.api.readFolder=async ()=>({data:{ancestors:[],folder:parent}})
   h.state.crumbs.value=[parent,child]
   h.state.expanded.add('21')
   const removing=h.state.remove(child)

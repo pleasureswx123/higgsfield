@@ -1,5 +1,11 @@
 import type { GenerationOutput } from '@/api/generations'
 
+export function archiveFailureText(output: GenerationOutput) {
+  if (output.archiveState !== 'archive_failed' || !output.archiveFailure) return ''
+  const reason = output.archiveFailure === 'unsupported_format' ? '文件格式暂不支持归档' : '文件信息未通过校验'
+  return '文件已下载，' + reason + '。自动重试已暂停，请联系管理员修复后重试归档，无需重新生成。'
+}
+
 type Progress = GenerationOutput['archiveProgress']
 const size = (bytes: number) => (bytes / 1_000_000).toFixed(2) + ' MB'
 const speed = (rate: number) => rate >= 1_000_000 ? size(rate) + '/s' : (rate / 1000).toFixed(1) + ' KB/s'

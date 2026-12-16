@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { studioMessage } from '@/utils/studioMessage'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { ref, useTemplateRef, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
@@ -14,7 +15,6 @@ import {
   IconFolder,
   IconMenu2,
 } from '@tabler/icons-vue'
-import { ElMessage } from 'element-plus'
 import { useSidebarProjects } from '@/composables/useSidebarProjects'
 import SidebarProjectActions from '@/components/projects/SidebarProjectActions.vue'
 import { useProjectOrder } from '@/composables/useProjectOrder'
@@ -53,7 +53,7 @@ async function signOut() {
   try {
     await auth.signOut()
   } catch {
-    ElMessage.warning('本地已退出，服务端会话撤销失败')
+    studioMessage.warning('本地已退出，服务端会话撤销失败')
   } finally {
     leaving.value = false
     await router.replace('/login')

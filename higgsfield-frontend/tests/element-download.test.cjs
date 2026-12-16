@@ -204,3 +204,25 @@ test('停止、缓存停用、撤权和账号变化阻断迟到文件及后续�
   assert.equal(h.state.pending.value, false)
   h.close()
 })
+
+test('混合下载按元素固定修订校验视频和音频，拒绝类型不符的文件', async () => {
+  const h = setup()
+  const [video, audio] = h.rows.map(row => h.details[row.id].currentRevision)
+  video.mediaType = 'video'
+  audio.mediaType = 'audio'
+  video.media.length = 1
+  const run = h.state.download(h.rows)
+  await tick()
+  assert.equal(h.calls[0].args[5], video.id)
+  h.calls[0].resolve({ type: 'video/mp4' })
+  await tick()
+  assert.equal(h.calls[1].args[5], audio.id)
+  h.calls[1].resolve({ type: 'audio/wav' })
+  await tick()
+  h.calls[2].resolve({ type: 'video/mp4' })
+  await run
+  assert.equal(h.anchors.length, 2)
+  assert.deepEqual(h.changed, [[h.rows[0].id]])
+  assert.match(h.state.message.value, /媒体类型不符/)
+  h.close()
+})

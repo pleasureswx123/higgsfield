@@ -130,26 +130,67 @@ class AssetService:
 
     @classmethod
     async def move(cls, db, user, project_id, payload, key, copy=False):
-        data, path = payload.model_dump(by_alias=True), f"/projects/{project_id}/library/{'copy' if copy else 'move'}"
+        path = f"/projects/{project_id}/library/{'copy' if copy else 'move'}"
+        target = int(payload.target_project_id or project_id)
+        cross = target != project_id
+        data = payload.model_dump(by_alias=True, exclude=set() if cross else {'target_project_id', 'asset_revision'})
         try:
             await WriteService.lock(db, user, path, key)
+            if cross:
+                for pid in sorted((project_id, target)):
+                    await WorkspaceDao.lock_project(db, pid)
+                await WorkspaceService.authorize(db, user, target, 'folder:write', write=True)
+                await WorkspaceService.authorize(db, user, target, 'asset:create', write=True, owner_id=user.user.user_id)
             await WorkspaceService.authorize(db, user, project_id, 'folder:write', write=True)
-            space = await FolderDao.space(db, project_id, lock=True)
+            spaces = {}
+            for pid in sorted({project_id, target}):
+                spaces[pid] = await FolderDao.space(db, pid, lock=True)
+                if not spaces[pid]:
+                    cls.fail('RESOURCE_NOT_FOUND', '项目素材空间不可用')
+            space = spaces[project_id]
+            entry = await AssetDao.entry(db, space.space_id, int(payload.entry_id))
+            asset = await AssetDao.asset(db, entry.asset_id) if entry and entry.asset_id else None
+            if cross:
+                if not asset or asset.space_id != space.space_id:
+                    cls.fail('RESOURCE_NOT_FOUND', '来源素材不存在或无权访问')
+                for permission in ('asset:read', 'asset:reference'):
+                    await WorkspaceService.authorize(db, user, project_id, permission, owner_id=asset.create_user_id)
+                if not copy:
+                    await WorkspaceService.authorize(
+                        db, user, project_id, 'asset:remove', write=True, owner_id=asset.create_user_id
+                    )
             replay = await WriteService.replay(db, user, path, key, data)
             if replay:
                 await db.commit()
                 return replay, True
-            entry = await AssetDao.entry(db, space.space_id, int(payload.entry_id))
             if entry is None:
                 cls.fail('RESOURCE_NOT_FOUND', '素材归属不存在或无权访问')
-            asset = await AssetDao.asset(db, entry.asset_id)
             if asset is None or asset.del_flag != '0':
                 cls.fail('RESOURCE_REMOVED', '已回收素材不能移动，请先恢复素材')
             WorkspaceService.check_revision(entry, payload.revision)
             folder_id = int(payload.folder_id) if payload.folder_id else None
-            await FolderService.check_target(db, space.space_id, folder_id, 'media')
-            if copy:
-                from module_higgsfield.service.folder_content_service import FolderContentService
+            await FolderService.check_target(db, spaces[target].space_id, folder_id, 'media')
+            from module_higgsfield.service.folder_content_service import FolderContentService
+            if cross:
+                from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
+                from module_higgsfield.service.element_copy_service import ElementCopyService
+
+                if not payload.asset_revision:
+                    cls.fail('REVISION_CONFLICT', '请刷新后重新选择来源素材')
+                WorkspaceService.check_revision(asset, payload.asset_revision)
+                new_entry, version = await FolderContentService.copy_asset(
+                    db, user, asset, entry, spaces[target].space_id, folder_id, WriteService.audit(user)
+                )
+                await ElementCopyService.evidence(
+                    db, user, 'asset', project_id, asset.current_version_id, target, version.version_id
+                )
+                if not copy:
+                    now = TimezoneUtil.utc_now()
+                    await AssetLifecycleService.recycle_in_transaction(db, user, project_id, asset, entry, now)
+                    asset.revision += 1
+                    asset.update_by, asset.update_time = user.user.user_name, now
+                entry = new_entry
+            elif copy:
                 entry = await FolderContentService.copy(
                     db, user, project_id, space.space_id, entry.folder_id, folder_id, entry_id=entry.entry_id
                 )
@@ -172,8 +213,29 @@ class AssetService:
             raise
 
     @classmethod
+    async def check_media_source(cls, db, user, project_id, asset, version_id, element_revision_id):
+        # 必须逐次核验固定修订及其所属元素，不能凭素材版本绕过回收限制。
+        if element_revision_id is None:
+            if asset.del_flag != '0':
+                cls.fail('FILE_NOT_READY', '文件不可用或素材已删除')
+            return
+        from module_higgsfield.dao.element_dao import ElementDao
+        revision = await ElementDao.revision(db, element_revision_id)
+        element = await ElementDao.element(db, revision.element_id) if revision else None
+        if not element or element.space_id != asset.space_id:
+            cls.fail('REFERENCE_UNAVAILABLE', '元素不可用')
+        if element.del_flag != '0' and (
+            asset.del_flag != '0' or not await ElementDao.deleted_snapshot(db, project_id, element.element_id)
+        ):
+            cls.fail('REFERENCE_UNAVAILABLE', '引用快照或来源素材不可用')
+        await WorkspaceService.authorize(db, user, project_id, 'element:read', owner_id=element.create_user_id)
+        media = await ElementDao.revision_media(db, element_revision_id)
+        if not any(row.asset_version_id == version_id for row in media):
+            cls.fail('REFERENCE_REVISION_MISMATCH', '该素材不属于指定元素版本')
+
+    @classmethod
     async def media(cls, db, user, version_id, range_header=None, download=False, head=False, storage=None, thumbnail=False,
-                    video_model_version=None):
+                    video_model_version=None, element_revision_id=None):
         version = await AssetDao.version(db, version_id)
         if version is None:
             cls.fail('RESOURCE_NOT_FOUND', '素材版本不存在或无权访问')
@@ -185,7 +247,8 @@ class AssetService:
         await WorkspaceService.authorize(
             db, user, project_id, 'asset:download' if download else 'asset:read', owner_id=asset.create_user_id
         )
-        if asset.del_flag != '0' or file is None or file.state != '1':
+        await cls.check_media_source(db, user, project_id, asset, version_id, element_revision_id)
+        if file is None or file.state != '1':
             cls.fail('FILE_NOT_READY', '文件不可用或素材已删除')
         if thumbnail:
             from module_higgsfield.service.thumbnail_read_service import ThumbnailReadService
@@ -214,7 +277,8 @@ class AssetService:
                     cls.fail('RESOURCE_NOT_FOUND', '素材不存在或无权访问')
                 await WorkspaceService.authorize(db, user, project_id, 'asset:download', owner_id=current.create_user_id)
                 current_file = await AssetDao.file(db, file_id)
-                if current.del_flag != '0' or current_file is None or current_file.state != '1':
+                await cls.check_media_source(db, user, project_id, current, version_id, element_revision_id)
+                if current_file is None or current_file.state != '1':
                     cls.fail('FILE_NOT_READY', '文件不可用或素材已删除')
                 await AssetDao.add(db, HfAuditLog, actor_kind='user', actor_id=user.user.user_id,
                     project_id=project_id, object_type='asset', object_id=str(asset_id), action='download_authorized',
@@ -350,6 +414,14 @@ class AssetService:
         result = await cls.result(db, asset, user=user)
         scopes = await WorkspaceDao.permission_scopes(db, role, project_id)
         result['allowedActions'] = cls.allowed_actions(project, role, scopes, user, asset)
+        scope = scopes.get('element:read')
+        if scope in ('own', 'project') and (role == 'owner' or '*:*:*' in user.permissions or 'element:read' in user.permissions):
+            from module_higgsfield.dao.element_dao import ElementDao
+            links = await ElementDao.linked_elements(db, asset, user.user.user_id if scope == 'own' else None)
+            result['linkedElements'] = [
+                {'id': str(row.element_id), 'name': row.element_name, 'alias': row.alias, 'versionId': str(row.version_id)}
+                for row in links
+            ]
         author = await WorkspaceDao.user(db, asset.create_user_id)
         result['author'] = {
             'displayName': (author['nick_name'] or author['user_name'])
@@ -358,19 +430,32 @@ class AssetService:
         return result
 
     @classmethod
-    async def get_version(cls, db, user, version_id):
+    async def get_version(cls, db, user, version_id, element_revision_id=None):
         """固定版本预览复用素材对象授权，避免元素引用误开最新版本。"""
         version = await AssetDao.version(db, version_id)
         if version is None:
             cls.fail('RESOURCE_NOT_FOUND', '素材版本不存在或无权访问')
-        detail = await cls.get(db, user, version.asset_id)
+        detail = await cls.get(db, user, version.asset_id) if element_revision_id is None else {}
         asset = await AssetDao.asset(db, version.asset_id)
+        if element_revision_id is not None:
+            project_id = await AssetDao.project_id(db, version.asset_id)
+            if not project_id or not asset:
+                cls.fail('RESOURCE_NOT_FOUND', '素材版本不存在或无权访问')
+            for permission in ('asset:read', 'asset:reference'):
+                await WorkspaceService.authorize(db, user, project_id, permission, owner_id=asset.create_user_id)
+            await cls.check_media_source(db, user, project_id, asset, version_id, element_revision_id)
+            author = await WorkspaceDao.user(db, asset.create_user_id)
+            detail['author'] = {
+                'displayName': (author['nick_name'] or author['user_name'])
+                if author and author['del_flag'] == '0' else '已删除用户',
+            }
         result = await cls.result(db, asset, version, user=user)
         if result['file']['mimeType'].startswith('video/'):
             file = await AssetDao.file(db, version.file_id)
             mime, key = file.mime_type, file.storage_key
             await db.rollback()
             result['file'].update(await reference_stream_fields(mime, key))
+        result['linkedElements'] = [link for link in detail.get('linkedElements', []) if link['versionId'] == str(version_id)]
         result['author'] = detail.get('author')
         return result
 

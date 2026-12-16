@@ -75,5 +75,5 @@ def cached_image(storage, key, item, policy, *, inspect_original=False, preserve
 def cached_video(storage, key, item, length, tail, policy):
     if 'reference_video' not in policy.roles:
         raise ValueError('当前通道没有开放视频参考')
-    options = ['video', str(item['seconds']), format(length.normalize(), 'f'), bool(tail)]
+    options = ['video-v2', str(item['seconds']), format(length.normalize(), 'f'), bool(tail)]
     return _cached(storage, key, item, policy, options, lambda: prepare_video(storage, key, item, length, tail, policy))

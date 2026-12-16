@@ -15,7 +15,8 @@ export function useAssetBatchDownload(rows: () => Asset[], selected: Ref<string[
     stop(); epoch++; pending.value = false; message.value = ''; currentName.value = ''; currentId.value = ''; loadedBytes.value = 0
     for (const url of urls.keys()) release(url)
   }
-  async function downloadItems(targets: Asset[], updateSelection: boolean) {
+  type DownloadItem = Pick<Asset, 'id' | 'name' | 'currentVersionId'> & { file?: { mimeType: string }; elementRevisionId?: string }
+  async function downloadItems(targets: DownloadItem[], updateSelection: boolean) {
     if (!active || !auth.token || !allowed() || pending.value) return
     const items = [...new Map(targets.map(item => [item.id, { ...item, file: { ...item.file } }])).values()]
     if (!items.length) return
@@ -30,12 +31,12 @@ export function useAssetBatchDownload(rows: () => Asset[], selected: Ref<string[
         try {
           const blob = await readMedia(item.currentVersionId, true, controller.signal, bytes => {
             if (ticket === epoch && !controller.signal.aborted) loadedBytes.value = bytes
-          })
+          }, undefined, item.elementRevisionId)
           if (ticket !== epoch || controller.signal.aborted || !active || !allowed()) break
           const url = URL.createObjectURL(blob), anchor = document.createElement('a')
           // 交给浏览器后延后释放，避免立即撤销使下载失效。
           urls.set(url, setTimeout(() => release(url), 60000))
-          const extension = assetExtension(item.file.mimeType)
+          const extension = assetExtension(item.file.mimeType || blob.type)
           anchor.href = url
           anchor.download = item.name.toLowerCase().endsWith(extension) ? item.name : item.name + extension
           anchor.click()
@@ -53,7 +54,7 @@ export function useAssetBatchDownload(rows: () => Asset[], selected: Ref<string[
   }
   function download() { return downloadItems(rows().filter(item => selected.value.includes(item.id)), true) }
   // 卡片下载不改变列表选择，也不触碰素材预览状态。
-  function downloadOne(asset: Asset) { return downloadItems([asset], false) }
+  function downloadOne(asset: DownloadItem) { return downloadItems([asset], false) }
   watch(() => auth.token, clear, { flush: 'sync' })
   watch(allowed, value => { if (!value) stop() }, { flush: 'sync' })
   watch(() => JSON.stringify(auth.user?.permissions || []), stop, { flush: 'sync' })

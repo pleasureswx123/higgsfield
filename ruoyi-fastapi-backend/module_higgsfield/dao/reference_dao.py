@@ -25,7 +25,6 @@ class ReferenceDao:
             .join(HfStoredFile, HfStoredFile.file_id == HfAssetVersion.file_id)
             .where(
                 HfAsset.space_id == space_id,
-                HfAsset.del_flag == '0',
                 HfStoredFile.state == '1',
                 or_(
                     and_(HfAsset.media_type == 'audio', HfStoredFile.mime_type.in_(('audio/mpeg', 'audio/wav'))),
@@ -50,7 +49,7 @@ class ReferenceDao:
             HfAsset.revision.label('revision'),
             cls.owner_condition(scopes, 'asset:edit', HfAsset.create_user_id, user_id).label('can_edit'),
             select(HfStoredFile.byte_size).join(HfAssetVersion, HfAssetVersion.file_id == HfStoredFile.file_id).where(HfAssetVersion.version_id == HfAsset.current_version_id).scalar_subquery().label('byte_size'),
-        ).where(HfAsset.space_id == space_id, HfAsset.current_version_id.in_(media))
+        ).where(HfAsset.space_id == space_id, HfAsset.del_flag == '0', HfAsset.current_version_id.in_(media))
         linked = select(HfElementRevisionMedia.media_id).where(
             HfElementRevisionMedia.element_revision_id == HfElement.current_revision_id
         )

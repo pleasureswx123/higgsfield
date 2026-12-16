@@ -11,7 +11,7 @@ import {
   type RecycledAsset,
 } from '@/api/assets'
 
-export function useAssetActions(projectId: string, changed: () => void, visible: () => boolean = () => true, confirmClass?: string) {
+export function useAssetActions(projectId: string, changed: () => void, visible: () => boolean = () => true, confirmClass?: string, onRemoved?: (undo: () => Promise<void>) => void) {
   const auth = useAuthStore()
   let epoch = 0,
     interaction = 0,
@@ -163,7 +163,7 @@ export function useAssetActions(projectId: string, changed: () => void, visible:
         await ElMessageBox.confirm(
           restore
             ? `恢复“${snapshot.name}”到原目录。`
-            : `将“${snapshot.name}”移入回收站。该素材将停止预览和新引用，历史版本及文件保留，可在30天内恢复。`,
+            : `将“${snapshot.name}”移入回收站。30 天内可恢复。已创建的元素和已有生成结果不受影响，直接引用此素材的草稿需重新选择。`,
           restore ? '恢复素材' : '删除素材',
           { confirmButtonText: restore ? '恢复' : '删除', cancelButtonText: '取消', customClass: confirmClass, confirmButtonClass: !restore && confirmClass ? 'reference-delete-danger' : undefined },
         )
@@ -193,12 +193,20 @@ export function useAssetActions(projectId: string, changed: () => void, visible:
     if (!request) return
     lifecycleUncertain.value = true
     try {
-      await recycleAsset(request.id, request.revision, request.restore, request.key)
+      const result = await recycleAsset(request.id, request.revision, request.restore, request.key)
       if (!current(ticket)) return
       lifecycleIntent = undefined
       lifecycleUncertain.value = false
       lifecycleLabel.value = ''
       request.onSuccess?.()
+      if (!request.restore && result?.data?.revision && onRemoved) {
+        const key = crypto.randomUUID()
+        onRemoved(async () => {
+          if (!current(ticket) || !active.value) throw new Error('请在原项目的回收站恢复素材')
+          await recycleAsset(request.id, result.data.revision, true, key)
+          if (current(ticket)) notifyChanged()
+        })
+      }
       notifyChanged()
       if (active.value && trashOpen.value) await refreshTrash()
     } catch (cause) {

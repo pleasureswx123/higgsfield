@@ -73,3 +73,54 @@ test('图片追加多选，视频替换为单选且保留图片',()=>{
  assert.notEqual(next[2].referenceKey,key)
  assert.equal(JSON.stringify(refs),before)
 })
+
+const promptUtils = load('utils/promptDocument.ts', () => ({}))
+const { syncElementReferences } = load('utils/liveElementReferences.ts', () => promptUtils)
+const { usesGeneratedAlias, elementAlias } = load('utils/elementAlias.ts', () => ({}))
+const mention = { type: 'mention', referenceKey: '7' }
+const prompt = { content: [{ content: [
+  { type: 'text', text: '原文 @old 引用 @old ' }, mention,
+  { type: 'text', text: '@old ' }, mention,
+] }] }
+const update = { state: 'updated', elementRevisionId: '20', previousPrimaryId: '10', alias: 'new', candidate }
+test('未提交引用跟随新主图和 ID，重复标签同步，保留正文和原始输入', () => {
+  const refs = original()
+  const result = syncElementReferences('3', prompt, refs, [update])
+  assert.equal(result.references[0].assetVersionId, '12')
+  assert.equal(result.references[0].elementRevisionId, '21')
+  assert.equal(result.prompt.content[0].content[0].text, '原文 @old 引用 @new ')
+  assert.equal(result.prompt.content[0].content[2].text, '@new ')
+  assert.equal(prompt.content[0].content[2].text, '@old ')
+  assert.equal(refs[0].assetVersionId, '10')
+  const stable = syncElementReferences('3', result.prompt, result.references,
+    [{ ...update, state: 'current', elementRevisionId: '21' }])
+  assert.equal(stable.prompt, result.prompt)
+  assert.equal(stable.references, result.references)
+})
+test('手选附图保持版本，元素失效、附图移除或新主图重复时拒绝更新', () => {
+  const refs = [{ ...original()[0], assetVersionId: '11' }]
+  assert.equal(syncElementReferences('3', prompt, refs, [update]).references[0].assetVersionId, '11')
+  assert.throws(() => syncElementReferences('3', prompt, refs, [{ ...update, state: 'unavailable' }]), /已删除/)
+  assert.throws(() => syncElementReferences('3', prompt, original(), [{ ...update, previousPrimaryId: '9' }]), /移除/)
+  assert.throws(() => syncElementReferences('3', prompt, [...original(),
+    { referenceKey: '8', assetVersionId: '12', mediaRole: 'reference_image' }], [update]), /重复/)
+})
+test('名称、分类和版本生成元素 ID，自定义值保留，自动避重后缀仍可联动', () => {
+  const fields = { name: 'Name111', category: 'character', label: '22222' }
+  assert.equal(elementAlias(fields), 'char_name111_22222')
+  assert.ok(usesGeneratedAlias({ ...fields, alias: 'char_name111_22222_2' }))
+  assert.equal(usesGeneratedAlias({ ...fields, alias: 'custom' }), false)
+})
+
+test('元素进入回收站或永久删除后保留原标签与版本，恢复后重新跟随主图', () => {
+  const refs = original()
+  const frozen = syncElementReferences('3', prompt, refs, [
+    { state: 'snapshot', elementRevisionId: '20', alias: 'changed' },
+  ])
+  assert.equal(frozen.labels.get('7'), 'old')
+  assert.equal(frozen.prompt, prompt)
+  assert.equal(frozen.references, refs)
+  const restored = syncElementReferences('3', frozen.prompt, frozen.references, [update])
+  assert.equal(restored.references[0].assetVersionId, '12')
+  assert.equal(restored.labels.get('7'), 'new')
+})

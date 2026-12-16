@@ -1,10 +1,17 @@
 <script setup lang="ts">
+import { computed, shallowRef } from 'vue'
+import { watchDebounced } from '@vueuse/core'
+import FolderIcon from './FolderIcon.vue'
+import { IconChevronRight, IconSearch, IconCheck, IconFolderPlus } from '@tabler/icons-vue'
+import type { ElementRecord } from '@/api/elements'
+import { studioMessage } from '@/utils/studioMessage'
+import { useElementDestinations } from '@/composables/useElementDestinations'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { ElDialog, ElForm, ElFormItem, ElInput, ElPagination } from 'element-plus'
 import Button from '@/components/ui/Button.vue'
 import { useElementBatchCopy } from '@/composables/useElementBatchCopy'
-const props = defineProps<{ allowed: boolean; visible?: boolean }>()
-const emit = defineEmits<{ changed: [ids: string[]] }>()
+const props = defineProps<{ allowed: boolean; visible?: boolean; canCreateFolder?: boolean }>()
+const emit = defineEmits<{ changed: [ids: string[]]; local: [items: ElementRecord[]] }>()
 const {
   active,
   opened,
@@ -23,25 +30,60 @@ const {
   locked,
   uncertain,
   remaining,
-  open,
+  moving, localMove, open: start,
   close,
   filter,
-  submit,
+  submit: transfer,
 } = useElementBatchCopy(
   () => props.allowed,
   (ids) => emit('changed', ids),
   () => props.visible !== false,
 )
-const required = [{ required: true, whitespace: true, message: '请填写此项' }]
+const sources = shallowRef<ElementRecord[]>([])
+const title = computed(() => moving.value ? '将元素移动到' : '将元素复制到')
+const { folders, expanded, toggle, busy, error: folderError } = useElementDestinations(
+  () => props.allowed && opened.value && active.value ? fields.targetProjectId : '',
+)
+const destinations = computed(() => {
+  const entries: { folder: typeof folders.value[number]; depth: number }[] = []
+  function append(parent: string | null, depth: number) {
+    for (const folder of folders.value.filter(item => item.parentId === parent)) {
+      entries.push({ folder, depth })
+      if (expanded.value.includes(folder.id)) append(folder.id, depth + 1)
+    }
+  }
+  append(null, 1)
+  return entries
+})
+async function open(items: ElementRecord[], move = false) {
+  sources.value = items
+  await start(items, move)
+}
+async function submit() {
+  await transfer()
+  if (opened.value && !remaining.value.length && fields.items.length && !locked.value) {
+    studioMessage.success(moving.value ? '元素已移动' : '元素已复制')
+    await close()
+  }
+}
+async function local() {
+  await close()
+  if (!opened.value) emit('local', sources.value)
+}
+watchDebounced(search, () => {
+  if (opened.value && !locked.value) filter()
+}, { debounce: 250 })
 defineExpose({ open, locked })
 </script>
 <template>
   <ElDialog
     :model-value="opened && active"
-    title="复制所选元素"
+    :title="title"
     class="batch-copy-dialog"
-    top="5vh"
-    width="min(760px, 94vw)"
+    align-center
+    width="min(366px, 94vw)"
+    destroy-on-close
+    :transition="{ name: 'element-transfer-fade' }"
     append-to-body
     :before-close="close"
     :show-close="!locked"
@@ -49,38 +91,43 @@ defineExpose({ open, locked })
     :close-on-click-modal="false"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :busy="loading || searching || checking" :title-id="titleId" :title-class="titleClass" title="复制所选元素" />
+      <DialogHeading :busy="loading || searching || checking" :title-id="titleId" :title-class="titleClass" :title="title" />
     </template>
     <div class="batch-copy-body">
-      <p class="muted">
-        逐项复制已保存的固定修订。成功项会保留，失败不会撤销已成功的复制；负责人和审核状态不继承。
-      </p>
+      <p class="transfer-source">{{ sources.length === 1 ? sources[0]?.name : '已选择 ' + sources.length + ' 个元素' }}</p>
       <span v-if="loading" class="sr-only" role="status">正在核验所选元素…</span>
-      <ElForm ref="form" :model="fields" label-position="top" :disabled="locked || loading">
-        <ElFormItem label="目标项目" prop="targetProjectId" :rules="required">
+      <ElForm ref="form" :model="fields" label-position="top" :disabled="locked || loading" @submit.prevent="filter">
+        <ElFormItem prop="targetProjectId">
           <div class="element-copy-projects">
-            <div class="element-toolbar">
-              <ElInput
-                v-model="search"
-                placeholder="搜索可访问的活跃项目"
-                clearable
-                @keyup.enter="filter"
-                @clear="filter"
-              /><Button variant="ghost" :disabled="locked || loading" @click="filter">搜索</Button>
-            </div>
+            <ElInput v-model="search" class="target-search" placeholder="搜索项目" aria-label="搜索项目"
+              clearable @keydown.enter.prevent="filter">
+              <template #prefix><IconSearch :size="14" /></template>
+            </ElInput>
             <span v-if="searching" class="sr-only" role="status">正在加载项目…</span>
-            <button
-              v-for="project in projects"
-              :key="project.id"
-              type="button"
-              class="element-copy-project"
-              :class="{ active: fields.targetProjectId === project.id }"
-              :aria-pressed="fields.targetProjectId === project.id"
-              :disabled="locked || loading"
-              @click="fields.targetProjectId = project.id"
-            >
-              {{ project.name }}
-            </button>
+            <div class="targets">
+              <template v-for="project in projects" :key="project.id">
+                <button type="button" class="destination" :aria-pressed="fields.targetProjectId === project.id && !fields.targetFolderId"
+                  :disabled="locked || loading" @click="fields.targetProjectId = project.id; fields.targetFolderId = null">
+                  <IconChevronRight :size="14" :class="{ down: fields.targetProjectId === project.id }" />
+                  <span class="project-initial" aria-hidden="true">{{ Array.from(project.name)[0] }}</span>
+                  <span class="target-name">{{ project.name }}</span>
+                  <IconCheck v-if="fields.targetProjectId === project.id && !fields.targetFolderId" :size="16" />
+                </button>
+                <template v-if="project.id === fields.targetProjectId">
+                  <button v-for="{ folder, depth } in destinations" :key="folder.id" type="button"
+                    class="destination" :style="{ paddingLeft: (8 + depth * 18) + 'px' }"
+                    :disabled="locked || loading || busy" :aria-pressed="fields.targetFolderId === folder.id"
+                    @click="fields.targetFolderId = folder.id; toggle(folder)">
+                    <IconChevronRight v-if="folder.hasChildren" :size="14" :class="{ down: expanded.includes(folder.id) }" />
+                    <FolderIcon :size="17" :class="'folder-color-' + folder.color" /><span class="target-name">{{ folder.name }}</span>
+                    <IconCheck v-if="fields.targetFolderId === folder.id" :size="16" />
+                  </button>
+                  <p v-if="folderError" role="alert">{{ folderError }}</p>
+                  <p v-if="busy" class="muted">正在加载目录…</p>
+                </template>
+              </template>
+              <p v-if="!searching && !projects.length" class="muted">暂无匹配的项目</p>
+            </div>
             <ElPagination
               v-if="total > 10"
               v-model:current-page="page"
@@ -89,66 +136,50 @@ defineExpose({ open, locked })
               layout="prev, pager, next"
               :disabled="locked || loading"
             />
-            <p class="muted">
-              已选：{{
-                projects.find((project) => project.id === fields.targetProjectId)?.name ||
-                fields.targetProjectId
-              }}
-            </p>
           </div>
         </ElFormItem>
-        <article v-for="(item, index) in fields.items" :key="item.id" class="batch-copy-row">
-          <p>元素 {{ item.id }} · 固定修订 {{ item.sourceRevisionId }}</p>
-          <p v-if="item.result" role="status">
-            已复制：{{ item.result.name }} · 新元素 {{ item.result.id }}
-          </p>
-          <template v-else>
-            <ElFormItem
-              :label="`新名称（${index + 1}）`"
-              :prop="`items.${index}.name`"
-              :rules="required"
-              ><ElInput v-model="item.name" maxlength="200"
-            /></ElFormItem>
-            <ElFormItem
-              :label="`新别名（${index + 1}）`"
-              :prop="`items.${index}.alias`"
-              :rules="required"
-              ><ElInput v-model="item.alias" maxlength="100" placeholder="目标项目内唯一的别名"
-            /></ElFormItem>
-            <p v-if="item.error" class="project-error" role="alert">{{ item.error }}</p>
-          </template>
-        </article>
+        <div class="destination-notes">
+          <p v-if="!checking && !loading && !eligible && !localMove && remaining.length" class="muted">请选择有创建权限的项目。</p>
+          <p v-else-if="moving && !localMove && !loading" class="muted">跨项目移动会在目标项目创建副本，源元素移入回收站，原草稿引用可能失效。</p>
+          <p v-else-if="!moving" class="muted">重复 ID 自动加数字后缀。副本不继承负责人和审核状态。</p>
+          <button v-else-if="canCreateFolder && localMove && !locked && !fields.items.some(item => item.result)" type="button" class="new-folder" @click="local">
+            <IconFolderPlus :size="15" />新建文件夹
+          </button>
+          <p v-else-if="localMove" class="muted">选择项目可移至根目录。</p>
+        </div>
+        <p v-for="item in remaining.filter(row => row.error)" :key="item.id" role="alert">{{ item.name }} · {{ item.error }}</p>
       </ElForm>
-      <span v-if="checking" class="sr-only" role="status">正在核验目标权限…</span>
-      <p v-else-if="remaining.length && !eligible" class="muted">
-        需要源元素复制权限、目标元素创建权限；跨项目包含图片时还需要目标素材创建权限。
-      </p>
-      <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-      <p v-if="fields.items.length" role="status">
-        已复制 {{ fields.items.length - remaining.length }} 项，剩余 {{ remaining.length }} 项。
-      </p>
+      <p v-if="error" role="alert">{{ error }}</p>
     </div>
-    <template #footer
-      ><Button variant="ghost" :disabled="locked" @click="close">关闭</Button
-      ><Button v-if="remaining.length" :disabled="saving || !eligible" @click="submit">{{
-        saving ? '复制中…' : uncertain ? '重试未完成请求' : '复制未完成项'
-      }}</Button></template
-    >
+    <template #footer>
+      <Button class="transfer-cancel" variant="ghost" :disabled="locked" @click="close">取消</Button>
+      <Button class="transfer-confirm" :disabled="saving || !eligible || busy || !projects.some(p => p.id === fields.targetProjectId)" @click="submit">{{
+        saving ? '处理中…' : uncertain ? '重试未完成项' : moving ? '移动到' : '复制到'
+      }}</Button>
+    </template>
   </ElDialog>
 </template>
 <style scoped>
-.batch-copy-body {
-  max-height: calc(90vh - 140px);
-  overflow: auto;
-}
-.project-error {
-  min-height: 0;
-  padding: 8px 0;
-  text-align: left;
-}
-
-.batch-copy-row {
-  padding-block: 12px;
-  border-top: 1px solid var(--border);
-}
+:global(.element-transfer-fade-enter-active) { transition:opacity .12s ease-out; }
+:global(.element-transfer-fade-enter-from) { opacity:0; }
+.batch-copy-body { max-height:calc(90dvh - 126px); overflow:auto; scrollbar-width:thin; }
+.batch-copy-body .transfer-source { margin:0 0 10px; color:var(--muted-foreground); font-size:12px; line-height:18px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.batch-copy-body :deep(.el-form-item) { margin:0; }
+.element-copy-projects { width:100%; min-width:0; }
+.target-search :deep(.el-input__wrapper) { background:var(--studio-inset); border-radius:8px; box-shadow:none; padding:0 10px; }
+.target-search :deep(.el-input__wrapper.is-focus) { box-shadow:inset 0 0 0 1px var(--studio-edge); }
+.target-search :deep(.el-input__inner) { height:32px; font-size:12px; }
+.targets { height:clamp(100px, 19vh, 152px); overflow:auto; overscroll-behavior:contain; margin-top:8px; scrollbar-width:thin; scrollbar-color:var(--studio-scroll) transparent; }
+.destination,.new-folder { appearance:none; display:flex; align-items:center; gap:8px; border:0; border-radius:7px; background:transparent; color:var(--foreground); padding:0 8px; height:32px; font-size:12px; font-weight:500; line-height:1.4; cursor:pointer; }
+.destination { width:100%; text-align:left; }
+.destination:hover,.new-folder:hover { background:var(--studio-highlight); }
+.destination[aria-pressed=true] { background:color-mix(in srgb, var(--foreground) 11%, transparent); }
+.destination:focus-visible,.new-folder:focus-visible { outline:1px solid var(--focus); outline-offset:-1px; }
+.project-initial { display:grid; place-items:center; width:19px; height:19px; background:color-mix(in srgb,var(--primary) 24%,var(--studio-inset)); border-radius:5px; font-size:11px; font-weight:600; }
+.target-name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.down { transform:rotate(90deg); }
+.destination-notes { min-height:40px; display:flex; align-items:center; margin-top:6px; }
+.new-folder { color:var(--muted-foreground); }
+.batch-copy-body .muted,[role=alert] { margin:0; font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
+[role=alert] { color:var(--destructive); }
 </style>

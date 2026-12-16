@@ -9,10 +9,11 @@ import {
   type Folder,
   type FolderColor,
 } from '@/api/folders'
-import { moveLibraryEntry, copyLibraryEntry } from '@/api/assets'
+import { moveLibraryEntry, copyLibraryEntry, type LibraryTransfer, type Asset } from '@/api/assets'
 import { moveElement } from '@/api/elements'
 
 export interface MovableEntry {
+  asset?: Pick<Asset, 'revision' | 'allowedActions'>
   id: string
   name: string
   revision: string
@@ -30,6 +31,8 @@ export function useDirectoryMove(
   visible: () => boolean = () => true,
   operation: 'move' | 'copy' = 'move',
 ) {
+  const targetProject = ref({ id: projectId, name: '当前项目' })
+  const crossProject = computed(() => targetProject.value.id !== projectId)
   const auth = useAuthStore(),
     entry = ref<MovableEntry | null>(null),
     path = ref<Folder[]>([]),
@@ -72,7 +75,7 @@ export function useDirectoryMove(
     writer: AbortController | undefined
   const intents = new Map<
     string,
-    { data: { entryId: string; folderId: string | null; revision: string }; key: string }
+    { data: LibraryTransfer; key: string }
   >()
   function clear() {
     createInteraction++
@@ -87,6 +90,7 @@ export function useDirectoryMove(
     epoch++
     reader?.abort()
     writer?.abort()
+    targetProject.value = { id: projectId, name: '当前项目' }
     entry.value = null
     rows.value = []
     path.value = []
@@ -118,7 +122,7 @@ export function useDirectoryMove(
     error.value = ''
     try {
       const result = await listFolders(
-        projectId,
+        targetProject.value.id,
         {
           parentId: searching.value ? undefined : folderId.value,
           q: appliedQuery.value,
@@ -156,12 +160,19 @@ export function useDirectoryMove(
       return
     clear()
     report.value = ''
-    entries.value = [...new Map(values.map((value) => [value.id, { ...value }])).values()]
+    entries.value = [...new Map(values.map((value) => [value.id, { ...value, asset: value.asset && { ...value.asset } }])).values()]
     entry.value = entries.value[0] || null
     void load()
   }
   function open(value: MovableEntry) {
     openMany([value])
+  }
+  function chooseProject(project: { id: string; name: string }) {
+    if (kind !== 'media' || !entry.value || locked.value || createOpen.value || !allowed() || !active.value) return
+    if (targetProject.value.id === project.id) return
+    reader?.abort()
+    targetProject.value = { id: project.id, name: project.name }
+    navigate([])
   }
   function navigate(value: Folder[]) {
     if (active.value && auth.token && allowed() && !locked.value) {
@@ -200,7 +211,7 @@ export function useDirectoryMove(
       if (
         target.id !== folder.id ||
         [target, ...ancestors].some(
-          (item) => item.projectId !== projectId || item.folderKind !== kind,
+          (item) => item.projectId !== targetProject.value.id || item.folderKind !== kind,
         )
       )
         throw new Error('所选目录不属于当前项目或目录类型')
@@ -308,7 +319,7 @@ export function useDirectoryMove(
     createUncertain.value = true
     error.value = ''
     try {
-      const response = await createFolder(projectId, request.data, request.key)
+      const response = await createFolder(targetProject.value.id, request.data, request.key)
       if (ticket !== epoch) return
       createIntent = undefined
       createUncertain.value = false
@@ -348,7 +359,7 @@ export function useDirectoryMove(
     )
       return
     const sameFolder = entries.value.filter(
-      (item) => operation !== 'copy' && !intents.has(item.id) && item.folderId === folderId.value,
+      (item) => !crossProject.value && operation !== 'copy' && !intents.has(item.id) && item.folderId === folderId.value,
     )
     if (sameFolder.length === entries.value.length) {
       error.value = '所选条目已在此目录。'
@@ -359,7 +370,10 @@ export function useDirectoryMove(
     for (const item of items) {
       if (!intents.has(item.id))
         intents.set(item.id, {
-          data: { entryId: item.id, folderId: folderId.value, revision: item.revision },
+          data: {
+            entryId: item.id, folderId: folderId.value, revision: item.revision,
+            ...(crossProject.value ? { targetProjectId: targetProject.value.id, assetRevision: item.asset?.revision } : {}),
+          },
           key: crypto.randomUUID(),
         })
     }
@@ -486,6 +500,7 @@ export function useDirectoryMove(
     clear()
   })
   return {
+    targetProject, crossProject, chooseProject,
     q,
     createOpen,
     createForm,

@@ -45,7 +45,17 @@ export function useCreationDock(docked: () => boolean, folder: () => string | nu
   }
   const passive = { passive: true, capture: true }
   useEventListener(window, 'touchmove', trackSource, passive)
-  useEventListener(window, 'pointerdown', trackSource, passive)
+  useEventListener(window, 'wheel', trackSource, passive)
+  useEventListener(window, 'pointerdown', event => {
+    // 点击和键盘聚焦触发的浏览器自动滚动不能收起创作栏。
+    listInputUntil = event.clientX >= document.documentElement.clientWidth ? Infinity : 0
+  }, passive)
+  function releaseScrollbar() {
+    if (listInputUntil === Infinity) listInputUntil = 0
+  }
+  useEventListener(window, 'pointerup', releaseScrollbar, passive)
+  useEventListener(window, 'pointercancel', releaseScrollbar, passive)
+  useEventListener(window, 'blur', releaseScrollbar)
   useEventListener(window, 'keydown', event => {
     if (['PageDown', 'PageUp', 'Home', 'End', 'ArrowDown', 'ArrowUp', ' '].includes(event.key)) trackSource(event)
   }, passive)
@@ -62,7 +72,7 @@ export function useCreationDock(docked: () => boolean, folder: () => string | nu
     const now = performance.now()
     const frame = dockFrame.value
     if (now < protectedUntil || panelOpen() || !frame?.getClientRects().length ||
-        (now > listInputUntil && !frame.closest('.folder-workspace-tab')?.matches(':hover')) ||
+        now > listInputUntil ||
         frame.matches(':hover') ||
         frame.querySelector('input:focus, textarea:focus, [contenteditable="true"]:focus, [aria-haspopup][aria-expanded="true"]')) {
       distance = 0

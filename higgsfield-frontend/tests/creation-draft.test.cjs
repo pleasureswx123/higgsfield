@@ -152,6 +152,10 @@ test('首尾帧自动跟随首帧画幅，移除后恢复原比例', async () =>
   assert.equal(state.body.value.parameters.ratio, 'adaptive')
   state.references.value = [{ mediaRole: 'first_frame' }, { mediaRole: 'last_frame' }]
   assert.equal(state.body.value.parameters.ratio, 'adaptive')
+  state.references.value = [{ mediaRole: 'first_frame' }, { mediaRole: 'reference_video' }]
+  assert.equal(state.body.value.parameters.ratio, '16:9')
+  state.references.value = [{ mediaRole: 'last_frame' }]
+  assert.equal(state.body.value.parameters.ratio, '16:9')
   state.references.value = [{ mediaRole: 'reference_image' }]
   assert.equal(state.body.value.parameters.ratio, '16:9')
 })
@@ -1020,7 +1024,7 @@ test('后台保存期间可继续修改参数，迟到保存不能覆盖新输�
   hooks.unmount()
 })
 
-test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿按角色恢复', async () => {
+test('全能参考与编辑、延长独立保留草稿，旧首尾帧草稿也可继续添加参考', async () => {
   const editorHelpers = {}
   const editorSource = readFileSync(require('node:path').join(__dirname, '../src/utils/promptEditorDocument.ts'), 'utf8')
   runInNewContext(ts.transpileModule(editorSource, {
@@ -1039,16 +1043,10 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
   const state = exported.useVideoCreationMethod(model, references, prompt, () => undefined, sourceVideo)
   assert.equal(state.method.value, 'free')
   assert.equal(state.inputModel.value.referenceRules.roles.first_frame, undefined)
-  state.switchMethod('frames')
-  assert.equal(references.value.length, 0)
-  assert.equal(prompt.value.content[0].content.length, 1)
-  assert.equal(prompt.value.content[0].content[0].text, '镜头推进 ')
-  references.value = [{ referenceKey: '1', assetVersionId: '20', mediaRole: 'first_frame' }]
-  state.switchMethod('free')
+  references.value[0].mediaRole = 'first_frame'
+  assert.equal(state.frames.value, true)
+  assert.equal(state.inputModel.value.referenceRules.roles.reference_image.maxCount, 9)
   assert.equal(prompt.value.content[0].content[1].referenceKey, '1')
-  assert.equal(references.value[0].assetVersionId, '10')
-  state.switchMethod('frames')
-  assert.equal(references.value[0].assetVersionId, '20')
   state.switchMethod('edit')
   assert.equal(prompt.value.content[0].content.length, 0)
   prompt.value.content[0].content.push({ type: 'text', text: '把外套改成灰色' })
@@ -1060,11 +1058,12 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
   state.switchMethod('edit')
   assert.equal(prompt.value.content[0].content[0].text, '把外套改成灰色')
   assert.equal(sourceVideo.value, '101')
-  state.switchMethod('frames')
-  state.reset()
-  assert.equal(state.method.value, 'frames')
   state.switchMethod('free')
-  assert.equal(references.value.length, 0)
+  assert.equal(references.value[0].assetVersionId, '10')
+  assert.equal(prompt.value.content[0].content[1].referenceKey, '1')
+  state.reset()
+  assert.equal(state.method.value, 'free')
+  assert.equal(state.frames.value, true)
   model.value = { ...model.value, versionId: '9', menuMeta: { family: 'H3', aliases: ['mm-h3'] },
     videoReferenceMode: { adaptiveFrameRatio: false } }
   await vue.nextTick()
@@ -1075,15 +1074,11 @@ test('创作方式独立保留两组素材及固定引用，旧首尾帧草稿�
   assert.equal(state.method.value, 'free')
   references.value = []
   assert.equal(state.method.value, 'free')
-  state.switchMethod('frames')
-  assert.equal(state.inputModel.value.referenceRules.roles.last_frame.maxCount, 1)
   references.value = [{ referenceKey: '2', assetVersionId: '21', mediaRole: 'last_frame' }]
   state.reset()
-  assert.equal(state.method.value, 'frames')
-  state.switchMethod('free')
+  assert.equal(state.method.value, 'free')
+  assert.equal(state.frames.value, true)
   assert.equal(state.inputModel.value.referenceRules.roles.reference_image.maxCount, 9)
-  assert.equal(state.inputModel.value.referenceRules.roles.last_frame, undefined)
-
 })
 
 test('图片自由创作允许参考图，编辑方式由用户选择或由仅支持编辑的模型指定', async () => {
@@ -1193,7 +1188,8 @@ test('Seedance 图片和视频按原始尺寸、像素和文件大小分别检�
   assert.equal(issue({ ...video, width: 614, height: 664 }), '')
   assert.match(issue({ ...video, width: 613, height: 664 }), /总像素/)
   assert.match(issue({ ...video, width: 4097 }), /总像素/)
-  assert.match(issue({ ...video, byteSize: '200000001' }), /200 MB/)
+  assert.equal(issue({ ...video, byteSize: '500000000' }), '')
+  assert.match(issue({ ...video, byteSize: '500000001' }), /500 MB/)
 })
 
 test('第六段超时或已选时长待读取时拒绝勾选，恰好 30 秒可以加入', () => {
@@ -1266,17 +1262,17 @@ test('恢复图片草稿后校验已选版本，移除超限图立即解除阻�
   } finally { scope.stop() }
 })
 
-test('视频轨道、帧率和未知元数据按当前模型阻止选材', () => {
+test('Seedance 允许后台转换视频，H3 仍校验原片编码、帧率和音轨', () => {
   const { referenceFileIssue } = referenceHelpers()
   const seedance = { videoReferenceMode: { adaptiveFrameRatio: true } }
   const h3 = { menuMeta: { family: 'H3' } }
   for (const model of [seedance, h3]) {
     const issue = changes => referenceFileIssue({ ...validVideo, ...changes }, model)
-    assert.match(issue({ videoCodec: 'av1' }), /H.264/)
-    assert.match(issue({ frameRate: undefined }), /FPS/)
-    assert.match(issue({ frameRate: 61 }), /FPS/)
-    assert.match(issue({ audioCodecs: undefined }), /音轨/)
-    assert.match(issue({ audioCodecs: ['aac', 'opus'] }), /音轨/)
+    assert.match(issue({ videoCodec: 'av1' }), model === h3 ? /H.264/ : /^$/)
+    assert.match(issue({ frameRate: undefined }), model === h3 ? /FPS/ : /^$/)
+    assert.match(issue({ frameRate: 61 }), model === h3 ? /FPS/ : /^$/)
+    assert.match(issue({ audioCodecs: undefined }), model === h3 ? /音轨/ : /^$/)
+    assert.match(issue({ audioCodecs: ['aac', 'opus'] }), model === h3 ? /音轨/ : /^$/)
     assert.match(issue({ width: null }), /宽高/)
     assert.match(issue({ seconds: 'NaN' }), /时长/)
     assert.equal(issue({ videoCodec: 'hevc', audioCodecs: [] }), '')
@@ -1285,7 +1281,11 @@ test('视频轨道、帧率和未知元数据按当前模型阻止选材', () =>
   assert.equal(referenceFileIssue(mov, seedance), '')
   assert.match(referenceFileIssue(mov, h3), /音轨/)
   assert.equal(referenceFileIssue({ ...validVideo, frameRate: 24000 / 1001 }, h3), '')
-  assert.match(referenceFileIssue({ ...validVideo, frameRate: 24000 / 1001 }, seedance), /FPS/)
+  assert.equal(referenceFileIssue({ ...validVideo, frameRate: 24000 / 1001 }, seedance), '')
+  const prores = { ...mov, videoCodec: 'prores', frameRate: 24, width: 1504, height: 2448,
+    seconds: 7.375, byteSize: '109056852' }
+  assert.equal(referenceFileIssue(prores, seedance, true), '')
+  assert.equal(referenceFileIssue(prores, seedance), '')
   assert.match(referenceFileIssue(validVideo, { ...seedance, inputMethod: 'edit' }), /至少 4 秒/)
 })
 
@@ -1437,4 +1437,32 @@ test('必填提示词不能只写素材提及、空格或不可见字符', () =>
   assert.equal(missingPrompt(body, 'optional'), '')
   content.push({ type: 'text', text: '镜头拉远' })
   assert.equal(missingPrompt(body, 'video'), '')
+})
+
+test('全能参考支持先设尾帧再设首帧，继续添加参考并保持原位置和引用键', () => {
+  const source = readFileSync(require('node:path').join(__dirname, '../src/utils/referenceRole.ts'), 'utf8')
+  const exported = {}
+  runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: exported, require: () => ({ isFrame: role => ['first_frame', 'last_frame'].includes(role) }) })
+  const plan = exported.planReferenceRole
+  const role = { maxCount: 1, mediaTypes: ['image'] }
+  const model = { inputMethod: 'free', videoReferenceMode: { adaptiveFrameRatio: true }, referenceRules: {
+    maxTotal: 6, roles: { reference_image: { ...role, maxCount: 4 }, first_frame: role, last_frame: role },
+  } }
+  const item = { referenceKey: '5', ordinal: 0, elementRevisionId: '13', assetVersionId: '86', mediaRole: 'reference_image' }
+  const other = { ...item, ordinal: 1, referenceKey: '6', elementRevisionId: null, assetVersionId: '99' }
+  const last = plan(item, 'last_frame', [item, other], model)
+  const both = plan(other, 'first_frame', last, model)
+  const swapped = plan(both[1], 'last_frame', both, model)
+  assert.equal(swapped[0].assetVersionId, '86')
+  assert.equal(swapped[0].referenceKey, '5')
+  assert.equal(swapped[0].elementRevisionId, '13')
+  assert.equal(swapped[0].mediaRole, 'first_frame')
+  assert.equal(both[0].mediaRole, 'last_frame')
+  const file = { mimeType: 'image/png', byteSize: '10000', width: 1280, height: 720 }
+  const added = referenceHelpers().appendCandidate(both, { kind: 'asset', allowedMediaRoles: ['reference_image'],
+    assetVersionIds: ['100'], files: { 100: file } }, 'reference_image', model)
+  assert.equal(added.length, 3)
+  assert.equal(added[2].assetVersionId, '100')
 })

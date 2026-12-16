@@ -15,7 +15,9 @@ from types import SimpleNamespace
 from PIL import Image
 
 from module_higgsfield.service import reference_rendition_cache as cache
-from module_higgsfield.service.video_reference_adaptation import check_selected_visuals, prepare_video, selected_video_lengths, video_lengths
+from module_higgsfield.service.video_reference_adaptation import (
+    check_selected_visuals, prepare_video, selected_video_lengths, video_lengths, video_needs_copy,
+)
 from module_higgsfield.service.video_reference_padding import prepare_image, upload_policy
 
 
@@ -35,11 +37,11 @@ class ReferenceAdaptationTests(unittest.TestCase):
             video_lengths(media * 4, 'edit')
 
     def test_visual_input_boundaries(self):
-        item = dict(mediaType='video', mimeType='video/mp4', byteSize='200000000',
+        item = dict(mediaType='video', mimeType='video/mp4', byteSize='500000000',
                     ordinal=0, width=4096, height=2160)
         check_selected_visuals([item])
         for changes, message in [({'width': 4097}, '总像素'), ({'width': 299}, '宽和高'),
-                                 ({'height': 1000}, '宽高比'), ({'byteSize': '200000001'}, '200 MB'),
+                                 ({'height': 1000}, '宽高比'), ({'byteSize': '500000001'}, '500 MB'),
                                  ({'mediaType': 'image', 'byteSize': '30000000'}, '小于 30 MB')]:
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
                 check_selected_visuals([{**item, **changes}])
@@ -83,6 +85,27 @@ class ReferenceAdaptationTests(unittest.TestCase):
             first.path.write_bytes(b'bad')
             self.assertEqual(prepare('first_frame'), first)
             self.assertEqual(render.call_count, 2)
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要本地 FFmpeg')
+    def test_prores_copy_preserves_geometry_and_compatible_mp4_passes_through(self):
+        path = self.folder / 'source.mov'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=960x540:r=24:d=2',
+                        '-c:v', 'prores_ks', '-threads', '2', str(path)], check=True)
+        original = path.read_bytes()
+        item = dict(mediaRole='reference_video', mediaType='video', seconds='2', mimeType='video/quicktime',
+                    byteSize=len(original), sha256=hashlib.sha256(original).hexdigest(), width=960, height=540)
+        data, mime, digest = prepare_video(self.storage, path.name, item, Decimal(2), False, self.policy)
+        self.assertEqual(original, path.read_bytes())
+        output = self.folder / 'copy.mp4'
+        output.write_bytes(data)
+        probe = subprocess.check_output(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', str(output)])
+        stream = json.loads(probe)['streams'][0]
+        self.assertEqual((stream['codec_name'], stream['width'], stream['height'], stream['avg_frame_rate']),
+                         ('h264', 960, 540, '24/1'))
+        item.update(mimeType=mime, sha256=digest, byteSize=len(data))
+        self.assertIsNone(prepare_video(self.storage, output.name, item, Decimal(2), False, self.policy))
+        item['byteSize'] = 200_000_001
+        self.assertTrue(video_needs_copy(self.storage, output.name, item, Decimal(2), self.policy))
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), '需要本地 FFmpeg')
     def test_real_video_head_and_tail(self):

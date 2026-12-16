@@ -11,7 +11,7 @@ function setup(api = {}, grant = true) {
     if (id === 'vue') return { ...vue, onBeforeUnmount() {} }
     if (id === '@/stores/auth') return { useAuthStore: () => auth }
     if (id === './useProjectWorkspace') return { useProjectMembers: () => ({ roles, page: vue.ref(3), ownershipRevision: vue.ref('7'), load: async () => {} }) }
-    if (id === 'element-plus') return { ElMessage: { success() {}, error() {} }, ElMessageBox: { confirm: async () => {} } }
+    if (id === 'element-plus' || id === '@/utils/studioMessage') return { studioMessage: { success() {}, error() {} }, ElMessageBox: { confirm: async () => {} } }
     return api
   } })
   const scope = vue.effectScope(), state = scope.run(() => exports.useMemberManagement('2'))

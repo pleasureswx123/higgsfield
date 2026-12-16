@@ -5,7 +5,7 @@ import { readMedia } from '@/api/assets'
 import { assetExtension } from '@/utils/assetFormats'
 import { useAuthStore } from '@/stores/auth'
 
-/** 下载已保存修订的全部图片；每个版本仍由媒体接口独立鉴权。 */
+/** 下载已保存修订的全部媒体；每个版本仍由媒体接口独立鉴权。 */
 export function useElementDownload(
   allowed: () => boolean,
   completed: (ids: string[]) => void = () => {},
@@ -48,7 +48,7 @@ export function useElementDownload(
       failures: string[] = [],
       done: string[] = []
     const valid = () => ticket === epoch && active && !stopped && !!auth.token && allowed()
-    let count = 0
+    let count = 0, includesAv = false
     stopped = false
     pending.value = true
     message.value = ''
@@ -87,10 +87,13 @@ export function useElementDownload(
                 controller.signal,
                 (bytes) => {
                   if (valid() && !controller.signal.aborted) loadedBytes.value = bytes
-                },
+                }, undefined, data.currentRevision.id,
               )
               if (!valid() || controller.signal.aborted) break
-              if (!blob.type.startsWith('image/')) throw new Error('返回内容不是图片，未触发下载')
+              const kind = data.currentRevision.mediaType || 'image'
+              if (!['image', 'audio', 'video'].includes(kind) || !blob.type.startsWith(kind + '/'))
+                throw new Error(kind === 'image' ? '返回内容不是图片，未触发下载' : '返回文件与媒体类型不符，未触发下载')
+              if (kind !== 'image') includesAv = true
               const url = URL.createObjectURL(blob),
                 anchor = document.createElement('a')
               urls.set(
@@ -106,7 +109,7 @@ export function useElementDownload(
             } catch (cause) {
               if (!valid() || controller.signal.aborted) break
               failures.push(
-                `${item.name} 第 ${index + 1} 张：${cause instanceof Error ? cause.message : '读取失败'}`,
+                `${item.name} 第 ${index + 1} 项：${cause instanceof Error ? cause.message : '读取失败'}`,
               )
             }
           }
@@ -122,7 +125,7 @@ export function useElementDownload(
       }
       if (ticket !== epoch) return
       if (done.length) completed(done)
-      message.value = `本次已交给浏览器 ${count} 个图片文件，${done.length} 个元素已完成交付。${items.length - done.length} 个元素未全部完成。${failures.join('；')}${stopped ? '；已停止。' : ''}请在浏览器下载列表确认保存结果；多文件下载可能需要浏览器允许。失败项重试会跳过本会话已交付的同修订图片。`
+      message.value = `本次已交给浏览器 ${count} 个${includesAv ? '媒体' : '图片'}文件，${done.length} 个元素已完成交付。${items.length - done.length} 个元素未全部完成。${failures.join('；')}${stopped ? '；已停止。' : ''}请在浏览器下载列表确认保存结果；多文件下载可能需要浏览器允许。失败项重试会跳过本会话已交付的同修订文件。`
     } finally {
       if (ticket === epoch) {
         pending.value = false

@@ -3,9 +3,11 @@ import { request } from './client'
 export type ElementCategory = 'character' | 'scene' | 'prop' | 'other'
 export type WorkStatus = 'none' | 'working' | 'review' | 'approved' | 'rejected'
 export interface ElementRecord {
+  alreadyAssigned?: boolean
   mediaType?: ElementMediaType | null
   media?: ElementMedia[]
   performerName?: string
+  authorName?: string
   projectName?: string
   description?: string
   label?: string
@@ -50,6 +52,7 @@ export interface PropertySnapshot extends PropertyValue {
   options: string[]
 }
 export interface ElementRevision {
+  sourceAssets?: Record<string, { id: string; name: string }>
   mediaType?: ElementMediaType | null
   isFictionalPerson: boolean
   id: string
@@ -110,6 +113,11 @@ export const listElements = (
     statusGroup?: 'active' | 'drafts'
     workStatus?: WorkStatus
     scope?: 'project' | 'mine'
+    assignmentTargets?: boolean
+    emptyOnly?: boolean
+    assignmentVersionId?: string
+    assignmentSourceId?: string
+    pinned?: string
     mineFilter?: 'all' | 'created' | 'favorites'
   },
   signal: AbortSignal,
@@ -121,6 +129,13 @@ export const listElements = (
   })
 export const readElement = (id: string, signal?: AbortSignal) =>
   request<Result<ElementDetail>>({ url: `/api/v1/elements/${id}`, signal })
+export async function suggestElementAlias(projectId: string, alias: string, signal: AbortSignal) {
+  const response = await request<{ code: number; data: { alias: string } }>({
+    url: `/api/v1/projects/${projectId}/element-alias-suggestion`, params: { alias }, signal,
+  })
+  return response.data.alias
+}
+
 export const createElement = (projectId: string, fields: ElementFields, key: string) =>
   request<Result<ElementDetail>>({
     url: '/api/v1/elements',
@@ -128,13 +143,25 @@ export const createElement = (projectId: string, fields: ElementFields, key: str
     data: { ...fields, projectId },
     headers: { 'Idempotency-Key': key },
   })
+function notifyElementChange<T>(result: T) {
+  window.dispatchEvent(new Event('studio:element-changed'))
+  return result
+}
+
+export const assignAsset = (element: ElementRecord, sourceProjectId: string, assetVersionId: string, assetRevision: string, key: string) =>
+  request<Result<Pick<ElementDetail, 'element' | 'currentRevision'>>>({
+    url: `/api/v1/elements/${element.id}/assign`,
+    method: 'POST',
+    data: { revision: element.revision, sourceProjectId, assetVersionId, assetRevision },
+    headers: { 'Idempotency-Key': key },
+  }).then(notifyElementChange)
 export const saveElement = (id: string, revision: string, fields: ElementFields, key: string) =>
   request<Result<ElementDetail>>({
     url: `/api/v1/elements/${id}/save`,
     method: 'POST',
     data: { ...fields, revision },
     headers: { 'Idempotency-Key': key },
-  })
+  }).then(notifyElementChange)
 export const listProperties = (projectId: string, pageNum: number, signal: AbortSignal) =>
   request<Page<PropertyDefinition>>({
     url: `/api/v1/projects/${projectId}/property-definitions`,
@@ -159,11 +186,11 @@ export const recycleElement = (id: string, revision: string, restore: boolean, k
     method: restore ? 'POST' : 'DELETE',
     ...(restore ? { data: { revision } } : { params: { revision } }),
     headers: { 'Idempotency-Key': key },
-  })
+  }).then(notifyElementChange)
 
 export const copyElement = (
   id: string,
-  data: { targetProjectId: string; sourceRevisionId: string; name: string; alias: string },
+  data: { targetProjectId: string; sourceRevisionId: string; name: string; alias: string; targetFolderId?: string | null; autoAlias?: boolean; moveRevision?: string },
   key: string,
 ) =>
   request<Result<ElementRecord>>({
@@ -171,7 +198,7 @@ export const copyElement = (
     method: 'POST',
     data,
     headers: { 'Idempotency-Key': key },
-  })
+  }).then(notifyElementChange)
 
 export interface PropertyDefinitionFields {
   name: string

@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { studioMessage } from '@/utils/studioMessage'
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { IconDotsVertical, IconPin, IconPinFilled, IconPinnedOff, IconPencil, IconTrash, IconEye, IconEyeOff } from '@tabler/icons-vue'
 import type { Project } from '@/api/projects'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -14,11 +14,11 @@ const updates = useProjectUpdatesStore()
 const { busy, checking, error, canEdit, retry, pinned, hidden, inspect, togglePin, toggleHidden } = useSidebarProjectActions(() => props.project)
 async function selectPin() {
   await togglePin()
-  if (error.value) ElMessage.error(`${error.value}；可重新打开项目菜单重试。`)
+  if (error.value) studioMessage.error(`${error.value}；可重新打开项目菜单重试。`)
 }
 async function selectHidden() {
   await toggleHidden()
-  if (error.value) ElMessage.error(`${error.value}；${props.restoreOnly ? '请点击按钮重试。' : '可重新打开项目菜单重试。'}`)
+  if (error.value) studioMessage.error(`${error.value}；${props.restoreOnly ? '请点击按钮重试。' : '可重新打开项目菜单重试。'}`)
 }
 </script>
 <template>

@@ -2,6 +2,8 @@
 
 from datetime import timedelta
 
+from pydantic import ValidationError
+
 from module_higgsfield.entity.vo.asset_formats import media_extension
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
@@ -14,6 +16,14 @@ from module_higgsfield.service.generated_asset_binding_service import GeneratedA
 from module_higgsfield.service.job_lease_service import JobLeaseService
 from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.production_policy_service import ProductionPolicyService
+
+
+class ArchiveMetadataError(ValueError):
+    """下载已完成，重复传输不能解决文件登记校验错误。"""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__('归档文件校验未通过')
 
 
 class OutputArchiveService:
@@ -50,7 +60,12 @@ class OutputArchiveService:
         磁盘文件，应先查询输出及存储键的绑定事实，避免误删已经提交的归档。
         """
         JobLeaseService.validate_worker(worker)
-        verified = ArchiveFileFacts.model_validate(facts)
+        try:
+            verified = ArchiveFileFacts.model_validate(facts)
+        except ValidationError as exc:
+            fields = {err['loc'] for err in exc.errors(include_input=False)}
+            code = 'unsupported_format' if ('mime_type',) in fields else 'invalid_metadata'
+            raise ArchiveMetadataError(code) from None
         try:
             # 先沿用任务→输出锁顺序，防止多个登记者交错插入文件。
             job, output = await GeneratedOutputDao.locked(db, output_id)
@@ -84,13 +99,15 @@ class OutputArchiveService:
             raise
 
     @classmethod
-    async def mutate(cls, db, output_id, *, revision, action, worker, file_id=None, delay_seconds=60):
+    async def mutate(cls, db, output_id, *, revision, action, worker, file_id=None, delay_seconds=60, failure_code=None):
         """内部归档工作进程入口；输出revision充当阶段栅栏，不能使用任务生成租约。
 
         begin占用阶段并设置截止时间；超时可重新领取但旧revision不能写回。
         complete仅接受已验证就绪的同类型存储文件；重复完成不允许替换文件。
         """
         JobLeaseService.validate_worker(worker)
+        if failure_code is not None and (action != 'fail' or failure_code not in {'unsupported_format', 'invalid_metadata'}):
+            raise ValueError('归档失败原因无效')
         if action not in {'begin', 'complete', 'fail', 'expire', 'renew'}:
             raise ValueError('不支持的归档动作')
         if type(delay_seconds) is not int or not 5 <= delay_seconds <= 300:
@@ -179,7 +196,9 @@ class OutputArchiveService:
                         policy = await ProductionPolicyService.read(db)
                         recovery = dict(output.actual_metadata.get('archiveRecovery') or {})
                         attempts = max(1, int(recovery.get('attempts', 1)))
-                        recovery['paused'] = attempts >= policy['archiveMaxAttempts']
+                        recovery['paused'] = bool(failure_code) or attempts >= policy['archiveMaxAttempts']
+                        if failure_code:
+                            recovery['reason'] = failure_code
                         output.actual_metadata = {**output.actual_metadata, 'archiveRecovery': recovery}
                         if not recovery['paused']:
                             seconds = min(policy['archiveRetryMaxSeconds'],

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LoadFailure from '@/components/shared/LoadFailure.vue'
+import { useRefreshFeedback } from '@/composables/useStudioFeedback'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import LoadingState from '@/components/shared/LoadingState.vue'
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
@@ -36,12 +38,14 @@ watch(
     selected.value = undefined
   },
 )
-const { rows, total, page, creatorId, creators, kind, state, category, dates, loading, error, refresh } = useGenerations(
+const pageSizes = [10, 20, 50, 100].map(size => ({ value: String(size), label: `${size} 条/页` }))
+const { rows, total, page, pageSize, creatorId, creators, kind, state, category, dates, loading, error, refresh } = useGenerations(
   () => props.projectId,
   () => props.active,
   () => filteredProject.value?.id,
 )
 watch(() => props.refreshKey, () => { if (props.active) void refresh() })
+useRefreshFeedback(error, () => rows.value.length > 0)
 const kinds = { image: '图片', video: '视频', chat: '对话' }
 const states = {
   accepted: '等待启动',
@@ -92,10 +96,10 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
       </ElForm>
       <Button variant="ghost" :disabled="loading" @click="refresh">刷新</Button>
     </div>
-    <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <LoadingState v-else-if="loading">正在加载生成记录…</LoadingState>
+    <LoadFailure v-if="error && !rows.length" title="生成记录加载失败" :message="error" @retry="refresh" />
+    <LoadingState v-else-if="loading && !rows.length">正在加载生成记录…</LoadingState>
     <EmptyState v-else-if="!rows.length">当前范围暂无符合筛选条件的生成记录。</EmptyState>
-    <div v-else class="generation-table-shell">
+    <div v-else class="generation-table-shell" :aria-busy="loading">
       <Table class="generation-table" aria-label="生成记录列表">
         <TableHeader><TableRow>
           <TableHead class="task-number-column">任务编号</TableHead><TableHead class="content-column">生成内容</TableHead><TableHead>状态</TableHead><TableHead>结果</TableHead><TableHead class="creator-column">创建人</TableHead><TableHead class="date-column">创建时间</TableHead><TableHead class="action-column">操作</TableHead>
@@ -126,13 +130,16 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
         </TableBody>
       </Table>
     </div>
-    <StudioPagination
-      v-if="total > 20"
-      v-model:current-page="page"
-      :page-size="20"
-      :total="total"
-      layout="total, prev, pager, next"
-    />
+    <div v-if="total > 0" class="generation-pagination">
+      <span class="muted">共 {{ total }} 条</span>
+      <StudioSelect
+        aria-label="每页条数"
+        :model-value="String(pageSize)"
+        :options="pageSizes"
+        @update:model-value="pageSize = Number($event)"
+      />
+      <StudioPagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next" />
+    </div>
     <GenerationDetail v-model="selected" />
   </section>
 </template>
@@ -183,7 +190,15 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
 .generation-status[data-tone="warning"] > span { color:var(--el-color-warning); }
 .generation-status[data-tone="progress"] > span { color:var(--el-color-primary); }
 .generation-status[data-tone="neutral"], .result-column { color:var(--muted-foreground); }
-.studio-pagination {
+.generation-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-top: 24px;
+  font-size: 12px;
 }
+.generation-pagination :deep(.studio-select) { width: 108px; height: 32px; font-size: 12px; }
+.generation-pagination :deep(.studio-pagination) { width: auto; margin: 0; }
 </style>

@@ -1,16 +1,19 @@
 <script setup lang="ts">
+import { useElementNameSuggestions } from '@/composables/useElementNameSuggestions'
+import { studioMessage } from '@/utils/studioMessage'
 import '@/styles/elements.css'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import type { Asset } from '@/api/assets'
 import type { PropertyDefinition, ElementRecord, ElementDetail } from '@/api/elements'
-import { ref, toRef, defineAsyncComponent, watch } from 'vue'
+import { ref, toRef, defineAsyncComponent, watch, nextTick } from 'vue'
 import type { DraftReference } from '@/api/creation'
 import {
+  ElAutocomplete,
   ElDialog,
-  ElMessage,
   ElForm,
   ElFormItem,
   ElInput,
+  ElTag,
   ElSelect,
   ElOption,
   type FormRules,
@@ -25,6 +28,7 @@ import {
   IconMaximize,
   IconTrash,
   IconInfoCircle,
+  IconX,
   IconCategory,
   IconUserCheck,
   IconCircleDashed,
@@ -38,6 +42,14 @@ import { useElementEditor } from '@/composables/useElementEditor'
 import ElementMediaThumbnail from './ElementMediaThumbnail.vue'
 import ElementImageLightbox from './ElementImageLightbox.vue'
 import ElementPropertyPopover from './ElementPropertyPopover.vue'
+const editingLabel = ref(false)
+const versionInput = ref<InstanceType<typeof ElInput>>()
+async function editVersion() {
+  if (!canEdit.value || locked.value || props.using) return
+  editingLabel.value = true
+  await nextTick()
+  versionInput.value?.focus()
+}
 const props = defineProps<{
   readOnly?: boolean
   initialAsset?: Asset
@@ -49,6 +61,7 @@ const props = defineProps<{
   useError?: string
 }>()
 const emit = defineEmits<{ close: []; saved: [detail?: ElementDetail]; use: [element: ElementRecord] }>()
+const suggestNames = useElementNameSuggestions(() => props)
 const previewExpanded = ref(false)
 const ElementMediaPicker = defineAsyncComponent(() => import('./DraftReferences.vue'))
 const referencePicker = ref<{ show: (kind: 'asset', anchor: HTMLElement) => void }>()
@@ -56,7 +69,7 @@ const referencePickerOpen = ref(false)
 const pickerContainer = ref<HTMLElement>()
 const pickerReferences = ref<DraftReference[]>([])
 function showReferencePicker(event: MouseEvent) {
-  if (!canEdit.value || locked.value || previewLoading.value || previewError.value || props.using) return
+  if (!canEdit.value || locked.value || previewLoading.value || props.using) return
   const target = event.currentTarget as HTMLElement
   pickerContainer.value = target.closest<HTMLElement>('.el-dialog') || undefined
   const anchor = pickerContainer.value?.querySelector<HTMLElement>('.element-add-media') || target
@@ -95,6 +108,7 @@ const {
   uncertain,
   conflict,
   aliasManual,
+  aliasSuggestion,
   aliasError,
   markAliasManual,
   resetAliasSuggestion,
@@ -105,6 +119,7 @@ const {
   canReview,
   allowed,
   selectedVersion,
+  mediaRevision,
   previewUrl,
   previewKind,
   previewLoading,
@@ -124,7 +139,7 @@ const {
   () => Boolean(props.readOnly),
 )
 const previewDownload = useElementPreviewDownload(() => active.value && previewExpanded.value && props.actions.includes('asset:download'))
-watch(previewDownload.message, value => { if (value) ElMessage.error(value) })
+watch(previewDownload.message, value => { if (value) studioMessage.error(value) })
 watch([active, selectedVersion], () => { previewExpanded.value = false })
 const categories = [
   { value: 'character', label: '角色' },
@@ -141,7 +156,7 @@ const statuses = [
 ]
 const rules: FormRules = {
   name: [{ required: true, whitespace: true, message: '请输入名称', trigger: 'blur' }],
-  alias: [{ required: true, whitespace: true, message: '请输入项目内唯一别名', trigger: 'blur' }],
+  alias: [{ required: true, whitespace: true, message: '请输入元素 ID', trigger: 'blur' }],
 }
 async function close() {
   if (previewExpanded.value) return
@@ -165,7 +180,7 @@ async function removeSelectedImage() {
 }
 </script>
 <template>
-  <ElDialog
+  <ElDialog append-to-body transition="studio-preview"
     :model-value="active"
     :title="readOnly ? '查看元素' : elementId ? '编辑元素' : '新建元素'"
     width="min(1280px, calc(100vw - 48px))"
@@ -228,7 +243,7 @@ async function removeSelectedImage() {
               :aria-pressed="selectedVersion === media.assetVersionId"
               @click="selectImage(media.assetVersionId)"
             >
-              <ElementMediaThumbnail :version-id="media.assetVersionId" :kind="previewKind" compact />
+              <ElementMediaThumbnail :element-revision-id="mediaRevision(media.assetVersionId)" :version-id="media.assetVersionId" :kind="previewKind" compact />
             </button>
             <span
               v-if="fields.media.length > 1 && media.isPrimary"
@@ -320,13 +335,28 @@ async function removeSelectedImage() {
               >
             </div>
           </ElFormItem>
-          <ElFormItem label="名称" prop="name"
-            ><ElInput v-model="fields.name" maxlength="200" placeholder="元素名称" /><small
+          <ElFormItem label="名称" prop="name" class="element-name-field"
+            ><ElAutocomplete v-model="fields.name" maxlength="200" placeholder="元素名称" style="width:100%"
+              :fetch-suggestions="suggestNames" :debounce="180" popper-class="element-name-options" :show-arrow="false">
+              <template #header><span class="muted">已有名称</span></template>
+            </ElAutocomplete><small
               class="muted"
               >用于展示的名称，例如：角色、场景或道具名称</small
             ></ElFormItem
           >
-          <ElFormItem label="元素 ID" prop="alias" :error="aliasError"
+          <ElFormItem label="版本" class="element-version-field">
+            <div v-if="fields.label && !editingLabel" class="version-box" @click.self="editVersion">
+              <ElTag class="version-chip" type="info">
+                <button type="button" class="version-name" :disabled="!canEdit || locked || using"
+                  aria-label="编辑版本名称" :data-studio-hint="fields.label" @click="editVersion">{{ fields.label }}</button>
+                <button v-if="canEdit && !locked && !using" type="button" class="version-clear"
+                  aria-label="清除版本名称" @click="fields.label = ''; editVersion()"><IconX :size="12" /></button>
+              </ElTag>
+            </div>
+            <ElInput v-else ref="versionInput" v-model="fields.label" maxlength="100" placeholder="版本名称（可选）" aria-label="版本名称"
+              @blur="editingLabel = false" @keydown.enter.prevent.stop="editingLabel = false" @focus="editingLabel = true" />
+          </ElFormItem>
+          <ElFormItem label="元素 ID" prop="alias" class="element-id-field" :class="{ 'has-conflict': aliasError }"
             ><template #label
               ><span class="element-field-label"
                 >元素 ID
@@ -336,24 +366,22 @@ async function removeSelectedImage() {
                       ><button type="button" class="element-field-help" aria-label="元素 ID 说明">
                         <IconInfoCircle :size="15" /></button></TooltipTrigger
                     ><TooltipContent class="element-field-tooltip">{{
-                      elementId
-                        ? '修改名称不会自动改写已有别名。'
-                        : '根据名称和分类建议别名；手动修改后保留你的输入。唯一性以保存结果为准。'
+                      'ID 跟随分类、名称和版本更新。手动修改后保留自定义 ID，点击重新生成可恢复联动。回收站中的元素仍占用原 ID。'
                     }}</TooltipContent></Tooltip
                   ></TooltipProvider
                 ></span
               ></template
             ><ElInput v-model="fields.alias" maxlength="100" @input="markAliasManual"
+              :aria-invalid="!!aliasError" :aria-describedby="aliasError ? 'element-id-conflict' : undefined"
               ><template #prepend>@</template></ElInput
             >
-            <Button
-              v-if="!elementId && aliasManual"
-              type="button"
-              variant="ghost"
-              :disabled="locked || !canEdit"
-              @click="resetAliasSuggestion"
-              >重置建议</Button
-            >
+            <div class="element-id-feedback">
+              <span v-if="aliasError" id="element-id-conflict" role="alert">
+                <IconAlertCircle :size="14" aria-hidden="true" />{{ aliasError }}
+              </span>
+              <button v-if="aliasManual && aliasSuggestion" type="button"
+                :disabled="locked || !canEdit" @click="resetAliasSuggestion">重新生成</button>
+            </div>
           </ElFormItem>
           <ElFormItem label="描述"
             ><ElInput
@@ -465,11 +493,13 @@ async function removeSelectedImage() {
     >
     <ElementImageLightbox v-if="previewExpanded && previewUrl && previewKind === 'image'"
       :url="previewUrl" :download-disabled="!actions.includes('asset:download') || previewDownload.pending.value || previewDownload.resolving.value"
-      @close="previewExpanded = false" @download="previewDownload.download(selectedVersion)" />
+      @close="previewExpanded = false" @download="previewDownload.download(selectedVersion, mediaRevision(selectedVersion), fields.name)" />
     <ElDialog v-if="previewKind === 'video'" v-model="previewExpanded" title="视频放大预览" fullscreen append-to-body class="element-video-lightbox" :show-close="true">
       <video v-if="previewExpanded" :src="previewUrl" controls />
     </ElDialog>
     <ElementMediaPicker
+      :actions="actions"
+      :can-download="actions.includes('asset:download')"
       ref="referencePicker"
       v-model="pickerReferences"
       picker-only
@@ -504,4 +534,27 @@ async function removeSelectedImage() {
 .element-comments {
   padding: 8px 20px;
 }
+</style>
+
+<style scoped>
+.element-version-field :deep(.el-form-item__content) { min-height:36px; }
+.version-box {
+  display:flex; align-items:center; width:100%; min-width:0; height:36px; padding:0 12px;
+  box-sizing:border-box; border-radius:10px; background:var(--editor-input);
+}
+.version-box .version-chip {
+  display:inline-flex; align-items:center; max-width:100%; min-width:0; height:22px;
+  padding:0 5px 0 8px; border:0; border-radius:5px; color:var(--foreground);
+  background:color-mix(in srgb, var(--foreground) 14%, var(--editor-input));
+}
+.version-chip :deep(.el-tag__content) { display:flex; align-items:center; min-width:0; gap:3px; }
+.version-chip button {
+  padding:0; border:0; border-radius:4px; background:transparent; color:inherit;
+  font:inherit; font-size:12px; line-height:18px; cursor:pointer;
+}
+.version-chip .version-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.version-chip .version-name:disabled { cursor:default; }
+.version-chip .version-clear { flex:none; display:grid; place-items:center; width:16px; height:16px; color:var(--muted-foreground); }
+.version-chip .version-clear:hover { color:var(--foreground); background:var(--editor-input); }
+.version-chip button:focus-visible { outline:1px solid var(--focus); }
 </style>

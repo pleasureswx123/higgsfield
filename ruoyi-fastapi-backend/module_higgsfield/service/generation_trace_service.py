@@ -3,9 +3,11 @@ from datetime import datetime
 from hashlib import sha256
 
 from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
-from module_higgsfield.service.provider_exchange_service import ProviderExchangeService
+from module_higgsfield.service.provider_exchange_service import AssetQueryUrlCrypto, ProviderExchangeService
+from module_higgsfield.service.output_source_crypto_service import OutputSourceCryptoService
 from module_higgsfield.service.provider_upload_crypto_service import ProviderUploadCryptoService
 from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
+from module_higgsfield.service.videoplus_asset_response_service import VideoPlusAssetResponseService
 from exceptions.exception import ServiceWarning
 
 
@@ -77,7 +79,43 @@ class GenerationTraceService:
         return {'id': str(event.sequence), 'time': event.occurred_time, 'label': label, 'code': code} if label else None
 
     @staticmethod
-    def call(call, *, include_body=True, replay_urls=None):
+    def output_urls(outputs):
+        urls = {}
+        for output in outputs:
+            if output.del_flag == '0' and output.source_url_ciphertext:
+                try:
+                    urls[output.ordinal] = OutputSourceCryptoService().decrypt(
+                        output.source_url_ciphertext, output.job_id, output.ordinal)
+                except (ServiceWarning, ValueError, TypeError):
+                    continue
+        return urls
+
+    @staticmethod
+    def restore_response(operation, row, response, upload_url, source_urls):
+        """只回填明确对应的媒体字段，保留普通文本、凭据和请求头的脱敏。"""
+        if not isinstance(response, dict):
+            return
+        hidden = '[媒体或外部地址已脱敏]'
+        data = response.get('data')
+        if operation == 'upload' and upload_url and isinstance(data, dict) and data.get('url') == hidden:
+            data['url'] = upload_url
+        if operation == 'asset_get' and response.get('URL') == hidden and row.get('assetUrlCiphertext'):
+            try:
+                response['URL'] = AssetQueryUrlCrypto().decrypt(row['assetUrlCiphertext'], row.get('id'), 0)
+            except (ServiceWarning, ValueError, TypeError):
+                pass
+        content = response.get('content')
+        if operation == 'video_poll' and isinstance(content, dict) and 0 in source_urls:
+            for key in ('video_url', 'url'):
+                if content.get(key) == hidden:
+                    content[key] = source_urls[0]
+        if operation == 'image' and isinstance(data, list):
+            for index, item in enumerate(data):
+                if isinstance(item, dict) and item.get('url') == hidden and index in source_urls:
+                    item['url'] = source_urls[index]
+
+    @staticmethod
+    def call(call, *, include_body=True, replay_urls=None, upload_url=None, source_urls=None):
         metadata = call.request_metadata or {}
         exchanges = []
         for row in sorted(metadata.get('exchanges', {}).values(), key=lambda item: item.get('startedAt') or ''):
@@ -86,6 +124,13 @@ class GenerationTraceService:
             upload_issue = (call.response_metadata or {}).get('issue') if call.operation == 'upload' else None
             message = response.get('msg') if isinstance(response, dict) else None
             body = ProviderExchangeService.redact(request.get('body')) if include_body else None
+            response = ProviderExchangeService.redact(response) if include_body else None
+            if include_body and replay_urls is not None:
+                urls = replay_urls.get(row.get('id'), {})
+                for index, (container, key) in enumerate(ProviderExchangeService.media_slots(body)):
+                    if container[key] == '[媒体或外部地址已脱敏]' and index in urls:
+                        container[key] = urls[index]
+                GenerationTraceService.restore_response(call.operation, row, response, upload_url, source_urls or {})
             # 浏览器解析 JSON 数字会损失大整数精度；仅在展示层转为十进制文本，cURL 保留原类型。
             if isinstance(body, dict) and type(body.get('GroupId')) is int:
                 body['GroupId'] = str(body['GroupId'])
@@ -109,7 +154,7 @@ class GenerationTraceService:
                 ) if include_body else None,
                 'httpStatus': row.get('httpStatus'), 'transport': row.get('transport'),
                 'request': body,
-                'response': ProviderExchangeService.redact(row.get('response')) if include_body else None,
+                'response': response,
                 'issue': ProviderExchangeService.redact(row.get('issue')),
                 'diagnostic': {key: (row.get('diagnostic') or {}).get(key)
                                for key in ('exceptionType', 'receivedBytes', 'phase', 'failedPhase',
@@ -173,8 +218,37 @@ class GenerationTraceService:
                                 'transfers': transfers[item['ordinal']]} for item in media],
                 'supplierWaits': waits}
 
+    @staticmethod
+    async def mark_rejection(db, job, calls, references):
+        """仅依据本任务最终查询回执定位素材，不引用其他任务的预处理历史。"""
+        if (job.kind != 'video' or job.orchestration_state != '6' or job.upstream_state != '0'
+                or job.upstream_task_id or any(c.operation in ('video_submit', 'video_poll') for c in calls)):
+            return
+        call = next((c for c in reversed(calls) if c.operation == 'asset_get'), None)
+        if not call or call.http_status != 200 or (call.response_metadata or {}).get('assetStatus') != 'Failed':
+            return
+        exchange = SubmissionRejectionService.latest(call)
+        body = exchange.get('response')
+        request = (exchange.get('request') or {}).get('body')
+        if (not exchange.get('finishedAt') or exchange.get('httpStatus') != 200
+                or not isinstance(body, dict) or body.get('Status') != 'Failed'
+                or not isinstance(request, dict) or not request.get('Id') or request['Id'] != body.get('Id')):
+            return
+        version = str(call.request_metadata.get('assetVersionId'))
+        matches = [ref for ref in references if ref.get('assetVersionId') == version
+                   and ref.get('mediaType') == 'video']
+        if not matches or not version.isdecimal() or body.get('AssetType') != 'Video':
+            return
+        code = VideoPlusAssetResponseService.rejection_code(body)
+        reason = VideoPlusAssetResponseService.rejection_reason(body)
+        name = await GenerationTraceDao.reference_name(db, int(version))
+        for ref in matches:
+            ref['rejection'] = {'name': name, 'reason': reason or '供应商未通过该视频的素材审核。',
+                                'copyright': code == 'InputVideoSensitiveContentDetected.PolicyViolation'}
+
     @classmethod
-    async def read(cls, db, job, *, include_body=True, include_media_urls=False):
+    async def read(cls, db, job, *, include_body=True, include_media_urls=False, registration_rejected=False,
+                   source_urls=None):
         events = await GenerationTraceDao.events(db, job.job_id)
         calls = await GenerationTraceDao.calls(db, job.job_id)
         timeline = []
@@ -192,15 +266,22 @@ class GenerationTraceService:
         prepared, uploads_by_id = await GenerationTraceDao.preparation(db, job, media, calls) if media else ([], {})
         all_calls = sorted([*prepared, *calls], key=lambda item: item.call_id)
         replay_urls = {}
+        upload_urls = {}
+        if include_media_urls and include_body:
+            for upload in uploads_by_id.values():
+                if upload.url_ciphertext:
+                    try:
+                        upload_urls[upload.provider_call_id] = ProviderUploadCryptoService().decrypt(
+                            upload.url_ciphertext, upload.provider_upload_id, upload.credential_version_id)
+                    except (ServiceWarning, ValueError, TypeError):
+                        continue
         for call in all_calls if include_media_urls and include_body and media else ():
             if call.operation == 'register':
                 upload = uploads_by_id.get(str(call.request_metadata.get('providerUploadId')))
                 if not upload or str(upload.asset_version_id) != str(call.request_metadata.get('assetVersionId')):
                     continue
-                try:
-                    url = ProviderUploadCryptoService().decrypt(upload.url_ciphertext, upload.provider_upload_id,
-                                                               upload.credential_version_id)
-                except (ServiceWarning, TypeError):
+                url = upload_urls.get(upload.provider_call_id)
+                if not url:
                     continue
                 for row in call.request_metadata.get('exchanges', {}).values():
                     digest = (row.get('mediaUrlHashes') or {}).get('0')
@@ -234,7 +315,8 @@ class GenerationTraceService:
                 replay_urls[row['id']] = resolved
         projected = []
         for call in all_calls:
-            record = cls.call(call, include_body=include_body, replay_urls=replay_urls)
+            record = cls.call(call, include_body=include_body, replay_urls=replay_urls if include_media_urls else None,
+                              upload_url=upload_urls.get(call.call_id), source_urls=source_urls)
             meta = call.request_metadata or {}
             record['preparation'] = call.job_id is None
             record['beforeSubmit'] = bool(call.started_time and call.started_time < job.create_time)
@@ -242,6 +324,8 @@ class GenerationTraceService:
                                   if item.get('assetVersionId') and str(item['assetVersionId']) == str(meta.get('assetVersionId'))]
             projected.append(record)
         summary = cls.transfer_summary(media, reused, calls, include_versions=include_body)
+        if registration_rejected and include_body:
+            await cls.mark_rejection(db, job, calls, summary['references'])
         for ref, source in zip(summary['references'], media, strict=True):
             ref['portrait'] = source.get('mediaRole') == 'reference_person' or source.get('virtualPortrait') is True
         return {**summary,

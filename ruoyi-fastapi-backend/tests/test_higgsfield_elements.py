@@ -117,6 +117,19 @@ class ElementDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 self.initial_element_permissions,
             )
 
+    async def test_suggest_alias_skips_recycled_and_truncates(self):
+        from module_higgsfield.service.element_service import ElementService
+
+        async with self.sessions() as db:
+            for alias, flag in [('char_woman', '0'), ('char_woman_2', '2'), ('角' * 100, '0')]:
+                await ElementDao.add(db, HfElement, space_id=self.space_id, element_name='角色', alias=alias,
+                                     category='character', del_flag=flag, create_user_id=self.owner.user.user_id,
+                                     **WriteService.audit(self.owner))
+            await db.flush()
+            for base, expected in [('char_woman', 'char_woman_3'), ('角' * 100, '角' * 98 + '_2'), ('free', 'free')]:
+                result = await ElementService.suggest_alias(db, self.owner, int(self.project_id), base)
+                self.assertEqual(result['alias'], expected)
+
     async def test_fixed_media_and_property_snapshots(self):
         upload_id = await self.ready_upload()
         async with self.sessions() as db:

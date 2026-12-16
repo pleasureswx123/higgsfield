@@ -5,6 +5,24 @@ import re
 
 class VideoPlusAssetResponseService:
     @staticmethod
+    def rejection_code(body):
+        """兼容两种错误码层级，只对外提供可识别的固定说明。"""
+        error = body.get('Error')
+        error = error if isinstance(error, dict) else {}
+        nested = error.get('Message')
+        return (nested.get('Code') if isinstance(nested, dict) else None) or error.get('Code')
+
+    @classmethod
+    def rejection_reason(cls, body):
+        code = cls.rejection_code(body)
+        for kind, label in (('Video', '视频'), ('Image', '图片'), ('Audio', '音频')):
+            if code == f'Input{kind}SensitiveContentDetected.PolicyViolation':
+                return f'输入{label}可能涉及版权限制。'
+            if code == f'Input{kind}SensitiveContentDetected.PrivacyInformation':
+                return f'输入{label}可能涉及个人隐私。'
+        return None
+
+    @staticmethod
     def _success(http_status: int, body: object) -> dict:
         if not 200 <= http_status < 300 or not isinstance(body, dict):
             raise ValueError('素材接口响应无效')

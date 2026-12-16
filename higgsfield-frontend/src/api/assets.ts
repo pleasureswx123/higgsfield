@@ -26,6 +26,7 @@ export interface AssetGenerationInfo extends VideoOrigin {
   createTime: string
 }
 export interface Asset {
+  linkedElements?: { id: string; name: string; alias: string; versionId: string }[]
   isFictionalPerson?: boolean
   author?: { displayName: string } | null
   videoOrigin?: VideoOrigin | null
@@ -95,9 +96,16 @@ interface Result<T> {
   code: number
   data: T
 }
-export const moveLibraryEntry = (projectId: string, data: { entryId: string; folderId: string | null; revision: string }, key: string, signal: AbortSignal) =>
+export interface LibraryTransfer {
+  entryId: string
+  folderId: string | null
+  revision: string
+  targetProjectId?: string
+  assetRevision?: string
+}
+export const moveLibraryEntry = (projectId: string, data: LibraryTransfer, key: string, signal: AbortSignal) =>
   request<Result<{ entryId: string; folderId: string | null; revision: string }>>({ url: `/api/v1/projects/${projectId}/library/move`, method: 'POST', data, headers: { 'Idempotency-Key': key }, signal })
-export const copyLibraryEntry = (projectId: string, data: { entryId: string; folderId: string | null; revision: string }, key: string, signal: AbortSignal) =>
+export const copyLibraryEntry = (projectId: string, data: LibraryTransfer, key: string, signal: AbortSignal) =>
   request<Result<{ entryId: string; folderId: string | null; revision: string }>>({ url: `/api/v1/projects/${projectId}/library/copy`, method: 'POST', data, headers: { 'Idempotency-Key': key }, signal })
 export const readAsset = (id: string, signal: AbortSignal) =>
   request<Result<Asset>>({ url: `/api/v1/assets/${id}`, signal })
@@ -214,17 +222,18 @@ export const readMedia = (
   signal: AbortSignal,
   progress: (loaded: number) => void,
   videoModelVersion?: string,
+  elementRevisionId?: string | null,
 ) =>
   requestBlob({
     url: `/api/v1/asset-versions/${versionId}/${download ? 'download' : 'preview'}`,
-    params: videoModelVersion ? { videoModelVersion } : undefined,
+    params: { videoModelVersion, elementRevisionId },
     signal,
     timeout: 120000,
     onDownloadProgress: (event) => progress(event.loaded),
   })
 
-export const readThumbnail = (versionId: string, signal: AbortSignal) =>
-  requestBlob({ url: `/api/v1/asset-versions/${versionId}/thumbnail`, signal })
+export const readThumbnail = (versionId: string, signal: AbortSignal, elementRevisionId?: string | null) =>
+  requestBlob({ url: `/api/v1/asset-versions/${versionId}/thumbnail`, signal, params: { elementRevisionId } })
 
 export const readDocumentText = (versionId: string, signal: AbortSignal) =>
   request<Result<{ versionId: string; mimeType: string; sections: string[] }>>({
@@ -235,5 +244,5 @@ export const setAssetStatus = (asset: Asset, workStatus: AssetWorkStatus, key: s
   request<Result<Asset>>({ url: `/api/v1/assets/${asset.id}/status`, method: 'PATCH',
     data: { revision: asset.revision, workStatus }, headers: keyHeader(key) })
 
-export const readAssetVersion = (id: string, signal: AbortSignal) =>
-  request<Result<Asset>>({ url: `/api/v1/asset-versions/${id}`, signal })
+export const readAssetVersion = (id: string, signal: AbortSignal, elementRevisionId?: string | null) =>
+  request<Result<Asset>>({ url: `/api/v1/asset-versions/${id}`, signal, params: { elementRevisionId } })

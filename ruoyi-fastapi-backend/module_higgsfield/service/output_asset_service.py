@@ -1,4 +1,5 @@
 """归档作品转素材：独立身份、共享不可变文件、保留来源，单事务落库。"""
+from module_higgsfield.entity.vo.asset_formats import ARCHIVE_MEDIA_TYPES
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
@@ -32,7 +33,7 @@ class OutputAssetService:
             file = await GeneratedOutputDao.file(db, output.file_id) if output.file_id else None
             if output.kind not in {'image', 'video'} or output.archive_state != '2' or file is None or file.state != '1':
                 WorkspaceService.conflict('FILE_NOT_READY', '作品尚未归档为可用图片或视频')
-            if file.mime_type not in {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'} or file.mime_type.split('/')[0] != output.kind:
+            if file.mime_type not in ARCHIVE_MEDIA_TYPES or file.mime_type.split('/')[0] != output.kind:
                 WorkspaceService.conflict('ASSET_FORMAT_UNSUPPORTED', '作品文件格式与素材类型不匹配')
             folder_id = int(payload.folder_id) if payload.folder_id else None
             await FolderService.check_target(db, space.space_id, folder_id, 'media')

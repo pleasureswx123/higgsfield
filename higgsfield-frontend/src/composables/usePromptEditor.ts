@@ -72,12 +72,21 @@ export function usePromptEditor(
         ),
       ),
   )
+  const replacing = ref<{ key: string; label: string }>()
+  function replacementBase(candidate: ReferenceCandidate) {
+    const { document, references } = state()
+    const key = replacing.value?.key
+    if (!key || candidate.kind !== 'element' || references.some(item =>
+      item.referenceKey === key && item.elementRevisionId === candidate.elementRevisionId)) return references
+    const uses = document.content.flatMap(p => p.content).filter(n => n.type === 'mention' && n.referenceKey === key)
+    return uses.length === 1 ? references.filter(item => item.referenceKey !== key) : references
+  }
   function candidateIssue(candidate: ReferenceCandidate) {
     if (!candidate.assetVersionIds.length) return '该元素还没有素材'
     if (!compatibleReferenceRoles(candidate, state().model).length) return '当前创作方式不支持此素材'
     if (candidate.kind === 'asset') return ''
     try {
-      prepareMentionReference(state().references, selectReferenceMedia(candidate), state().model)
+      prepareMentionReference(replacementBase(candidate), selectReferenceMedia(candidate), state().model)
       return ''
     } catch (cause) { return cause instanceof Error ? cause.message : '当前模型无法引用此元素' }
   }
@@ -137,6 +146,7 @@ export function usePromptEditor(
   }
   function close() {
     visible.value = false
+    replacing.value = undefined
     range = undefined
     picker.close()
   }
@@ -145,6 +155,7 @@ export function usePromptEditor(
     close()
   }
   function suggest(props: SuggestionProps) {
+    if (replacing.value) return
     range = props.range
     const rect = props.clientRect?.()
     if (rect) anchor.value = { getBoundingClientRect: () => rect }
@@ -164,10 +175,15 @@ export function usePromptEditor(
     if (!current || state().disabled || !target) return false
     try {
       if (candidate.projectId !== state().projectId) throw new Error('请先将元素复制到当前项目')
+      if (replacing.value && current.state.doc.nodeAt(target.from)?.attrs.id !== replacing.value.key) {
+        dismiss()
+        throw new Error('标签已变化，请重新选择')
+      }
+      const base = replacementBase(candidate)
       const result =
         candidate.kind === 'asset'
           ? { references: state().references, key: candidate.id }
-          : prepareMentionReference(state().references, candidate, state().model, role, role ? [...mentionedKeys.value] : undefined)
+          : prepareMentionReference(base, candidate, state().model, role, role ? [...mentionedKeys.value] : undefined)
       if (!result.references.some((item) => item.referenceKey === result.key))
         throw new Error('此素材已被移除')
       if (candidate.kind === 'element' && (role === 'first_frame' || role === 'last_frame')) {
@@ -185,14 +201,30 @@ export function usePromptEditor(
         }
       }
       const transaction = closeHistory(current.state.tr).replaceWith(target.from, target.to, [
-        current.schema.nodes.mention!.create({ id: result.key, label: candidate.displayName }),
-        current.schema.text(' '),
+        current.schema.nodes.mention!.create({ id: result.key, label: candidate.kind === 'element' && candidate.alias || candidate.displayName }),
+        ...(replacing.value ? [] : [current.schema.text(' ')]),
       ])
       result.references = reconcilePromptReferences(
         transaction.before.toJSON(),
         transaction.doc.toJSON(),
         result.references,
       )
+      if (replacing.value) {
+        // 只有原标签最后一次被替换且目标是新增元素时，才复用原缩略图的位置。
+        if (base.length < state().references.length && !base.some(item => item.referenceKey === result.key)) {
+          const slot = state().references.findIndex(item => item.referenceKey === replacing.value?.key)
+          const added = result.references.filter(item => item.referenceKey === result.key)
+          const remaining = result.references.filter(item => item.referenceKey !== result.key)
+          remaining.splice(slot, 0, ...added)
+          result.references = remaining.map((item, ordinal) => ({ ...item, ordinal }))
+        }
+        const labels = referenceNumberLabels(result.references)
+        transaction.doc.descendants((node, pos) => {
+          if (node.type.name !== 'mention') return
+          const label = labels.get(String(node.attrs.id))
+          if (label && label !== node.attrs.label) transaction.setNodeMarkup(pos, undefined, { ...node.attrs, label })
+        })
+      }
       const prompt = fromEditorDocument(transaction.doc.toJSON(), result.references)
       signature = JSON.stringify(prompt)
       pendingReferences = result.references
@@ -202,7 +234,7 @@ export function usePromptEditor(
       apply({ prompt, references: result.references })
       error.value = ''
       dismiss()
-      current.commands.focus()
+      current.commands.focus(undefined, { scrollIntoView: false })
       return true
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : '引用元素失败'
@@ -278,7 +310,7 @@ export function usePromptEditor(
           start + match.index! + match[0].length,
           current.schema.nodes.mention!.create({
             id: batch.keys[index],
-            label: candidate.displayName,
+            label: candidate.kind === 'element' && candidate.alias || candidate.displayName,
           }),
         )
       }
@@ -407,6 +439,20 @@ export function usePromptEditor(
         }),
       ],
       editorProps: {
+        handleClickOn(_view, _pos, node, nodePos, event, direct) {
+          if (!direct || node.type.name !== 'mention' || state().disabled) return false
+          const tag = event.target instanceof HTMLElement && event.target.closest<HTMLElement>('.prompt-element-tag')
+          if (!tag) return false
+          dismiss()
+          replacing.value = { key: String(node.attrs.id), label: node.attrs.label }
+          range = { from: nodePos, to: nodePos + node.nodeSize }
+          anchor.value = tag
+          highlighted.value = 0
+          picker.q.value = ''
+          picker.show('element')
+          visible.value = true
+          return true
+        },
         attributes: {
           role: 'textbox',
           'aria-label': '创作描述',
@@ -449,6 +495,7 @@ export function usePromptEditor(
         error.value = ''
       },
       onBlur: () => {
+        if (replacing.value) return
         visible.value = false
       },
     })
@@ -472,10 +519,31 @@ export function usePromptEditor(
     bindCurrentReferences,
     { immediate: true, flush: 'post' },
   )
+  // 仅标签变化时局部替换节点，不重建编辑器、不移动光标，也不写入撤销记录。
+  function refreshLabels(document: PromptDocument) {
+    const current = editor.value
+    if (!current || current.isDestroyed) return false
+    const target = current.schema.nodeFromJSON(toEditorDocument(document))
+    const tr = current.state.tr
+    if (tr.doc.content.size !== target.content.size) return false
+    tr.doc.descendants((node, pos) => {
+      if (node.type.name !== 'mention') return
+      const next = target.nodeAt(pos)
+      if (next?.type === node.type && next.attrs.id === node.attrs.id && next.attrs.label !== node.attrs.label)
+        tr.setNodeMarkup(pos, undefined, next.attrs)
+    })
+    if (!tr.doc.eq(target)) return false
+    applying = true
+    try {
+      if (tr.docChanged) current.view.dispatch(tr.setMeta('addToHistory', false))
+      signature = JSON.stringify(document)
+      return true
+    } finally { applying = false }
+  }
   watch(
     () => state().document,
     (document) => {
-      if (!applying && JSON.stringify(document) !== signature) create()
+      if (!applying && JSON.stringify(document) !== signature && !refreshLabels(document)) create()
     },
     { deep: true },
   )
@@ -502,5 +570,5 @@ export function usePromptEditor(
     pasteController?.abort()
     editor.value?.destroy()
   })
-  return { editor, rows, picker, error, visible, anchor, highlighted, select, insert }
+  return { replacing, dismiss, editor, rows, picker, error, visible, anchor, highlighted, select, insert }
 }

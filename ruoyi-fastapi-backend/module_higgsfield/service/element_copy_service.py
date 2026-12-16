@@ -1,6 +1,8 @@
 """双向授权后整体复制固定修订；两项目按ID顺序加锁避免反向复制死锁。"""
 
 from uuid import uuid4
+from module_higgsfield.service.folder_service import FolderService
+from utils.time_util import TimezoneUtil
 from module_higgsfield.dao.element_dao import ElementDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
@@ -19,7 +21,9 @@ class ElementCopyService:
 
     @classmethod
     async def copy(cls, db, user, element_id, payload, key):
-        path, data = f'/elements/{element_id}/copy', payload.model_dump(by_alias=True)
+        path, data = f'/elements/{element_id}/copy', payload.model_dump(by_alias=True, exclude={'target_folder_id', 'move_revision', 'auto_alias'})
+        if payload.target_folder_id or payload.move_revision or payload.auto_alias:
+            data = payload.model_dump(by_alias=True)
         try:
             await WriteService.lock(db, user, path, key)
             source_project = await ElementDao.project_id(db, element_id)
@@ -28,7 +32,14 @@ class ElementCopyService:
                 cls.fail('RESOURCE_NOT_FOUND', '来源元素不存在或无权访问')
             for project_id in sorted({source_project, target_project}):
                 await WorkspaceDao.lock_project(db, project_id)
-            source, _, _ = await ElementService.authorized(db, user, element_id, 'element:read')
+            moving = payload.move_revision is not None
+            source, _, _ = await ElementService.authorized(db, user, element_id, 'element:read', include_deleted=moving)
+            if moving:
+                if source_project == target_project:
+                    cls.fail('INVALID_TARGET', '同项目请使用目录移动')
+                for permission in ('element:edit', 'element:remove'):
+                    await WorkspaceService.authorize(db, user, source_project, permission, write=True,
+                                                     owner_id=source.create_user_id)
             await WorkspaceService.authorize(db, user, source_project, 'element:copy', owner_id=source.create_user_id)
             await WorkspaceService.authorize(
                 db, user, target_project, 'element:create', write=True, owner_id=user.user.user_id
@@ -59,12 +70,22 @@ class ElementCopyService:
             if replay:
                 await db.commit()
                 return replay, True
+            if moving:
+                WorkspaceService.check_revision(source, payload.move_revision)
+                if source.current_revision_id != revision.revision_id or source.del_flag != '0':
+                    cls.fail('REFERENCE_UNAVAILABLE', '来源元素已变化，请刷新后重试')
             # 项目锁已按序持有，空间锁也按序取得。
             spaces = {}
             for project_id in sorted({source_project, target_project}):
                 spaces[project_id] = await FolderDao.space(db, project_id, lock=True)
             target_space = spaces[target_project]
-            if await ElementDao.alias_exists(db, target_space.space_id, payload.alias):
+            folder_id = int(payload.target_folder_id) if payload.target_folder_id else None
+            if folder_id:
+                await FolderService.check_target(db, target_space.space_id, folder_id, 'element')
+            alias = payload.alias
+            if payload.auto_alias:
+                alias = (await ElementService.suggest_alias(db, user, target_project, alias))['alias']
+            elif await ElementDao.alias_exists(db, target_space.space_id, alias):
                 cls.fail('ALIAS_CONFLICT', '目标项目已使用该别名')
             audit, version_map = WriteService.audit(user), {}
             if source_project != target_project:
@@ -133,7 +154,8 @@ class ElementCopyService:
                 HfElement,
                 space_id=target_space.space_id,
                 element_name=payload.name or source.element_name,
-                alias=payload.alias,
+                alias=alias,
+                folder_id=folder_id,
                 category=source.category,
                 create_user_id=user.user.user_id,
                 **audit,
@@ -144,6 +166,12 @@ class ElementCopyService:
             await cls.evidence(
                 db, user, 'element', source_project, revision.revision_id, target_project, copied_revision.revision_id
             )
+            if moving:
+                now = TimezoneUtil.utc_now()
+                await ElementService.recycle_in_transaction(db, user, source, source_project, now)
+                source.revision += 1
+                source.update_by, source.update_time = user.user.user_name, now
+                await db.flush()
             return await WriteService.finish(
                 db, user, path, key, data, ElementService.result(copied, target_project), 'element', copied.element_id
             )

@@ -22,7 +22,9 @@ from module_higgsfield.entity.vo.folder_vo import (
     FolderPatch,
     FolderQuery,
     FolderRestore,
+    TrashPurge,
 )
+from module_higgsfield.service.trash_service import TrashService
 from module_higgsfield.service.folder_service import FolderService
 from module_higgsfield.service.element_service import ElementService
 from utils.response_util import ResponseUtil
@@ -114,6 +116,29 @@ async def trash(
 ):
     service = {'element': ElementService, 'folder': FolderService, 'asset': AssetLifecycleService}[kind]
     return ResponseUtil.success(model_content=await service.trash(db, user, project_id, pageNum, pageSize))
+
+
+@folder_controller.get('/projects/{project_id}/trash/{entry_id}/detail', summary='读取回收条目详情')
+async def trash_detail(request: Request, project_id: ProjectId, entry_id: ProjectId, db: Db, user: User):
+    return ResponseUtil.success(data=await TrashService.detail(db, user, project_id, entry_id))
+
+
+@folder_controller.get('/projects/{project_id}/trash/{entry_id}/preview', summary='授权预览回收站媒体')
+async def trash_preview(request: Request, project_id: ProjectId, entry_id: ProjectId, db: Db, user: User):
+    stream, headers, mime, status = await TrashService.preview(db, user, project_id, entry_id, request.headers.get('range'))
+    return ResponseUtil.streaming(data=stream, headers=headers, media_type=mime, status_code=status)
+
+
+@folder_controller.get('/projects/{project_id}/trash/{entry_id}/thumbnail', summary='授权读取回收站缩略图')
+async def trash_thumbnail(request: Request, project_id: ProjectId, entry_id: ProjectId, db: Db, user: User):
+    stream, headers, mime, status = await TrashService.thumbnail(db, user, project_id, entry_id)
+    return ResponseUtil.streaming(data=stream, headers=headers, media_type=mime, status_code=status)
+
+
+@folder_controller.post('/projects/{project_id}/trash/purge', summary='永久移除已确认的项目回收条目')
+@Log(title='永久移除项目回收内容', business_type=BusinessType.DELETE)
+async def purge_trash(request: Request, project_id: ProjectId, payload: TrashPurge, key: Key, db: Db, user: User):
+    return mutation_response(await TrashService.purge(db, user, project_id, payload, key))
 
 
 @folder_controller.get('/projects/{project_id}/folder-asset-counts', summary='读取未删除素材总数及目录直接素材数')

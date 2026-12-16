@@ -2,6 +2,7 @@
 from typing import Annotated, Literal
 from datetime import date
 from pydantic import Field, StrictBool, field_validator
+from module_higgsfield.entity.vo.asset_vo import LibraryFileType
 from module_higgsfield.entity.vo.project_workspace_vo import WorkspaceInput, BigId
 from module_higgsfield.entity.vo.project_preference_vo import InitialRevision
 
@@ -36,7 +37,7 @@ class LibraryViewSettings(ContentViewSettings):
     card_size: int = Field(default=2, strict=True, ge=1, le=8)
     include_descendants: StrictBool = False
     layout: Literal['square', 'masonry'] = 'square'
-    file_type: Literal['image', 'video', 'pdf', 'txt', 'md', 'html', 'docx', 'pptx'] | None = None
+    file_type: LibraryFileType | None = None
     activity: Literal['generated', 'uploaded', 'liked', 'downloaded'] | None = None
     dates: list[str] | None = Field(default=None, min_length=2, max_length=2)
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import AssetProjectTarget from './AssetProjectTarget.vue'
 import FolderDestinationTree from './FolderDestinationTree.vue'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import '@/styles/folders.css'
@@ -19,6 +20,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ changed: [ids: string[], summary: string] }>()
 const {
+  targetProject, crossProject, chooseProject,
   createOpen,
   createForm,
   newFolder,
@@ -52,33 +54,42 @@ const {
   props.operation,
 )
 const treeBusy = ref(false)
+const browsing = ref(false)
+watch([active, entry, () => props.allowed], () => { browsing.value = false })
 const actionLabel = props.operation === 'copy' ? '复制' : '移动'
+const sameDestination = computed(() => props.operation === 'move' && !crossProject.value && !uncertain.value &&
+  entries.value.length > 0 && entries.value.every(item => item.folderId === (path.value.at(-1)?.id ?? null)))
 defineExpose({ open, openMany, locked })
 </script>
 <template>
   <ElDialog
     append-to-body
     class="folder-destination-dialog"
-    top="5vh"
+    :transition="{ name: 'asset-transfer' }"
+    align-center
     :model-value="active && allowed && Boolean(entry)"
-    :title="`${actionLabel}${kind === 'element' ? '元素' : '素材'}：${entries.length > 1 ? `${entries.length} 项` : entry?.name || ''}`"
-    width="min(520px,94vw)"
+    :title="`${actionLabel}到`"
+    width="min(400px,94vw)"
     :show-close="!locked"
     :close-on-click-modal="!locked"
     :close-on-press-escape="!locked"
     :before-close="close"
   >
     <template #header="{ titleId, titleClass }">
-      <DialogHeading :title-id="titleId" :title-class="titleClass" :title="`${actionLabel}${kind === 'element' ? '元素' : '素材'}：${entries.length > 1 ? `${entries.length} 项` : entry?.name || ''}`" />
+      <DialogHeading :title-id="titleId" :title-class="titleClass" :title="`${actionLabel}到`" />
     </template>
-    <p v-if="entries.length > 1" class="muted">同一项目内逐项{{ actionLabel }}；部分失败不会撤销成功项。</p>
+    <p class="target-summary" :title="entry?.name">{{ entries.length > 1 ? `已选择 ${entries.length} 项，部分失败时保留已完成的操作` : entry?.name }}</p>
     <p v-if="report" role="status">{{ report }}</p>
-    <FolderDestinationTree v-if="active && allowed && entry" :project-id="projectId" :kind="kind" :operation="operation" :path="path" :disabled="locked || createOpen" @select="navigate" @busy="treeBusy = $event" />
+    <AssetProjectTarget v-if="kind === 'media' && entry && active"
+      :source="projectId" :target="targetProject" :disabled="locked || createOpen"
+      :allow-transfer="operation === 'copy' || entries.every(item => item.asset?.allowedActions?.includes('asset:remove'))"
+      @choose="chooseProject" @browsing="browsing = $event" />
+    <FolderDestinationTree v-if="active && allowed && entry" :key="targetProject.id" :project-id="targetProject.id" :kind="kind" :operation="operation" :path="path" :disabled="locked || createOpen" @select="navigate" @busy="treeBusy = $event" />
     <Button
       v-if="canCreateFolder && !createOpen"
       variant="ghost"
       class="destination-create-link"
-      :disabled="locked || loading || treeBusy || !allowed"
+      :disabled="locked || loading || browsing || treeBusy || !allowed"
       @click="startCreate"
       >＋ 新建文件夹</Button
     >
@@ -134,20 +145,25 @@ defineExpose({ open, openMany, locked })
       >
     </div>
     <p v-if="error" class="project-error" role="alert">{{ error }}</p>
+    <p v-if="kind === 'media'" class="transfer-note">{{ crossProject
+      ? operation === 'copy' ? '复制当前版本，原素材保留在来源项目。' : '移动当前版本，原素材将进入来源项目回收站。'
+      : '可选择项目根目录或下方的文件夹。' }}</p>
     <template #footer
       ><Button variant="ghost" :disabled="locked" @click="close">取消</Button
       ><Button
         :disabled="
-          saving || creating || createOpen || createUncertain || loading || treeBusy || !allowed
+          saving || creating || createOpen || createUncertain || loading || browsing || treeBusy || sameDestination || !allowed
         "
         @click="save"
-        >{{ saving ? `${actionLabel}中…` : uncertain ? '重试同一请求' : `${actionLabel}到当前位置` }}</Button
+        >{{ saving ? `${actionLabel}中…` : uncertain ? '重试同一请求' : sameDestination ? '已在此处' : actionLabel }}</Button
       ></template
     >
   </ElDialog>
 </template>
 
 <style scoped>
+.transfer-note { margin:6px 0 0; font-size:12px; line-height:18px; color:var(--muted-foreground); }
+.target-summary { margin:0 0 10px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--muted-foreground); }
 .destination-search {
   display: flex;
   flex-wrap: wrap;

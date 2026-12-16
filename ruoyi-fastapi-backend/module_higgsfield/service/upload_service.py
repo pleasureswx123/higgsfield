@@ -10,7 +10,6 @@ from exceptions.exception import ServiceWarning
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.entity.do.asset_do import HfStoredFile, HfUploadPart, HfUploadSession
 from module_higgsfield.service.project_workspace_service import WorkspaceService
-from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.project_upload_storage_service import ProjectUploadStorageService
 from module_higgsfield.service.write_service import WriteService
 from utils.time_util import TimezoneUtil
@@ -57,8 +56,9 @@ class UploadService:
     @classmethod
     async def create(cls, db, user, payload, key, storage=None):
         storage = storage or cls.storage_class()
-        if int(payload.byte_size) > storage.policy.max_bytes:
-            cls.fail('UPLOAD_TOO_LARGE', '文件超过管理员配置的上传大小限制')
+        limit = storage.policy.upload_limit(payload.mime_type)
+        if int(payload.byte_size) > limit:
+            cls.fail('UPLOAD_TOO_LARGE', f'文件超过上传上限 {limit / 1_000_000:g} MB，请压缩或更换文件')
         await run_in_threadpool(storage.verify_root)
         data = payload.model_dump(by_alias=True)
         try:

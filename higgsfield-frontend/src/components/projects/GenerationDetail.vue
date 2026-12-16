@@ -16,6 +16,7 @@ import GenerationBilling from './GenerationBilling.vue'
 import GenerationOutputMetadata from './GenerationOutputMetadata.vue'
 import GenerationTimingSummary from './GenerationTimingSummary.vue'
 import GenerationExecution from './GenerationExecution.vue'
+import ReferenceThumbnail from './ReferenceThumbnail.vue'
 import { archiveProgressText, archiveTransferText } from '@/utils/archiveProgress'
 
 const heading = ref<HTMLElement>()
@@ -87,6 +88,7 @@ async function copyPrompt() {
   catch { copied.value = '复制失败，请选中文字复制' }
 }
 const taskFeedback = computed(() => detail.value ? generationFeedback(detail.value, feedbackNow.value) : undefined)
+const rejected = computed(() => detail.value?.execution?.references?.find(ref => ref.rejection))
 const failure = computed(() => {
   const row = detail.value
   if (!row) return
@@ -145,8 +147,8 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
         <p v-if="loading" role="status" :class="detail ? 'sr-only' : 'muted'">正在读取任务详情…</p>
         <p v-if="error" role="alert" class="project-error">{{ error }}</p>
         <section v-if="detail" class="generation-detail">
-          <p v-if="detail.diagnostic?.phase === 'prepare'" class="record-diagnostic" role="status">{{ detail.diagnostic.message }}</p>
-          <p v-else-if="!failure && taskFeedback && taskFeedback.tone !== 'success'" class="record-diagnostic" role="status">{{ taskFeedback.description }}</p>
+          <p v-if="!rejected && detail.diagnostic?.phase === 'prepare'" class="record-diagnostic" role="status">{{ detail.diagnostic.message }}</p>
+          <p v-else-if="!rejected && !failure && taskFeedback && taskFeedback.tone !== 'success'" class="record-diagnostic" role="status">{{ taskFeedback.description }}</p>
           <Button v-if="detail.execution" variant="ghost" @click="showExecution">查看执行过程与调用详情</Button>
           <div class="result-preview">
             <img v-if="mediaUrl && mediaKind === 'image'" :src="mediaUrl" alt="生成结果预览" />
@@ -158,6 +160,14 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
                 :value="chosenOutput.archiveProgress?.totalBytes ? chosenOutput.archiveProgress.bytes ?? 0 : undefined"
                 :max="chosenOutput.archiveProgress?.totalBytes || 1" />
               <span>{{ archiveTransferText(chosenOutput.archiveProgress) }}</span>
+            </div>
+            <div v-else-if="rejected?.rejection" class="preview-empty preview-rejection" role="status">
+              <strong>参考视频未通过供应商审核</strong>
+              <div class="rejected-video">
+                <ReferenceThumbnail v-if="rejected.assetVersionId" :version-id="rejected.assetVersionId" passive alt="审核未通过的参考视频" />
+                <div><strong>{{ rejected.rejection.name || '参考视频' }}</strong><p>{{ rejected.rejection.reason }}</p></div>
+              </div>
+              <span>{{ rejected.rejection.copyright ? '请更换具有合法使用权的参考视频后重试。' : '请更换参考视频后重试。' }}<br />已停止自动重试。本次未提交视频生成，未产生生成费用。</span>
             </div>
             <div v-else-if="failure" class="preview-empty preview-rejection" role="status">
               <strong>{{ failure.title }}</strong>
@@ -219,6 +229,10 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
 </template>
 <style scoped>
 .preview-rejection > span { white-space: pre-line; }
+.preview-empty.preview-rejection:has(.rejected-video) { padding:20px; }
+.rejected-video { display:flex; gap:12px; align-items:center; text-align:left; max-width:100%; }
+.rejected-video .reference-thumbnail { outline:2px solid var(--el-color-warning); }
+.rejected-video p { color:var(--el-color-warning); margin:4px 0 0; }
 :global(.generation-detail-sheet.generation-detail-sheet) { font-size:13px; width:min(680px, 100vw); max-width:none; padding:0; display:flex; flex-direction:column; gap:0; background:var(--background); color:var(--foreground); }
 :global(.generation-detail-sheet > button) { top:32px; right:20px; width:32px; height:32px; display:grid; place-items:center; border:0; background:transparent; }
 .detail-heading > div:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }

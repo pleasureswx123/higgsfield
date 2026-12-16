@@ -29,6 +29,10 @@ class StoragePolicy:
     max_pixels: int
     ffprobe: str = 'ffprobe'
     part_size: int = 32 * 1024 * 1024
+    video_max_bytes: int = 500_000_000
+
+    def upload_limit(self, mime):
+        return self.video_max_bytes if mime.startswith('video/') else self.max_bytes
 
     @classmethod
     def from_environment(cls):
@@ -39,9 +43,12 @@ class StoragePolicy:
                 mode=os.environ['HF_STORAGE_MODE'],
                 source=os.environ.get('HF_NAS_SOURCE', ''),
                 max_bytes=int(os.environ['HF_UPLOAD_MAX_BYTES']),
+                video_max_bytes=int(os.environ.get('HF_VIDEO_UPLOAD_MAX_BYTES', '500000000')),
                 max_pixels=int(os.environ['HF_IMAGE_MAX_PIXELS']),
                 ffprobe=os.environ.get('HF_FFPROBE', 'ffprobe'),
             )
+            if not 0 < policy.video_max_bytes <= 500_000_000:
+                raise ValueError
             if policy.max_bytes <= 0 or policy.max_pixels <= 0 or policy.mode not in ('nas', 'local-test'):
                 raise ValueError
             if policy.mode == 'local-test' and os.environ.get('APP_ENV', 'dev').strip().lower() not in (

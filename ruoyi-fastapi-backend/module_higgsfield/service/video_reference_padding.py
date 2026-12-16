@@ -94,6 +94,36 @@ def reference_mode_policy(alias, rules):
     return mode
 
 
+def seedance_frame_input(alias, media, rules, task_type=None):
+    """混合参考或仅尾帧时按图片序号生成引导，不修改草稿和固定版本快照。"""
+    if alias not in SEEDANCE_25 or task_type in ('edit', 'extend'):
+        return media, ''
+    roles = {item['mediaRole'] for item in media}
+    frames = {'first_frame', 'last_frame'}
+    if not roles & frames or ('first_frame' in roles and roles <= frames):
+        return media, ''
+    rule = rules.roles.get('reference_image')
+    if not rule or 'image' not in rule.media_types:
+        raise ValueError('该线路未开放参考图，不能通过提示词引导首尾画面')
+    images = 0
+    labels = {}
+    projected = []
+    for item in media:
+        role = item['mediaRole']
+        if item['mediaType'] == 'image':
+            images += 1
+        if role in frames:
+            labels[role] = f'图片 {images}'
+            item = {**item, 'mediaRole': 'reference_image'}
+        projected.append(item)
+    if sum(row['mediaRole'] == 'reference_image' for row in projected) > rule.max_count:
+        raise ValueError(f'首尾画面与普通参考图合计最多 {rule.max_count} 张，请减少图片')
+    instructions = [f'以{labels[role]}作为{position}画面' for role, position in (
+        ('first_frame', '开始'), ('last_frame', '结束')
+    ) if role in labels]
+    return projected, '视频' + '，'.join(instructions) + '。尽量保持对应画面的构图和主体外观一致。'
+
+
 def check_audio_inputs(media, task_type):
     clips = [item for item in media if item['mediaRole'] == 'reference_audio']
     if not clips:
@@ -183,7 +213,10 @@ def read_video_stream(storage, key):
 
 
 def check_video_stream(storage, key, mime, *, h3=False):
-    facts = read_video_stream(storage, key)
+    validate_video_stream(read_video_stream(storage, key), mime, h3=h3)
+
+
+def validate_video_stream(facts, mime, *, h3=False):
     fps = facts['frameRate']
     if h3:
         if facts.get('videoCodec') not in ('h264', 'hevc') or not 23.976 <= fps <= 60:

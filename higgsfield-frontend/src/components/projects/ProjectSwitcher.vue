@@ -34,7 +34,7 @@ async function choose(project: Project) {
       </Button>
     </PopoverTrigger>
     <PopoverContent align="start" class="project-switcher-popover">
-      <Command>
+      <Command class="switcher-command">
         <CommandInput placeholder="搜索项目…" aria-label="搜索切换项目" @update:model-value="q = String($event)" />
         <p v-if="loading" class="project-switcher-message" role="status">正在加载项目…</p>
         <p v-else-if="error" class="project-switcher-message" role="alert">{{ error }}<Button variant="ghost" @click="load">重试</Button></p>
@@ -58,12 +58,15 @@ async function choose(project: Project) {
 .project-switcher-status { font-size:10px; color:var(--muted-foreground); font-weight:400; }
 </style>
 <style>
-.project-switcher-popover { z-index:2100; width:280px; max-width:calc(100vw - 32px); padding:6px; background:var(--surface); color:var(--foreground); border:1px solid var(--border); border-radius:12px; }
-.project-switcher-popover [cmdk-input-wrapper] { border-bottom:1px solid var(--border); }
-.project-switcher-popover input { border:0; color:var(--foreground); background:transparent; box-shadow:none; min-width:0; font-size:13px; }
-.project-switcher-option { padding:10px 8px; gap:8px; cursor:pointer; font-size:13px; }
+.project-switcher-popover { z-index:2100; width:280px; max-width:calc(100vw - 32px); padding:7px; }
+.project-switcher-popover .switcher-command { background:transparent; }
+.project-switcher-popover [cmdk-input-wrapper] { background:var(--studio-inset); border:0; border-radius:8px; margin:1px 1px 5px; }
+.project-switcher-popover [cmdk-input-wrapper]:focus-within { box-shadow:inset 0 0 0 1px var(--studio-edge); }
+.project-switcher-popover :is([aria-label="可切换项目"],.project-switcher-message) { min-height:min(76px,25dvh); }
+.project-switcher-popover input { height:34px; padding:0; border:0; color:var(--foreground); background:transparent; box-shadow:none; min-width:0; font-size:13px; }
+.project-switcher-option { padding:7px 8px; min-height:32px; border-radius:7px; gap:8px; cursor:pointer; font-size:13px; }
 .project-switcher-option > span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.project-switcher-option[data-highlighted] { background:var(--surface-hover); }
+.project-switcher-option[data-highlighted] { background:var(--studio-highlight); }
 .project-switcher-message { padding:12px 8px; margin:0; color:var(--muted-foreground); font-size:12px; }
 .project-switcher-all.ui-button { width:100%; justify-content:flex-start; margin-top:4px; border-top:1px solid var(--border); border-radius:0; font-size:12px; }
 </style>

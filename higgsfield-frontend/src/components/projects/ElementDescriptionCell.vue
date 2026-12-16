@@ -53,8 +53,8 @@ function focusInput(event: Event) { event.preventDefault(); input.value?.focus({
 .description-cell-trigger > span { display:block; position:absolute; top:10px; left:12px; right:12px; padding-bottom:10px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .description-cell-trigger:disabled { cursor:default; opacity:1; }
 .description-cell-trigger:focus,.description-cell-trigger:focus-visible { outline:none; box-shadow:none; }
-:global(.description-cell-editor) { width:340px; padding:8px; border:0; background:var(--surface); outline:none; font-size:12px; line-height:1.5; }
-.description-input { display:block; box-sizing:border-box; width:100%; height:148px; padding:12px; resize:none; border:1px solid var(--border); border-radius:10px; outline:none; background:var(--surface-hover); color:var(--foreground); font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+:global(.description-cell-editor) { width:min(300px, calc(100vw - 20px)); padding:6px; border:0; border-radius:12px; background:var(--studio-flyout); box-shadow:var(--studio-shadow); outline:none; font-size:12px; line-height:1.5; }
+.description-input { display:block; box-sizing:border-box; width:100%; height:126px; padding:9px; resize:none; border:1px solid var(--studio-edge); border-radius:7px; outline:none; background:var(--studio-inset); color:var(--foreground); font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
 .description-input::placeholder { color:var(--muted-foreground); }
 .description-save-error { margin:6px 0 0; color:var(--el-color-danger); font-size:12px; }
 .description-hover-hint { position:fixed; z-index:100; transform:translateX(-50%); pointer-events:none; padding:5px 12px; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--foreground); box-shadow:0 2px 6px #0003; font-size:12px; white-space:nowrap; }

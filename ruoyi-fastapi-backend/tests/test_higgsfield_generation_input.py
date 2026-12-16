@@ -30,6 +30,8 @@ class GenerationInputContractTests(unittest.TestCase):
         self.assertIsNone(validate('video', compiled, {'omni_reference_task_type': 'extend'}, seedance=True))
         compiled['media'][0]['mediaRole'] = 'first_frame'
         self.assertIsNone(validate('video', compiled, {}, seedance=True))
+        compiled['media'][0]['mediaRole'] = 'last_frame'
+        self.assertIsNone(validate('video', compiled, {}, seedance=True))
         self.assertTrue(validate('video', compiled, {}))
         compiled['promptParagraphs'][0].append({'type': 'text', 'text': '镜头拉远'})
         self.assertIsNone(validate('video', compiled, {}))

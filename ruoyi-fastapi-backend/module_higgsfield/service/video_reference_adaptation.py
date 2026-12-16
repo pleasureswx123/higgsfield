@@ -7,7 +7,7 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from module_higgsfield.service.video_reference_padding import check_video_inputs, check_video_stream
+from module_higgsfield.service.video_reference_padding import check_video_inputs, read_video_stream, validate_video_stream
 
 
 def check_selected_visuals(media):
@@ -21,8 +21,8 @@ def check_selected_visuals(media):
         if video and item.get('mimeType') not in ('video/mp4', 'video/quicktime'):
             raise ValueError(f'{label}请选择 MP4 或 MOV')
         size = int(item['byteSize'])
-        if video and size > 200_000_000:
-            raise ValueError(f'{label}超过 200 MB，请压缩或更换视频')
+        if video and size > 500_000_000:
+            raise ValueError(f'{label}超过 500 MB，请压缩或更换视频')
         if not video and size >= 30_000_000:
             raise ValueError(f'{label}须小于 30 MB，请压缩或更换图片')
         width, height = item.get('width'), item.get('height')
@@ -72,13 +72,14 @@ def video_lengths(media, task_type):
     return lengths
 
 
-def video_needs_copy(storage, key, item, length, policy, *, stream_checked=False):
+def video_needs_copy(storage, key, item, length, policy, *, facts=None):
     if 'reference_video' not in policy.roles:
         raise ValueError('当前通道没有开放视频参考')
+    # 无法读取原片时直接报错，只有能探测的媒体才尝试生成兼容副本。
+    facts = facts or read_video_stream(storage, key)
     try:
         check_video_inputs([item])
-        if not stream_checked:
-            check_video_stream(storage, key, item['mimeType'])
+        validate_video_stream(facts, item['mimeType'])
         if length == Decimal(item['seconds']) and int(item['byteSize']) <= policy.mime_limits.get(item['mimeType'], 0):
             return False
     except ValueError:
@@ -89,21 +90,27 @@ def video_needs_copy(storage, key, item, length, policy, *, stream_checked=False
 
 
 def prepare_video(storage, key, item, length, tail, policy):
-    if not video_needs_copy(storage, key, item, length, policy):
+    facts = read_video_stream(storage, key)
+    if not video_needs_copy(storage, key, item, length, policy, facts=facts):
         return None
     w, h = item.get('width'), item.get('height')
     if not w or not h:
         raise ValueError('无法读取原视频尺寸，请重新上传')
-    ratio = max(0.4, min(2.5, w / h))
-    width = round(720 * max(1, ratio) / 2) * 2
-    height = round(720 / min(1, ratio) / 2) * 2
+    # 合规原片保留画幅及帧率，奇数边长补齐到偶数。旧任务的越界尺寸仍沿用原有适配。
+    filters = [] if 24 <= facts['frameRate'] <= 60 else ['fps=30']
+    if 300 <= min(w, h) and max(w, h) <= 6000 and 407696 <= w*h <= 8847360 and 0.4 <= w/h <= 2.5:
+        filters.append('pad=ceil(iw/2)*2:ceil(ih/2)*2')
+    else:
+        ratio = max(0.4, min(2.5, w / h))
+        width = round(720 * max(1, ratio) / 2) * 2
+        height = round(720 / min(1, ratio) / 2) * 2
+        filters.extend([f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2',
+                        f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2', 'setsar=1'])
     start = Decimal(item['seconds']) - length if tail else 0
     limit = min(200_000_000, policy.mime_limits['video/mp4'])
-    bitrate = min(4_000_000, int(limit * 7 / float(length)) - 160_000)
+    bitrate = min(80_000_000, int(limit * 7 / float(length)) - 160_000)
     if bitrate < 100_000:
         raise ValueError('通道容量过小，无法生成兼容视频副本')
-    filters = (f'fps=30,scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-               f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1')
     with storage.open_key(key) as source, TemporaryDirectory() as directory:
         if file_digest(source, 'sha256').hexdigest() != item['sha256']:
             raise ValueError('原视频与固定素材版本不一致，请重新上传')
@@ -115,8 +122,8 @@ def prepare_video(storage, key, item, length, tail, policy):
             subprocess.run([os.environ.get('HF_FFMPEG', 'ffmpeg'), '-nostdin', '-v', 'error',
                 '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,matroska,webm,avi',
                 '-threads', '2', '-ss', str(start), '-i', path, '-t', str(length), '-map', '0:v:0',
-                '-map', '0:a:0?', '-map_metadata', '-1', '-vf', filters, '-c:v', 'libx264',
-                '-threads', '2', '-pix_fmt', 'yuv420p', '-preset', 'fast', '-b:v', str(bitrate),
+                '-map', '0:a:0?', '-map_metadata', '-1', '-vf', ','.join(filters), '-c:v', 'libx264',
+                '-threads', '2', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '18',
                 '-maxrate', str(bitrate), '-bufsize', str(bitrate), '-c:a', 'aac', '-b:a', '128k',
                 '-movflags', '+faststart', str(output)], capture_output=True, check=True, timeout=180, **extra)
         except (OSError, subprocess.SubprocessError):

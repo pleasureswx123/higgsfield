@@ -51,7 +51,7 @@ export function insertElementMention(
     if (cursor.start < 0 || cursor.end < cursor.start || cursor.end > text.length)
       throw new Error('插入位置已变化，请重新选择')
     const parts: PromptNode[] = [
-      { ...node, type: 'text', text: text.slice(0, cursor.start) + `@${candidate.displayName} ` },
+      { ...node, type: 'text', text: text.slice(0, cursor.start) + `@${candidate.alias || candidate.displayName} ` },
       { type: 'mention', referenceKey: key },
       { ...node, type: 'text', text: text.slice(cursor.end) || ' ' },
     ]

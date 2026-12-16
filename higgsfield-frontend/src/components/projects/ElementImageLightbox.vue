@@ -4,7 +4,7 @@ import { useResizeObserver } from '@vueuse/core'
 import { ElDialog } from 'element-plus'
 import { IconZoomIn, IconZoomOut, IconDownload, IconX } from '@tabler/icons-vue'
 
-defineProps<{ url: string; downloadDisabled: boolean }>()
+const props = defineProps<{ url: string; downloadDisabled: boolean; picker?: boolean; error?: string }>()
 const emit = defineEmits<{ close: []; download: [] }>()
 const stage = ref<HTMLElement>()
 const image = ref<HTMLImageElement>()
@@ -26,7 +26,7 @@ function clampOffset(x: number, y: number) {
   offset.value = { x: Math.max(-limitX, Math.min(limitX, x)), y: Math.max(-limitY, Math.min(limitY, y)) }
 }
 function stop() {
-  if (drag && stage.value?.hasPointerCapture(drag.id)) stage.value.releasePointerCapture(drag.id)
+  if (drag && image.value?.hasPointerCapture(drag.id)) image.value.releasePointerCapture(drag.id)
   drag = undefined
   dragging.value = false
 }
@@ -35,7 +35,11 @@ function measure() {
   if (!stage.value || !image.value?.naturalWidth) return
   natural.value = { width: image.value.naturalWidth, height: image.value.naturalHeight }
   const wasFit = Math.abs(scale.value - fit.value) < 0.001
-  fit.value = Math.min(1, stage.value.clientWidth / image.value.naturalWidth, stage.value.clientHeight / image.value.naturalHeight)
+  const { clientWidth, clientHeight } = stage.value
+  if (!clientWidth || !clientHeight) return
+  const width = props.picker ? Math.min(1200, clientWidth * 0.94) : clientWidth
+  const height = props.picker ? clientHeight * 0.84 : clientHeight
+  fit.value = Math.min(1, width / image.value.naturalWidth, height / image.value.naturalHeight)
   if (!ready.value || wasFit) reset()
   else clampOffset(offset.value.x, offset.value.y)
   ready.value = true
@@ -62,7 +66,8 @@ function toggleActual() {
 function start(event: PointerEvent) {
   if (event.button !== 0 || scale.value <= fit.value || !ready.value) return
   event.preventDefault()
-  stage.value!.setPointerCapture(event.pointerId)
+  // 让图片接收拖动结束后的点击，避免被背景当作关闭操作。
+  image.value!.setPointerCapture(event.pointerId)
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: offset.value.x, top: offset.value.y }
   dragging.value = true
 }
@@ -72,22 +77,29 @@ function move(event: PointerEvent) {
 </script>
 
 <template>
-  <ElDialog :model-value="true" title="图片放大预览" fullscreen append-to-body class="element-image-lightbox" :show-close="false" @close="emit('close')">
-    <div ref="stage" class="element-image-lightbox-stage" :class="{ pannable: scale > fit, dragging }" @wheel.prevent="wheel" @dblclick="toggleActual" @pointermove="move" @pointerup="stop" @pointercancel="stop" @lostpointercapture="stop">
-      <img ref="image" :src="url" alt="素材放大预览" :style="imageStyle" :draggable="false" @load="measure" @error="failed = true" @pointerdown="start" />
-      <span v-if="failed" role="alert">图片加载失败，请关闭后重试</span>
+  <ElDialog :model-value="true" title="图片放大预览" fullscreen append-to-body class="element-image-lightbox" :modal-class="picker ? 'picker-lightbox-mask' : ''" :show-close="false" @close="emit('close')">
+    <div ref="stage" class="element-image-lightbox-stage" :class="{ pannable: scale > fit, dragging }" @click.self="picker && emit('close')" @wheel.prevent="wheel" @dblclick="toggleActual" @pointermove="move" @pointerup="stop" @pointercancel="stop" @lostpointercapture="stop">
+      <img v-if="url && !failed" ref="image" :src="url" alt="素材放大预览" :style="imageStyle" :draggable="false" @load="measure" @error="failed = true" @pointerdown="start" />
+      <span v-if="failed || error" role="alert">{{ error || '图片加载失败，请关闭后重试' }}</span>
+      <span v-else-if="!ready" class="lightbox-loading" role="status">正在加载图片…</span>
     </div>
     <div class="element-image-lightbox-tools">
       <button aria-label="缩小" data-studio-hint="缩小" :disabled="!ready || scale <= min" @click="zoom(scale / 1.2)"><IconZoomOut :size="18" /></button>
-      <button class="scale-label" aria-label="适应窗口并居中" data-studio-hint="适应窗口并居中；双击图片切换原始尺寸" :disabled="!ready" @click="reset">{{ label }}</button>
+      <button v-if="!picker" class="scale-label" aria-label="适应窗口并居中" data-studio-hint="适应窗口并居中；双击图片切换原始尺寸" :disabled="!ready" @click="reset">{{ label }}</button>
       <button aria-label="放大" data-studio-hint="放大" :disabled="!ready || scale >= max" @click="zoom(scale * 1.2)"><IconZoomIn :size="18" /></button>
-      <button aria-label="下载原素材" data-studio-hint="下载原素材" :disabled="downloadDisabled" @click="emit('download')"><IconDownload :size="18" /></button>
+      <button aria-label="下载原素材" data-studio-hint="下载原素材" :disabled="!ready || downloadDisabled" @click="emit('download')"><IconDownload :size="18" /></button>
       <button aria-label="关闭放大预览" data-studio-hint="关闭放大预览" @click="emit('close')"><IconX :size="18" /></button>
     </div>
   </ElDialog>
 </template>
 
 <style>
+/* 保留滚动条占位防止列表位移，同时压暗亮色主题下的右侧留白。 */
+html:has(.picker-lightbox-mask) { background-color: color-mix(in srgb, var(--background) 22%, black); }
+.el-overlay.picker-lightbox-mask { background: rgb(0 0 0 / 78%); backdrop-filter: blur(5px); }
+.picker-lightbox-mask .el-dialog.element-image-lightbox.is-fullscreen { background: transparent; backdrop-filter: none; box-shadow: none; }
+.picker-lightbox-mask .element-image-lightbox-stage img { border-radius: 8px; }
+.lightbox-loading { position: absolute; color: #ddd; font-size: 13px; }
 .el-overlay:has(.element-image-lightbox),
 .el-overlay-dialog:has(> .element-image-lightbox) { width: 100vw; }
 .el-dialog.element-image-lightbox.is-fullscreen { width: 100vw; height: 100dvh; max-width: none; margin: 0; padding: 0; background: rgb(0 0 0 / 94%); backdrop-filter: blur(8px); overflow: hidden; }

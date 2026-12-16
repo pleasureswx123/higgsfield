@@ -85,7 +85,8 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
   const missingModel = computed(() => !!selectedVersion.value && !selected.value)
   const form = computed(() => ({ prompt: prompt.value }))
   const frameRatioLocked = computed(() => !!selected.value?.videoReferenceMode?.adaptiveFrameRatio &&
-    references.value.some(item => item.mediaRole === 'first_frame' || item.mediaRole === 'last_frame'))
+    references.value.some(item => item.mediaRole === 'first_frame') &&
+    references.value.every(item => item.mediaRole === 'first_frame' || item.mediaRole === 'last_frame'))
   const draftParameters = computed(() => {
     const values = { ...parameters.value }
     if (selected.value?.menuMeta?.aliases?.some(alias => ['mm-eva-sd-2.5', 'mm-nova-sd-2.5'].includes(alias)))

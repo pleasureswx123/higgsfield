@@ -1,5 +1,6 @@
+import { studioMessage } from '@/utils/studioMessage'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
+import { ElMessageBox, type FormInstance } from 'element-plus'
 import { transferOwnership, addMember, changeMember, removeMember, type Candidate, type Member } from '@/api/projectWorkspace'
 import { useProjectMembers } from './useProjectWorkspace'
 import { useAuthStore } from '@/stores/auth'
@@ -41,7 +42,7 @@ export function useMemberManagement(projectId: string, changed: () => void = () 
       if (!alive || stamp !== epoch) return
       lastPayload = ''; mutationKey = ''
       open.value = false
-      ElMessage.success(action === 'transfer' ? '所有权已转让，你已成为项目负责人' : action === 'add' ? '成员已添加' : action === 'role' ? '角色已更新' : '成员已移除')
+      studioMessage.success(action === 'transfer' ? '所有权已转让，你已成为项目负责人' : action === 'add' ? '成员已添加' : action === 'role' ? '角色已更新' : '成员已移除')
       if (action === 'add') list.page.value = 1
       await list.load()
       changed()
@@ -50,7 +51,7 @@ export function useMemberManagement(projectId: string, changed: () => void = () 
       if (!alive || stamp !== epoch) return
       const message = cause instanceof Error ? cause.message : '操作失败'
       if (action === 'add') dialogError.value = message
-      else { ElMessage.error(message); await list.load() }
+      else { studioMessage.error(message); await list.load() }
     } finally { if (stamp === epoch) pending.value = false }
   }
   async function add() {

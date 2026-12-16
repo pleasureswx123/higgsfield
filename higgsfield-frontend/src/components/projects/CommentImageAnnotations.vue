@@ -19,7 +19,7 @@ const points = ref<AnnotationPoint[]>([]),
 const preview = computed(() =>
   buildAnnotation(shape.value, points.value, color.value, width.value, height.value),
 )
-const visible = computed(() =>
+const visibleAnnotations = computed(() =>
   preview.value ? [...annotations.value, preview.value] : annotations.value,
 )
 function cancel() {
@@ -121,7 +121,7 @@ function path(item: Annotation) {
           @lostpointercapture="cancel"
         >
           <g
-            v-for="(item, index) in visible"
+            v-for="(item, index) in visibleAnnotations"
             :key="index"
             :stroke="item.color"
             fill="none"

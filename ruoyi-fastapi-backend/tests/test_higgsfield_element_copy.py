@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
-from exceptions.exception import PermissionException, ServiceWarning
+from exceptions.exception import PermissionException
 from module_higgsfield.dao.element_dao import ElementDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.entity.vo.element_vo import ElementCreate, ElementCopy, ElementSave, PropertyDefinitionCreate
@@ -69,6 +69,43 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             )
             self.source = element['data']
             self.asset.update(self.source['primaryAssetPortrait'])
+
+    async def test_move_with_media_and_replay(self):
+        from module_higgsfield.entity.vo.folder_vo import FolderCreate
+        from module_higgsfield.service.folder_service import FolderService
+
+        source = self.source['element']
+        element_id = int(source['id'])
+        key, payload = str(uuid4()), self.payload()
+        async with self.sessions() as db:
+            folder, _ = await FolderService.mutate(
+                db, self.owner, 'create', FolderCreate(name='人物', folderKind='element').model_dump(by_alias=True),
+                str(uuid4()), project_id=int(self.target_id),
+            )
+            payload.target_folder_id = folder['data']['id']
+            await ElementCopyService.copy(db, self.owner, element_id, payload, str(uuid4()))
+            payload.auto_alias = True
+            payload.move_revision = source['revision']
+            result, _ = await ElementCopyService.copy(db, self.owner, element_id, payload, key)
+            self.assertEqual(result['data']['alias'], 'hero_copy_2')
+            self.assertEqual(result['data']['folderId'], payload.target_folder_id)
+            self.assertIsNotNone(await ElementDao.recycle(db, element_id))
+            replay, repeated = await ElementCopyService.copy(db, self.owner, element_id, payload, key)
+            self.assertTrue(repeated)
+            self.assertEqual(result, replay)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_element')), 3)
+
+    async def test_move_failure_preserves_source(self):
+        payload = self.payload()
+        payload.move_revision = self.source['element']['revision']
+        element_id = int(self.source['element']['id'])
+        async with self.sessions() as db:
+            with patch.object(ElementService, 'recycle_in_transaction', AsyncMock(side_effect=RuntimeError('模拟失败'))):
+                with self.assertRaises(RuntimeError):
+                    await ElementCopyService.copy(db, self.owner, element_id, payload, str(uuid4()))
+            self.assertEqual((await ElementDao.element(db, element_id)).del_flag, '0')
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_element')), 1)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset')), 1)
 
     async def test_primary_asset_tracks_element_save(self):
         source = self.source

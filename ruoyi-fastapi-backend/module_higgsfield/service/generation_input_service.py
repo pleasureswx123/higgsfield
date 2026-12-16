@@ -35,7 +35,7 @@ class GenerationInputService:
         """仅首尾帧、带自动延长指令的模式可省略正文，正式出片沿用原样片。"""
         action = parameters.get('omni_reference_task_type')
         if kind == 'video' and seedance and (action == 'extend' or (
-            action != 'edit' and any(item['mediaRole'] == 'first_frame' for item in compiled['media'])
+            action != 'edit' and any(item['mediaRole'] in ('first_frame', 'last_frame') for item in compiled['media'])
         )):
             return None
         if any(node['type'] == 'text' and node['text'].translate(

@@ -27,9 +27,12 @@ export interface ReferenceCandidate {
   primaryAssetVersionId?: string | null
 }
 export interface ReferenceUpdate {
+  elementId?: string
+  alias?: string | null
+  previousPrimaryId?: string | null
   displayName?: string
   elementRevisionId: string
-  state: 'current' | 'updated' | 'unavailable'
+  state: 'current' | 'updated' | 'snapshot' | 'unavailable'
   candidate?: ReferenceCandidate
 }
 export const checkReferenceUpdates = (

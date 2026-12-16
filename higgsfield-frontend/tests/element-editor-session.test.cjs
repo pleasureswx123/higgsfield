@@ -8,6 +8,25 @@ const ts = require('typescript'), vue = require('vue')
 class ApiError extends Error { constructor(message, code, errorCode) { super(message); this.code = code; this.errorCode = errorCode } }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+test('快速提交先获取可用 ID，手动冲突仅显示行内提示，重新生成后可提交', async () => {
+  const saved = []
+  const c = setup({
+    suggestElementAlias: async (_, value) => value === 'char_woman' ? 'char_woman_2' : value,
+    createElement: async (_, payload) => saved.push(payload.alias),
+  })
+  await tick()
+  c.state.fields.name = 'woman'
+  c.state.markAliasManual()
+  await c.state.save()
+  assert.equal(c.state.fields.alias, 'char_woman')
+  assert.equal(c.state.aliasError.value, '该 ID 已被使用，请更换')
+  assert.equal(c.state.error.value, '')
+  assert.equal(saved.length, 0)
+  c.state.resetAliasSuggestion()
+  await c.state.save()
+  assert.deepEqual(saved, ['char_woman_2'])
+  c.close()
+})
 test('设置主图移到首位，保留其余顺序、选中状态及连续序号', async () => {
   const c = setup(); await tick()
   c.state.addReferenceMedia({ kind: 'asset', projectId: '99', assetVersionIds: ['v1', 'v2', 'v3'], allowedMediaRoles: ['reference_image'] })
@@ -122,10 +141,15 @@ test('移除属性仅改变当前元素，保存后再打开不会从项目定�
 function setup(overrides = {}, confirm = async () => {}, elementId = null, readOnly = false) {
   const exports = {}, hooks = {}, auth = vue.reactive({ token: 'one' }), visible = vue.ref(true)
   let writes = 0, completed = 0
-  const api = { listProperties: async () => ({ rows: [], hasNext: false }), createElement: async () => { writes++ }, ...overrides }
+  const api = { suggestElementAlias: async (_, value) => value, listProperties: async () => ({ rows: [], hasNext: false }), createElement: async () => { writes++ }, ...overrides }
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useElementEditor.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
-    exports, Error, AbortController, crypto: { randomUUID }, window: { addEventListener() {}, removeEventListener() {} }, URL,
+    exports, Error, AbortController, setTimeout, clearTimeout, crypto: { randomUUID }, window: { addEventListener() {}, removeEventListener() {} }, URL,
     require(id) {
+      if (id === '@/utils/elementAlias') {
+        const aliases = {}
+        runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/utils/elementAlias.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: aliases })
+        return aliases
+      }
       if (id === 'vue') return { ...vue, onBeforeUnmount: fn => { hooks.unmount = fn }, onDeactivated: fn => { hooks.deactivate = fn }, onActivated: fn => { hooks.activate = fn } }
       if (id === 'vue-router') return { onBeforeRouteLeave: fn => { hooks.leave = fn }, onBeforeRouteUpdate: fn => { hooks.update = fn } }
       if (id === 'element-plus') return { ElMessageBox: { confirm } }
@@ -256,7 +280,7 @@ test('只填写名称可提交无图元素，别名冲突定位字段并保留�
   const c = setup({ createElement: async (...args) => { calls.push(args); throw new ApiError('别名已存在', 601, 'ALIAS_CONFLICT') } }); await tick()
   c.state.fields.name = '无图角色'; await c.state.save()
   assert.equal(calls[0][1].alias, 'char_无图角色'); assert.equal(calls[0][1].media.length, 0)
-  assert.equal(c.state.aliasError.value, '别名已存在'); assert.equal(c.state.uncertain.value, false)
+  assert.equal(c.state.aliasError.value, '该 ID 已被使用，请更换'); assert.equal(c.state.error.value, ''); assert.equal(c.state.uncertain.value, false)
   c.state.fields.name = '新名称'; assert.equal(c.state.fields.alias, 'char_无图角色')
   c.state.fields.alias = 'manual-new'; assert.equal(c.state.aliasError.value, '')
   c.close()

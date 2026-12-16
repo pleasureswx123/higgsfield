@@ -18,35 +18,37 @@ export function contentCardWidth(size = 4) {
   return 120 + value * 20
 }
 
-// 完整行按比例铺满；尾行最多使用目标高度，避免少量素材被无限放大。
+// 按原顺序寻找整体最接近目标高度的分行方式，尾行也参与配平。
 export function galleryCardWidths(ratios: number[], width: number, targetHeight: number, gap = 6) {
-  const result: number[] = []
-  if (width <= 0) return result
-  let row: number[] = []
-  const flush = (last: boolean) => {
-    const sum = row.reduce((total, ratio) => total + ratio, 0)
-    const fitHeight = Math.max(0, width - gap * (row.length - 1) - row.length * 2) / sum
-    const height = last ? Math.min(targetHeight, fitHeight) : fitHeight
-    result.push(...row.map(ratio => ratio * height + 2))
-    row = []
-  }
-  for (const value of ratios) {
-    const ratio = Number.isFinite(value) && value > 0 ? value : 0.8
-    const nextWidth = (row.reduce((sum, item) => sum + item, 0) + ratio) * targetHeight + (row.length + 1) * 2 + row.length * gap
-    if (row.length && nextWidth > width) {
-      const sum = row.reduce((total, item) => total + item, 0)
-      const before = (width - gap * (row.length - 1) - row.length * 2) / sum
-      const after = (width - gap * row.length - (row.length + 1) * 2) / (sum + ratio)
-      // 选择更接近目标高度的分行点，避免前一行也被过度放大。
-      if (Math.abs(after - targetHeight) < Math.abs(before - targetHeight)) {
-        row.push(ratio)
-        flush(false)
-        continue
+  if (!ratios.length || !Number.isFinite(width) || width <= 0) return []
+  const aspects = ratios.map(value => Number.isFinite(value) && value > 0 ? value : 0.8)
+  const costs = new Array<number>(aspects.length + 1).fill(Infinity)
+  const ends = new Array<number>(aspects.length)
+  const heights = new Array<number>(aspects.length)
+  costs[aspects.length] = 0
+  for (let start = aspects.length - 1; start >= 0; start--) {
+    let sum = 0
+    for (let end = start + 1; end <= aspects.length; end++) {
+      sum += aspects[end - 1]
+      const count = end - start
+      const available = width - (count - 1) * gap - count * 2
+      if (available <= 0 && count > 1) break
+      const height = Math.max(0, available) / sum
+      const cost = count * (height - targetHeight) ** 2 + costs[end]
+      if (cost < costs[start]) {
+        costs[start] = cost
+        ends[start] = end
+        heights[start] = height
       }
-      flush(false)
+      // 继续增加卡片只会让这一行更矮，单行代价已超过最佳总值时无需再试。
+      if (height <= targetHeight && count * (height - targetHeight) ** 2 >= costs[start]) break
     }
-    row.push(ratio)
   }
-  if (row.length) flush(true)
-  return result
+  const widths: number[] = []
+  for (let start = 0; start < aspects.length; start = ends[start]) {
+    for (let i = start; i < ends[start]; i++) {
+      widths.push(Math.min(width, aspects[i] * heights[start] + 2))
+    }
+  }
+  return widths
 }

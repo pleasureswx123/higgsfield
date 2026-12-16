@@ -1,11 +1,18 @@
 """读取已有执行事实，不触发任务调度或供应商请求。"""
 from sqlalchemy import func, select
+from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion
 from module_higgsfield.entity.do.outbox_do import HfTaskEvent
 from module_higgsfield.entity.do.provider_call_do import HfProviderCall
 from module_higgsfield.entity.do.provider_upload_do import HfProviderUpload
 
 
 class GenerationTraceDao:
+    @staticmethod
+    async def reference_name(db, version_id):
+        return await db.scalar(select(HfAsset.asset_name).join(
+            HfAssetVersion, HfAssetVersion.asset_id == HfAsset.asset_id,
+        ).where(HfAssetVersion.version_id == version_id, HfAsset.del_flag == '0'))
+
     @staticmethod
     async def media_uploads(db, job, media, sent):
         account = (job.input_snapshot.get('route') or {}).get('accountId')

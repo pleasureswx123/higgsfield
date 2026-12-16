@@ -29,6 +29,9 @@ class AssetLifecycleService:
         rows, total = await AssetDao.trash(
             db, project_id, user.user.user_id if scope == 'own' else None, page_num, page_size
         )
+        generated = await AssetDao.generated_versions(
+            db, rows[0][1].space_id, [row[1].current_version_id for row in rows], removed=True
+        ) if rows else set()
         now = TimezoneUtil.utc_now()
         return PageModel(
             rows=[
@@ -38,13 +41,17 @@ class AssetLifecycleService:
                     'targetKind': 'asset',
                     'targetId': str(asset.asset_id),
                     'name': asset.asset_name,
+                    'generated': asset.current_version_id in generated,
+                    'mediaType': asset.media_type,
+                    'width': width,
+                    'height': height,
                     'revision': str(asset.revision),
                     'deletedTime': recycle.deleted_time,
                     'restoreUntil': recycle.restore_until,
                     'canRestore': project.status == '0' and recycle.restore_until > now,
                     'originalParentId': str(recycle.original_parent_id) if recycle.original_parent_id else None,
                 }
-                for recycle, asset in rows
+                for recycle, asset, width, height in rows
             ],
             total=total,
             pageNum=page_num,
@@ -119,22 +126,7 @@ class AssetLifecycleService:
                 elif action == 'status':
                     asset.work_status = payload.work_status
                 else:
-                    await AssetDao.add(
-                        db,
-                        HfRecycleEntry,
-                        project_id=project_id,
-                        target_kind='asset',
-                        target_id=asset_id,
-                        original_parent_id=entry.folder_id,
-                        deleted_time=now,
-                        restore_until=now + timedelta(days=30),
-                        actor_id=user.user.user_id,
-                        state='active',
-                        revision=1,
-                        snapshot={'name': asset.asset_name, 'currentVersionId': str(asset.current_version_id)},
-                        **WriteService.audit(user),
-                    )
-                    asset.del_flag = '2'
+                    await cls.recycle_in_transaction(db, user, project_id, asset, entry, now)
             asset.revision += 1
             asset.update_by, asset.update_time = user.user.user_name, now
             await AssetDao.flush(db)
@@ -144,3 +136,23 @@ class AssetLifecycleService:
         except Exception:
             await db.rollback()
             raise
+
+    @staticmethod
+    async def recycle_in_transaction(db, user, project_id, asset, entry, now):
+        asset_id = asset.asset_id
+        await AssetDao.add(
+            db,
+            HfRecycleEntry,
+            project_id=project_id,
+            target_kind='asset',
+            target_id=asset_id,
+            original_parent_id=entry.folder_id,
+            deleted_time=now,
+            restore_until=now + timedelta(days=30),
+            actor_id=user.user.user_id,
+            state='active',
+            revision=1,
+            snapshot={'name': asset.asset_name, 'currentVersionId': str(asset.current_version_id)},
+            **WriteService.audit(user),
+        )
+        asset.del_flag = '2'

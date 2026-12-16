@@ -12,6 +12,7 @@ function harness() {
   const source = readFileSync(require('node:path').join(__dirname, '../src/composables/useGenerations.ts'), 'utf8')
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
   const mocks = {
+    '@/utils/listFeedback': require('./list-feedback-helper.cjs'),
     '@/utils/libraryWindow': dateHelper(),
     '@/stores/auth': { useAuthStore: () => auth },
     vue: { ...vue, onBeforeUnmount: fn => { hooks.unmount = fn }, onActivated: fn => { hooks.activate = fn }, onDeactivated: fn => { hooks.deactivate = fn } },
@@ -23,6 +24,30 @@ function harness() {
   return { state, calls, hooks, project, filter, active, auth, cleanup() { hooks.unmount(); scope.stop() } }
 }
 const flush = async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)) }
+
+test('更改每页条数只请求一次，保留筛选并从第一页开始', async () => {
+  const h = harness()
+  assert.equal(h.calls[0].params.pageSize, 20)
+  h.state.kind.value = 'video'
+  await flush()
+  h.state.page.value = 2
+  await flush()
+  h.calls.at(-1).resolve({ rows: [{ id: 'previous' }], total: 24 })
+  await flush()
+  const count = h.calls.length
+  h.state.pageSize.value = 50
+  await flush()
+  assert.equal(h.state.rows.value[0].id, 'previous')
+  assert.equal(h.state.total.value, 24)
+  h.calls.at(-1).resolve({ rows: [{ id: 'next' }], total: 24 })
+  await flush()
+  assert.equal(h.state.rows.value[0].id, 'next')
+  assert.equal(h.calls.length, count + 1)
+  assert.equal(h.calls.at(-1).params.pageNum, 1)
+  assert.equal(h.calls.at(-1).params.pageSize, 50)
+  assert.equal(h.calls.at(-1).params.kind, 'video')
+  h.cleanup()
+})
 
 function dateHelper() {
   const exported = {}

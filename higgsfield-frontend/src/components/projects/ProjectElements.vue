@@ -8,9 +8,11 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import StudioPopover from '@/components/ui/StudioPopover.vue'
 import StudioPagination from '@/components/ui/StudioPagination.vue'
 import { ref, watch, computed, useId, nextTick } from 'vue'
+import ElementDetailDialog from './ElementDetailDialog.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElCheckbox, ElSelect, ElOption, ElInput } from 'element-plus'
-import { IconRefresh, IconAdjustmentsHorizontal, IconPlus, IconSearch, IconFilter, IconLayoutGrid, IconTable, IconLayoutColumns, IconUpload } from '@tabler/icons-vue'
+import { useElementCommands } from '@/composables/useElementCommands'
+import { ElSelect, ElOption, ElInput } from 'element-plus'
+import { IconX, IconRefresh, IconAdjustmentsHorizontal, IconPlus, IconSearch, IconFilter, IconLayoutGrid, IconTable, IconLayoutColumns, IconUpload } from '@tabler/icons-vue'
 import DirectoryMoveDialog from './DirectoryMoveDialog.vue'
 import ElementBatchCopyDialog from './ElementBatchCopyDialog.vue'
 import type { ElementDetail, ElementRecord } from '@/api/elements'
@@ -25,6 +27,9 @@ import ElementImportDialog from './ElementImportDialog.vue'
 import PropertyDefinitionsDialog from './PropertyDefinitionsDialog.vue'
 import { useElementLibrary } from '@/composables/useElementLibrary'
 import { useElements } from '@/composables/useElements'
+import LoadFailure from '@/components/shared/LoadFailure.vue'
+import { useBatchFeedback, useRefreshFeedback } from '@/composables/useStudioFeedback'
+import { studioMessage } from '@/utils/studioMessage'
 import { useElementBatchDelete } from '@/composables/useElementBatchDelete'
 import '@/styles/elements.css'
 const props = defineProps<{
@@ -37,7 +42,6 @@ const props = defineProps<{
 const emit = defineEmits<{ use: [elements: ElementRecord[], completed?: () => void] }>()
 const mover = ref<InstanceType<typeof DirectoryMoveDialog>>()
 const copier = ref<InstanceType<typeof ElementBatchCopyDialog>>()
-const moveMessage = ref('')
 const propertiesOpen = ref(false)
 const importOpen = ref(false)
 const layout = ref<'grid' | 'board' | 'table'>('table')
@@ -45,10 +49,15 @@ const cardSize = ref(4),
   splitByDate = ref(false)
 const route = useRoute()
 const router = useRouter()
-function previewAsset(versionId: string) {
-  if (batchBusy.value) return
-  void router.push({ query: { ...route.query, tab: 'elements', asset: undefined, assetVersion: versionId, previewFrom: 'elements' } })
+const detailTarget = ref<{ row: Pick<ElementRecord, 'id' | 'projectId' | 'performerName' | 'projectName'>; version?: string }>()
+async function viewSource(id: string) {
+  if (route.query.asset || route.query.assetVersion || !detailTarget.value) return
+  await router.push({ query: { ...route.query, asset: id, previewFrom: 'elements', folderView: undefined } })
 }
+function previewAsset(version: string | undefined, row: ElementRecord) {
+  if (!batchBusy.value) detailTarget.value = { row, version }
+}
+watch(() => props.visible, visible => { if (!visible) detailTarget.value = undefined })
 const {
   rows,
   total,
@@ -65,10 +74,17 @@ const {
   editorOpen,
   editingId,
   refresh,
-  reconcilePage,
+  reconcilePage, pinned, togglePin, duplicate,
   filter,
   open,
 } = useElements(props.projectId, () => props.visible !== false)
+watch(() => [route.query.elementDetail, props.visible, rows.value], () => {
+  const id = route.query.elementDetail
+  if (props.visible === false || typeof id !== 'string' || route.params.id !== props.projectId) return
+  const row = rows.value.find(item => item.id === id)
+  if (/^[1-9]\d*$/.test(id)) detailTarget.value = { row: row ?? { id, projectId: props.projectId } }
+  void router.replace({ query: { ...route.query, elementDetail: undefined } })
+}, { immediate: true })
 const readOnlyEditor = ref(false)
 function showElement(id: string | null, readOnly = false) {
   if (batchBusy.value) return
@@ -80,6 +96,7 @@ const toolbarMenu = ref('')
 const searchExpanded = ref(false)
 const searchInput = ref<InstanceType<typeof ElInput>>()
 const statusInputId = useId()
+const folderInputId = useId()
 const dateSwitchId = useId()
 const searchDraft = ref('')
 const { start: scheduleSearch, stop: stopSearch } = useTimeoutFn(applySearch, 350, { immediate: false })
@@ -146,10 +163,30 @@ const singleDeleteSelection = ref<string[]>([])
 const singleDelete = useElementBatchDelete(
   () => rows.value,
   () => props.visible !== false && !trash.value && props.actions.includes('element:remove') && !pending.value && !loading.value && !editorOpen.value && !batchDelete.pending.value && !mover.value?.locked && !copier.value?.locked && !downloader.pending.value,
-  refresh,
+  reconcilePage,
   singleDeleteSelection,
   true,
+  undo => {
+    const removed = rows.value.find(item => item.id === singleDeleteSelection.value[0])
+    if (removed) {
+      library.updateRow(removed, true)
+      total.value = Math.max(0, total.value - 1)
+    }
+    studioMessage.success('元素已移入回收站', { label: '撤销', run: async () => {
+      await undo()
+      studioMessage.success('元素已恢复')
+    } })
+  },
 )
+useRefreshFeedback(error, () => rows.value.length > 0)
+watch(singleDelete.message, value => {
+  if (value && singleDelete.hasFailures.value) studioMessage.warning(value)
+})
+useBatchFeedback(batchDelete)
+watch(library.error, value => {
+  if (value && value !== error.value && props.visible !== false) studioMessage.error(value)
+})
+watch(downloader.message, value => { if (value) studioMessage.info(value) })
 function removeElement(row: ElementRecord) {
   if (batchBusy.value) return
   singleDeleteSelection.value = [row.id]
@@ -162,35 +199,44 @@ const batchBusy = computed(
     Boolean(copier.value?.locked) ||
     downloader.pending.value,
 )
-const copyable = computed(() =>
-  rows.value.filter(
-    (item) =>
-      selection.selected.value.includes(item.id) &&
-      (!item.allowedActions || item.allowedActions.includes('element:copy')),
-  ),
-)
+const commands = useElementCommands({
+  rows: () => library.displayRows.value,
+  selection,
+  enabled: () => props.visible !== false && !trash.value && !loading.value && !pending.value &&
+    !batchBusy.value && !props.using && !editorOpen.value && !detailTarget.value && !toolbarMenu.value,
+  permissions: () => props.actions,
+  pinned,
+  togglePin(id) {
+    try { togglePin(id) } catch (cause) { studioMessage.error(cause instanceof Error ? cause.message : '无法保存固定顺序') }
+  },
+  async duplicate(row) {
+    try {
+      const result = await duplicate(row)
+      if (result) studioMessage.success('已创建副本 @' + result.alias)
+    } catch (cause) { studioMessage.error(cause instanceof Error ? cause.message : '创建副本失败') }
+  },
+  view: row => previewAsset(undefined, row),
+  edit: row => showElement(row.id),
+  use: items => emit('use', items),
+  download: items => void downloader.download(items),
+  copy: items => copier.value?.open(items),
+  move: items => {
+    const cross = ['element:copy', 'element:remove'].every(code =>
+      props.actions.includes(code) && items.every(row => !row.allowedActions || row.allowedActions.includes(code)))
+    if (cross) void copier.value?.open(items, true)
+    else mover.value?.openMany(items)
+  },
+  remove: removeElement,
+  removeSelected: () => void batchDelete.execute(),
+})
 function copied(ids: string[]) {
   selection.selected.value = selection.selected.value.filter((id) => !ids.includes(id))
-  void refresh()
+  void reconcilePage()
 }
-const movable = computed(() =>
-  rows.value.filter(
-    (item) =>
-      selection.selected.value.includes(item.id) &&
-      (!item.allowedActions || item.allowedActions.includes('element:edit')),
-  ),
-)
-const deleteCount = computed(
-  () =>
-    rows.value.filter(
-      (item) =>
-        selection.selected.value.includes(item.id) &&
-        (!item.allowedActions || item.allowedActions.includes('element:remove')),
-    ).length,
-)
 function moved(ids: string[], summary: string) {
+  void library.loadFolders()
   selection.selected.value = selection.selected.value.filter((id) => !ids.includes(id))
-  moveMessage.value = summary
+  studioMessage.info(summary)
   void refresh()
 }
 const viewSettings = computed<ElementViewSettings>(() => ({
@@ -250,6 +296,7 @@ function updateCategoryRow(updated: ElementRecord) {
   if (applyEditedRow(updated) && needsPageFill()) void reconcilePage()
 }
 function saved(detail?: ElementDetail) {
+  if (detail) studioMessage.success(editingId.value ? '元素已保存' : '元素已创建')
   editorOpen.value = false
   if (!detail || !editingId.value) {
     void refresh()
@@ -297,8 +344,17 @@ function saved(detail?: ElementDetail) {
           <Button v-else variant="outline" class="element-toolbar-button" @click="openSearch"><IconSearch :size="16" />搜索</Button>
         </div>
         <StudioPopover :disabled="visible === false" :visible="toolbarMenu === 'filter'" placement="bottom-end" :width="300" popper-class="element-toolbar-popover" @update:visible="openToolbar('filter', $event)">
-          <template #reference><Button variant="outline" class="element-toolbar-button" :class="{ 'has-value': workStatus }"><IconFilter :size="16" />筛选<span v-if="workStatus" class="toolbar-value-dot" aria-label="已设置筛选条件"></span></Button></template>
-          <div class="element-library-options"><label :for="statusInputId">制作状态</label><ElSelect :id="statusInputId" v-model="workStatus" aria-label="制作状态" placeholder="全部状态" :teleported="false" @change="filter"><ElOption label="全部状态" value="" /><ElOption label="未开始" value="none" /><ElOption label="制作中" value="working" /><ElOption label="待审核" value="review" /><ElOption label="已通过" value="approved" /><ElOption label="已驳回" value="rejected" /></ElSelect><Button variant="outline" class="element-reset-filter" :disabled="!workStatus" @click="workStatus = ''; filter()">重置筛选</Button></div>
+          <template #reference><Button variant="outline" class="element-toolbar-button" :class="{ 'has-value': workStatus }"><IconFilter :size="16" />筛选<span v-if="workStatus || folderId" class="toolbar-value-dot" aria-label="已设置筛选条件"></span></Button></template>
+          <div class="element-library-options"><label :for="statusInputId">制作状态</label><ElSelect :id="statusInputId" v-model="workStatus" aria-label="制作状态" placeholder="全部状态" :teleported="false" @change="filter"><ElOption label="全部状态" value="" /><ElOption label="未开始" value="none" /><ElOption label="制作中" value="working" /><ElOption label="待审核" value="review" /><ElOption label="已通过" value="approved" /><ElOption label="已驳回" value="rejected" /></ElSelect>
+            <template v-if="library.folders.value.length || folderId">
+              <label :for="folderInputId">元素目录</label>
+              <ElSelect :id="folderInputId" v-model="folderId" aria-label="元素目录" :teleported="false" @change="filter">
+                <ElOption value="" label="全部目录" />
+                <ElOption v-for="item in library.folders.value" :key="item.id" :value="item.id"
+                  :label="item.name" :style="{ paddingLeft: (12 + item.depth * 16) + 'px' }" />
+              </ElSelect>
+            </template>
+            <Button variant="outline" class="element-reset-filter" :disabled="!workStatus && !folderId" @click="workStatus = ''; folderId = ''; filter()">重置筛选</Button></div>
         </StudioPopover>
         <StudioPopover :disabled="visible === false" :visible="toolbarMenu === 'view'" placement="bottom-end" :width="300" popper-class="element-toolbar-popover" @update:visible="openToolbar('view', $event)">
           <template #reference><Button variant="outline" class="element-toolbar-button"><IconLayoutGrid :size="16" />视图</Button></template>
@@ -322,78 +378,38 @@ function saved(detail?: ElementDetail) {
         </StudioPopover>
       </div>
     </div>
-    <p v-if="library.error.value" class="project-error" role="alert">{{ library.error.value }}</p>
-    <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <LoadingState v-if="loading && !library.displayRows.value.length">正在加载元素…</LoadingState>
+    <LoadFailure v-if="error && !rows.length" title="元素加载失败" :message="error" @retry="refresh" />
+    <LoadingState v-else-if="loading && !library.displayRows.value.length">正在加载元素…</LoadingState>
     <p v-else-if="loading" class="element-list-loading" role="status">正在加载元素…</p>
-    <div v-if="!loading || library.displayRows.value.length" class="element-library-results">
-      <div v-if="selection.selected.value.length" class="element-toolbar element-batch-toolbar">
-        <ElCheckbox
-          :model-value="selection.allSelected.value"
-          :disabled="batchBusy"
-          @change="selection.selectAll(Boolean($event))"
-          >选择当前页元素</ElCheckbox
-        >
-        <Button
-          v-if="actions.includes('generation:create')"
-          :disabled="using || batchBusy || !selection.selected.value.length"
-          @click="
-            emit(
-              'use',
-              rows.filter((item) => selection.selected.value.includes(item.id)),
-            )
-          "
-          >{{ using ? '正在检查引用…' : `使用所选（${selection.selected.value.length}）` }}</Button
-        >
-        <Button
-          v-if="actions.includes('asset:download')"
-          :disabled="using || batchBusy || !selection.selected.value.length"
-          @click="
-            downloader.download(rows.filter((item) => selection.selected.value.includes(item.id)))
-          "
-          >下载所选图片（{{ selection.selected.value.length }}）</Button
-        ><Button v-if="downloader.pending.value" variant="ghost" @click="downloader.stop"
-          >停止下载</Button
-        >
-        <Button
-          v-if="actions.includes('element:copy')"
-          :disabled="using || batchBusy || !copyable.length"
-          @click="copier?.open(copyable)"
-          >复制所选（{{ copyable.length }}）</Button
-        >
-        <Button
-          v-if="actions.includes('element:edit')"
-          :disabled="batchBusy || !movable.length"
-          @click="mover?.openMany(movable)"
-          >移动所选（{{ movable.length }}）</Button
-        >
-        <Button
-          v-if="actions.includes('element:remove')"
-          :disabled="batchBusy || !deleteCount"
-          @click="batchDelete.execute"
-          >{{ batchDelete.pending.value ? '正在删除…' : `删除所选（${deleteCount}）` }}</Button
-        >
-        <Button
-          variant="ghost"
-          :disabled="batchBusy || !selection.selected.value.length"
-          @click="selection.selectAll(false)"
-          >取消选择</Button
-        >
-      </div>
-      <p v-if="singleDelete.message.value" role="status">{{ singleDelete.message.value }}</p>
-      <p v-if="batchDelete.message.value" role="status">{{ batchDelete.message.value }}</p>
-      <p v-if="downloader.pending.value" role="status">
-        正在读取 {{ downloader.currentName.value }} · {{ downloader.loadedBytes.value }} 字节
-      </p>
-      <p v-if="downloader.message.value" role="status">{{ downloader.message.value }}</p>
-      <p v-if="moveMessage" role="status">{{ moveMessage }}</p>
+    <div v-if="(!loading && !error) || rows.length" class="element-library-results">
+      <Transition name="element-dock">
+        <div v-if="visible !== false && (selection.selected.value.length || downloader.pending.value)"
+          class="element-command-dock" role="group" aria-label="元素批量操作">
+          <strong aria-live="polite">已选 {{ selection.selected.value.length }} 项</strong>
+          <template v-if="downloader.pending.value">
+            <span role="status">正在下载 {{ downloader.currentName.value }}</span>
+            <Button variant="ghost" @click="downloader.stop">停止下载</Button>
+          </template>
+          <template v-else>
+            <Button variant="ghost" :disabled="batchBusy || using || loading || selection.allSelected.value"
+              aria-label="全选当前页" @click="selection.selectAll(true)">全选</Button>
+            <Button v-for="action in commands" :key="action.label" variant="ghost"
+              :class="{ 'text-destructive': action.danger }" :aria-label="action.label"
+              :data-studio-hint="action.label" :disabled="batchBusy || using || loading || action.disabled" @click="action.run">
+              <component :is="action.icon" :size="17" /><span>{{ action.label }}</span>
+            </Button>
+            <Button variant="ghost" :disabled="batchBusy || using" aria-label="取消选择" data-studio-hint="取消选择"
+              @click="selection.selectAll(false)"><IconX :size="17" /></Button>
+          </template>
+        </div>
+      </Transition>
       <div class="element-library-body" :aria-busy="loading" :inert="loading"><div :id="categoryPanelId" class="element-library-content" role="tabpanel" aria-label="元素分类结果"><ElementViewCollection
         @saved="updateCategoryRow"
         :can-edit="actions.includes('element:edit')"
         :can-review="actions.includes('content:review')"
         selectable
         :selected="selection.selected.value"
-        :selection-disabled="batchBusy"
+        :selection-disabled="batchBusy || using || pending"
         @select="selection.toggle"
         @preview="previewAsset"
         :rows="library.displayRows.value"
@@ -401,7 +417,7 @@ function saved(detail?: ElementDetail) {
         :card-size="cardSize"
         :split-by-date="splitByDate"
         @open="showElement($event.id)"
-        @view="showElement($event.id, true)"
+        @view="previewAsset(undefined, $event)"
         @remove="removeElement"
         :can-remove="actions.includes('element:remove') && !trash"
       /></div>
@@ -419,6 +435,8 @@ function saved(detail?: ElementDetail) {
         !using &&
         !mover?.locked
       "
+      :can-create-folder="actions.includes('folder:write')"
+      @local="mover?.openMany($event)"
       @changed="copied"
     />
     <DirectoryMoveDialog
@@ -444,6 +462,10 @@ function saved(detail?: ElementDetail) {
       :total="total"
       layout="prev, pager, next"
     />
+    <ElementDetailDialog v-if="detailTarget" :row="detailTarget.row" :initial-version="detailTarget.version"
+      @source="viewSource" :actions="actions" :using="using" :use-error="useError" @close="detailTarget = undefined"
+      @edit="id => { detailTarget = undefined; showElement(id) }"
+      @use="item => emit('use', [item], () => { detailTarget = undefined })" />
     <ElementEditor
       :visible="visible !== false"
       v-if="editorOpen"

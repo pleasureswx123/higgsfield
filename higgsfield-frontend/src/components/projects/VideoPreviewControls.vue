@@ -5,7 +5,7 @@ import { IconPlayerPlayFilled, IconPlayerPauseFilled, IconVolume, IconVolumeOff,
 import { formatVideoTime } from '@/utils/videoTime'
 import type { MediaComment } from '@/api/comments'
 const props = defineProps<{ player?: HTMLVideoElement; time: number; duration: number; playing: boolean; comments: MediaComment[]; fullscreen?: boolean }>()
-const emit = defineEmits<{ select: [id: string]; seek: [time: number] }>()
+const emit = defineEmits<{ select: [id: string]; seek: [time: number]; rateChange: [value: number]; muteChange: [value: boolean] }>()
 const timecode = defineModel<boolean>('timecode', { default: false })
 const rate = ref('1'), muted = ref(false), error = ref('')
 const progress = computed(() => props.duration ? Math.min(100, props.time / props.duration * 100) : 0)
@@ -15,8 +15,9 @@ async function toggle() {
   if (!props.player.paused) props.player.pause()
   else try { await props.player.play() } catch { error.value = '视频暂时无法播放，请重试。' }
 }
-function changeRate() { if (props.player) props.player.playbackRate = Number(rate.value) }
-function toggleMute() { if (props.player) { props.player.muted = !props.player.muted; muted.value = props.player.muted } }
+function changeRate() { emit('rateChange', Number(rate.value)) }
+function toggleMute() { if (props.player) emit('muteChange', !props.player.muted) }
+useEventListener(() => props.player, 'volumechange', () => { muted.value = !!props.player?.muted })
 useEventListener(document, 'keydown', (event: KeyboardEvent) => {
   if (!props.fullscreen || event.code !== 'Space' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   const target = event.target instanceof Element ? event.target : null

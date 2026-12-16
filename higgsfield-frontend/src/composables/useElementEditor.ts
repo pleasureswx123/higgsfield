@@ -1,3 +1,4 @@
+import { elementAlias, usesGeneratedAlias } from '@/utils/elementAlias'
 import { publishAssetPortrait } from './useAssetPortrait'
 import {
   computed,
@@ -13,6 +14,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessageBox, type FormInstance } from 'element-plus'
 import {
   createElement,
+  suggestElementAlias,
   readElement,
   saveElement,
   listProperties,
@@ -53,22 +55,7 @@ export function useElementEditor(
     saving = ref(false),
     error = ref('')
   const locked = computed(() => saving.value || uncertain.value)
-  const aliasSuggestion = computed(() => {
-    const normalize = (value: string) =>
-      value
-        .normalize('NFKC')
-        .trim()
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}_-]+/gu, '_')
-        .replace(/^_+|_+$/g, '')
-    const name = normalize(fields.name)
-    if (!name) return fields.name.trim() ? `element_${fields.category}` : ''
-    const prefix = { character: 'char', scene: 'scene', prop: 'prop', other: 'element' }[
-      fields.category
-    ]
-    const label = normalize(fields.label)
-    return Array.from([prefix, name, label].filter(Boolean).join('_')).slice(0, 100).join('')
-  })
+  const aliasSuggestion = computed(() => elementAlias(fields))
   let saveIntent: { payload: ElementFields; key: string; revision?: string } | undefined
   let deleteIntent: { revision: string; key: string } | undefined
   const fields = reactive<ElementFields>({
@@ -95,15 +82,20 @@ export function useElementEditor(
   function markAliasManual() {
     aliasManual.value = true
   }
+  const conflictHint = '该 ID 已被使用，请更换'
+  let checkAlias: (() => Promise<void>) | undefined
+  let applyingSuggestion = false
   function resetAliasSuggestion() {
-    if (id || !canEdit.value || locked.value) return
+    if (!canEdit.value || locked.value || !aliasSuggestion.value) return
     aliasManual.value = false
     fields.alias = aliasSuggestion.value
+    aliasError.value = ''
+    void checkAlias?.()
   }
   watch(
     aliasSuggestion,
     (value) => {
-      if (!id && !aliasManual.value && canEdit.value && !locked.value) fields.alias = value
+      if (!aliasManual.value && canEdit.value && !locked.value) fields.alias = value
     },
     { flush: 'sync' },
   )
@@ -114,6 +106,34 @@ export function useElementEditor(
     },
     { flush: 'sync' },
   )
+  // 输入时合并请求，提交时立即完成本轮检查。手动修改后忽略之前的建议。
+  watch([() => fields.alias, aliasManual, canEdit], ([value, manual, editable], _, cleanup) => {
+    checkAlias = undefined
+    if ((id && (detail.value?.element.alias === value || !actions.value.includes('element:create'))) || !editable || !value.trim() || locked.value || applyingSuggestion) return
+    const controller = new AbortController()
+    let pending: Promise<void> | undefined
+    async function check() {
+      try {
+        const suggested = await suggestElementAlias(projectId, value.trim(), controller.signal)
+        if (controller.signal.aborted || locked.value || !canEdit.value) return
+        if (manual) aliasError.value = suggested !== value.trim() ? conflictHint : ''
+        else if (suggested !== value) {
+          applyingSuggestion = true
+          fields.alias = suggested
+          applyingSuggestion = false
+        }
+      } catch {
+        // 建议服务不可用时，仍由保存事务校验唯一性。
+      }
+    }
+    const run = () => pending ??= check()
+    checkAlias = run
+    const timer = setTimeout(run, 300)
+    cleanup(() => {
+      clearTimeout(timer)
+      controller.abort()
+    })
+  }, { flush: 'sync' })
   const canRemove = computed(
     () => !readOnly() && active.value && ready.value && !!id && allowed.value.includes('element:remove'),
   )
@@ -170,6 +190,7 @@ export function useElementEditor(
             .map((item, ordinal) => ({ ...item, ordinal })),
           propertyValues: clone(currentRevision.propertyValues),
         })
+        aliasManual.value = !usesGeneratedAlias(fields)
         properties.value = currentRevision.propertySnapshot.map((item) => ({
           definition: {
             id: item.definitionId,
@@ -214,14 +235,18 @@ export function useElementEditor(
         ''
       baseline = snapshot()
       ready.value = true
-      if (!id && initialAsset && !fields.media.length && canEdit.value) {
-        fields.name = initialAsset.name.replace(/\.[^.]+$/, '')
-        addMedia(initialAsset)
+      if (initialAsset && canEdit.value && (!id || !fields.media.some(item => item.assetVersionId === initialAsset.currentVersionId))) {
+        if (!id) fields.name = initialAsset.name.replace(/\.[^.]+$/, '')
+        if (fields.media.length && previewKind.value !== initialAsset.mediaType) {
+          error.value = '此元素的媒体类型已变化，请重新选择同类型的元素。'
+        } else addMedia(initialAsset)
+      } else if (id && initialAsset) {
+        error.value = canEdit.value ? '此素材已在元素中。' : '当前没有编辑该元素的权限。'
       }
     } catch (cause) {
       if (!loadController.signal.aborted && ticket === lifecycle) {
         const reason = message(cause)
-        error.value = reason === '暂时无法连接服务，请检查后端并重试' ? '暂时无法连接服务，请稍后重试。' : reason
+        error.value = reason
       }
     } finally {
       if (ticket === lifecycle) loading.value = false
@@ -269,6 +294,10 @@ export function useElementEditor(
     properties.value = properties.value.filter(item => item.definition.id !== definitionId)
     delete newerDefinitions.value[definitionId]
   }
+  function mediaRevision(version: string) {
+    const revision = detail.value?.currentRevision
+    return revision?.media.some(item => item.assetVersionId === version) ? revision.id : undefined
+  }
   async function loadPreview(version: string) {
     releasePreview()
     previewError.value = ''
@@ -277,7 +306,7 @@ export function useElementEditor(
     previewController = controller
     previewLoading.value = true
     try {
-      const blob = await readMedia(version, false, controller.signal, () => {})
+      const blob = await readMedia(version, false, controller.signal, () => {}, undefined, mediaRevision(version))
       if (!controller.signal.aborted) {
         previewKind.value = blob.type.startsWith('audio/') ? 'audio' : blob.type.startsWith('video/') ? 'video' : 'image'
         previewUrl.value = URL.createObjectURL(blob)
@@ -412,6 +441,14 @@ export function useElementEditor(
     if (loadController.signal.aborted || ticket !== lifecycle || saving.value || !canEdit.value)
       return
     if (!saveIntent) {
+      const currentCheck = checkAlias
+      if (currentCheck) {
+        const previousSuggestion = aliasSuggestion.value
+        await currentCheck()
+        if (ticket !== lifecycle || !canEdit.value || locked.value || loadController.signal.aborted) return
+        if (currentCheck !== checkAlias && (aliasManual.value || previousSuggestion !== aliasSuggestion.value)) return
+      }
+      if (aliasError.value) return
       const payload: ElementFields = clone({
         ...fields,
         isFictionalPerson: fields.category === 'character' && (!fields.media.length || previewKind.value !== 'audio') && fields.isFictionalPerson,
@@ -451,7 +488,8 @@ export function useElementEditor(
         conflict.value = cause.errorCode === 'REVISION_CONFLICT'
         if (cause.errorCode === 'ALIAS_CONFLICT') {
           aliasManual.value = true
-          aliasError.value = cause.message
+          aliasError.value = conflictHint
+          return
         }
       }
       if (!loadController.signal.aborted) error.value = message(cause)
@@ -649,6 +687,7 @@ export function useElementEditor(
     canRemove,
     allowed,
     selectedVersion,
+    mediaRevision,
     previewUrl,
     previewKind,
     pickerKind,

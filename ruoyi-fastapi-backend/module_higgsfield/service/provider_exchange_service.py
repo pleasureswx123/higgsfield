@@ -16,6 +16,15 @@ from time import perf_counter
 
 from module_higgsfield.dao.provider_call_dao import ProviderCallDao
 from module_higgsfield.service.job_lease_service import JobLeaseService
+from module_higgsfield.service.output_source_crypto_service import OutputSourceCryptoService
+
+
+class AssetQueryUrlCrypto(OutputSourceCryptoService):
+    """供应商查询返回的签名地址绑定单次交换，与上传地址分别保存。"""
+
+    @staticmethod
+    def context(exchange_id, ordinal):
+        return f'hf:asset-query-url:v1:{exchange_id}:{ordinal}'.encode('ascii')
 
 
 class ProviderExchangeService:
@@ -280,6 +289,15 @@ class ProviderExchangeService:
             'diagnostic': {**(result.diagnostic or {}), **network},
             'response': cls.redact(result.body if result.body is not None else result.diagnostic_body, secret),
         }
+        if path in ('v1/assets/get', 'v1/mm/assets/get') and isinstance(result.body, dict):
+            url = result.body.get('URL')
+            if (isinstance(url, str) and url.startswith('https://') and not (secret and secret in url)
+                    and isinstance(body, dict) and body.get('Id') and body['Id'] == result.body.get('Id')):
+                try:
+                    evidence['assetUrlCiphertext'] = AssetQueryUrlCrypto().encrypt(url, identity, 0).decode('ascii')
+                except Exception as exc:
+                    # 诊断链接保存失败不能改变审核结果或触发重试。
+                    logging.getLogger(__name__).warning('素材查询地址加密失败：%s', type(exc).__name__)
         # 分组查询可能包含其他项目素材，只保留本次查询的业务码与条数。
         if path.startswith(('v1/assets/group/', 'v1/asset-groups/')) and isinstance(result.body, dict):
             data = result.body.get('data')

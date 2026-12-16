@@ -20,15 +20,17 @@ class GenerationAccessService:
         permission = 'project:read' if await GenerationActorDao.is_project_owner(db, job.project_id, job.actor_id) else 'generation:create'
         if not await GenerationActorDao.system_access(db, job.actor_id, permission):
             WorkspaceService.conflict('GENERATION_FUNCTION_REVOKED', '原执行用户的系统生成功能授权已撤回，不能创建新的供应商调用')
-        # 排队期间可能发生素材删除或撤权，发送前再次验证固定引用。
+        # 已提交任务使用固定快照，仍校验文件、项目归属及执行用户实时权限。
         media = job.input_snapshot.get('compiled', {}).get('media', [])
         if media:
             space = await FolderDao.space(db, job.project_id)
             for item in media:
                 version = await AssetDao.version(db, int(item['assetVersionId']))
                 asset = await AssetDao.asset(db, version.asset_id) if version else None
+                file = await AssetDao.file(db, version.file_id) if version else None
                 if (space is None or asset is None or asset.space_id != space.space_id
-                        or asset.del_flag != '0' or str(version.file_id) != item['fileId']):
+                        or str(version.file_id) != item['fileId'] or not file or file.state != '1'
+                        or (item.get('sha256') and file.sha256 != item['sha256'])):
                     WorkspaceService.conflict('REFERENCE_UNAVAILABLE', '参考素材在排队期间已不可用')
                 for code in ('asset:read', 'asset:reference'):
                     if not await GenerationActorDao.project_access(db, job.project_id, job.actor_id, code, asset.create_user_id):

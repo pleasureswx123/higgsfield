@@ -3,6 +3,11 @@ import { useAuthStore } from '@/stores/auth'
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
+    {
+      path: '/media/:versionId',
+      component: () => import('@/views/MediaFileView.vue'),
+      meta: { requiresAuth: true, title: '素材文件' },
+    },
     { path: '/login', component: () => import('@/views/LoginView.vue') },
     {
       path: '/',

@@ -10,6 +10,7 @@ function setup(list) {
   const actions = vue.ref(['asset:remove', 'element:remove', 'folder:write']), visible = vue.ref(true)
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useProjectTrash.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, AbortController, Map, Error, require(id) {
+      if (id === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (id === 'vue') return { ...vue, onBeforeUnmount: fn => { hooks.close = fn } }
       if (id === '@/stores/auth') return { useAuthStore: () => auth }
       if (id === '@/api/projectTrash') return { listProjectTrash: list }
@@ -31,6 +32,22 @@ test('分类合并保留部分失败，切换分类不会重新请求或混入�
   assert.equal(c.state.rows.value.length, 1)
   assert.equal(c.state.rows.value[0].kind, 'asset')
   assert.equal(calls, 3)
+  c.close()
+})
+test('生成记录自动查找下一页，清空范围包含所有分类', async () => {
+  const c = setup(async (_id, kind, page) => {
+    if (kind !== 'asset') return { rows: [row(kind)], total: 1 }
+    const rows = page === 1 ? Array.from({ length: 30 }, (_, i) => row(kind, String(i))) : [{ ...row(kind), generated: true }]
+    return { rows, total: 31, hasNext: page === 1 }
+  })
+  await tick()
+  c.state.category.value = 'generated'
+  await tick()
+  assert.equal(c.state.rows.value.length, 1)
+  assert.equal(c.state.rows.value[0].generated, true)
+  c.state.category.value = 'upload'
+  assert.equal(c.state.rows.value.length, 30)
+  assert.equal((await c.state.snapshot()).length, 33)
   c.close()
 })
 test('追加分页去重，恢复权限减少后不暴露旧分类内容', async () => {
@@ -59,6 +76,7 @@ test('统一恢复按类型调用原接口，并原样保留目标ID、修订和
   const exports = {}, calls = []
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/api/projectTrash.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, require(id) {
+      if (id === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (id === './client') return {}
       if (id === './assets') return { recycleAsset: (...args) => calls.push(['asset', ...args]) }
       if (id === './elements') return { recycleElement: (...args) => calls.push(['element', ...args]) }

@@ -26,6 +26,7 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
     id,
     projectId: '99',
     name: `元素${id}`,
+    alias: 'item_' + id, revision: '5', folderId: null,
     currentRevisionId: `90${id}`,
     allowedActions: ['element:copy'],
   }))
@@ -119,6 +120,27 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
     },
   }
 }
+test('跨项目移动携带来源版本和目标目录，切换目标后清除旧目录', async () => {
+  const h = setup()
+  await h.state.open([h.sources[0]], true)
+  h.state.fields.targetFolderId = '122'
+  h.state.fields.targetProjectId = '100'
+  assert.equal(h.state.fields.targetFolderId, null)
+  h.state.fields.targetFolderId = '123'
+  await tick()
+  const task = h.state.submit()
+  await tick()
+  const data = h.calls[0].args[1]
+  assert.equal(data.targetFolderId, '123')
+  assert.equal(data.moveRevision, '5')
+  assert.equal(data.autoAlias, true)
+  assert.equal(data.alias, 'item_1')
+  h.calls[0].resolve({ data: { id: '102' } })
+  await task
+  assert.deepEqual(h.changed, [['1']])
+  h.close()
+})
+
 test('批量复制去重排除无权项，部分成功后仅以原目标修订和键重试未知项', async () => {
   const h = setup()
   await h.open()
@@ -143,7 +165,7 @@ test('批量复制去重排除无权项，部分成功后仅以原目标修订�
   assert.equal(h.calls[2].args[0], '2')
   assert.equal(h.calls[2].args[1].sourceRevisionId, '902')
   assert.equal(h.calls[2].args[1].targetProjectId, '100')
-  assert.equal(h.calls[2].args[1].name, 'Copy of 元素2')
+  assert.equal(h.calls[2].args[1].name, '元素2')
   assert.equal(h.calls[2].args[2], h.calls[1].args[2])
   h.calls[2].resolve({ data: { id: '102' } })
   await retry

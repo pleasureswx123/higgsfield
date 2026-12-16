@@ -9,6 +9,8 @@ from exceptions.exception import PermissionException, ServiceWarning
 from module_higgsfield.entity.vo.asset_vo import AssetAction, AssetCreate, AssetPatch, LibraryQuery
 from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
 from module_higgsfield.service.asset_service import AssetService
+from module_higgsfield.entity.vo.folder_vo import TrashPurge
+from module_higgsfield.service.trash_service import TrashService
 from tests.test_higgsfield_assets import AssetDatabaseTests
 
 
@@ -106,6 +108,34 @@ class AssetLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await FolderService.asset_counts(db, self.owner, int(self.project_id)))['total'], index)
                 self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset_version')), 3)
 
+    async def test_purge_snapshot_replay_and_evidence(self):
+        await self.mutate('delete', '1')
+        project = int(self.project_id)
+        async with self.sessions() as db:
+            row = (await AssetLifecycleService.trash(db, self.owner, project, 1, 30)).rows[0]
+            self.assertFalse(row['generated'])
+            self.assertEqual(row['width'], 16)
+            detail = await TrashService.detail(db, self.owner, project, int(row['id']))
+            self.assertEqual(detail['width'], 16)
+            self.assertNotIn('storageKey', detail)
+            stale = TrashPurge(entryIds=[row['id'], '9223372036854775807'])
+            with self.assertRaises(ServiceWarning):
+                await TrashService.purge(db, self.owner, project, stale, str(uuid4()))
+            self.assertEqual((await AssetLifecycleService.trash(db, self.owner, project, 1, 30)).total, 1)
+            payload, key = TrashPurge(entryIds=[row['id']]), str(uuid4())
+            result, _ = await TrashService.purge(db, self.owner, project, payload, key)
+            self.assertEqual(result['data']['count'], 1)
+            self.assertEqual(await TrashService.purge(db, self.owner, project, payload, key), (result, True))
+            self.assertEqual((await AssetLifecycleService.trash(db, self.owner, project, 1, 30)).total, 0)
+            self.assertEqual(await db.scalar(text('SELECT state FROM hf_recycle_entry')), 'expired')
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_stored_file')), 1)
+            with self.assertRaises(ServiceWarning):
+                await TrashService.thumbnail(db, self.owner, project, int(row['id']))
+            with self.assertRaises(ServiceWarning):
+                await TrashService.preview(db, self.owner, project, int(row['id']))
+        with self.assertRaises(ServiceWarning):
+            await self.mutate('restore', '2')
+
     async def test_expiry_and_own_scope(self):
         await self.mutate('delete', '1')
         async with self.sessions() as db:
@@ -124,6 +154,11 @@ class AssetLifecycleTests(unittest.IsolatedAsyncioTestCase):
             await db.commit()
         async with self.sessions() as db:
             self.assertEqual((await AssetLifecycleService.trash(db, self.owner, int(self.project_id), 1, 1)).total, 0)
+            entry_id = await db.scalar(text('SELECT recycle_id FROM hf_recycle_entry'))
+            with self.assertRaises(PermissionException):
+                await TrashService.preview(db, self.owner, int(self.project_id), entry_id)
+            with self.assertRaises(PermissionException):
+                await TrashService.purge(db, self.owner, int(self.project_id), TrashPurge(entryIds=[str(entry_id)]), str(uuid4()))
         with self.assertRaises(PermissionException):
             await self.mutate('restore', '2')
 

@@ -15,7 +15,7 @@ from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.reference_compile_service import ReferenceCompileService
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.video_reference_adaptation import check_selected_visuals, selected_video_lengths, video_needs_copy
-from module_higgsfield.service.video_reference_padding import check_audio_inputs, check_h3_inputs, check_image_roles, check_video_stream, requires_copy, upload_policy
+from module_higgsfield.service.video_reference_padding import seedance_frame_input, check_audio_inputs, check_h3_inputs, check_image_roles, check_video_stream, requires_copy, upload_policy
 
 
 class VideoReferenceCheckService:
@@ -44,11 +44,12 @@ class VideoReferenceCheckService:
             seconds = sum(lengths.values())
             if alias == 'mm-h3':
                 check_h3_inputs(media)
-            check_audio_inputs(media, payload.task_type)
+            effective, _ = seedance_frame_input(alias, media, cap.reference_rules, payload.task_type)
+            check_audio_inputs(effective, payload.task_type)
             for item in media:
                 if item['mediaType'] == 'audio':
                     requires_copy(item, policy)
-            check_image_roles(alias, media, cap.reference_rules)
+            check_image_roles(alias, effective, cap.reference_rules)
         except ValueError as exc:
             WorkspaceService.conflict('VIDEO_INPUT_INVALID', str(exc))
         files = []
@@ -64,11 +65,11 @@ class VideoReferenceCheckService:
                 label = f'第 {item["ordinal"] + 1} 项参考素材「{name}」'
                 try:
                     if item['mediaType'] == 'video':
-                        await asyncio.to_thread(check_video_stream, storage or StorageService(), key, item['mimeType'], h3=alias == 'mm-h3')
                         if alias == 'mm-h3':
+                            await asyncio.to_thread(check_video_stream, storage or StorageService(), key, item['mimeType'], h3=True)
                             continue
                         length = lengths[item['ordinal']]
-                        if await asyncio.to_thread(video_needs_copy, storage or StorageService(), key, item, length, policy, stream_checked=True):
+                        if await asyncio.to_thread(video_needs_copy, storage or StorageService(), key, item, length, policy):
                             source_seconds = Decimal(item['seconds'])
                             detail = '转换格式'
                             if length < source_seconds:

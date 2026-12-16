@@ -24,11 +24,13 @@ function choose(project: Project) { selected.value = project; opened.value = fal
         <ElInput v-model="q" aria-label="搜索筛选项目" placeholder="输入项目名称" clearable @keyup.enter="search" @clear="search" />
         <Button variant="ghost" :disabled="loading" @click="search">搜索</Button>
       </div>
-      <p v-if="loading" role="status">正在读取项目…</p>
-      <p v-else-if="error" class="project-error" role="alert">{{ error }} <Button variant="ghost" @click="load">重试</Button></p>
-      <div v-else class="project-filter-options">
-        <Button v-for="project in rows" :key="project.id" variant="outline" @click="choose(project)">{{ project.name }} · #{{ project.id }}</Button>
-        <EmptyState v-if="!rows.length" compact>没有匹配的可访问项目。</EmptyState>
+      <div class="project-picker-results project-filter-options">
+        <p v-if="loading" role="status">正在读取项目…</p>
+        <p v-else-if="error" class="project-error" role="alert">{{ error }} <Button variant="ghost" @click="load">重试</Button></p>
+        <template v-else>
+          <Button v-for="project in rows" :key="project.id" variant="ghost" @click="choose(project)">{{ project.name }} · #{{ project.id }}</Button>
+          <EmptyState v-if="!rows.length" compact>没有匹配的可访问项目。</EmptyState>
+        </template>
       </div>
       <ElPagination v-if="total > 10" v-model:current-page="page" :total="total" :page-size="10" :disabled="loading" layout="prev, pager, next" />
     </ElDialog>
@@ -38,6 +40,5 @@ function choose(project: Project) { selected.value = project; opened.value = fal
 .project-filter, .project-filter-search { display: flex; gap: 8px; align-items: center; }
 .project-filter { flex-wrap: wrap; }
 .project-filter-search > button { flex-shrink: 0; }
-.project-filter-options { display: grid; gap: 10px; margin: 16px 0; }
 .project-filter-options > button { white-space: normal; overflow-wrap: anywhere; height: auto; }
 </style>

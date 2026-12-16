@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LoadFailure from '@/components/shared/LoadFailure.vue'
+import { useRefreshFeedback } from '@/composables/useStudioFeedback'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
@@ -12,6 +14,7 @@ import SidebarProjectActions from '@/components/projects/SidebarProjectActions.v
 import Button from '@/components/ui/Button.vue'
 const { rows, loading, error, total, page, search, status, hidden, pinned, collectionId, load, applyFilters, canCreate } =
   useProjects()
+useRefreshFeedback(error, () => rows.value.length > 0)
 const open = ref(false),
   router = useRouter()
 const hasFilters = computed(() => Boolean(search.value || status.value || hidden.value || pinned.value || collectionId.value))
@@ -58,11 +61,8 @@ function created(id: string) {
         ><Button variant="ghost" @click="applyFilters()">搜索</Button>
       </div>
     </div>
-    <div v-if="error" class="project-error" role="alert">
-      <p>{{ error }}</p>
-      <Button variant="outline" @click="load">重新加载</Button>
-    </div>
-    <div v-else-if="loading" class="project-loading" role="status">正在加载项目…</div>
+    <LoadFailure v-if="error && !rows.length" title="项目加载失败" :message="error" @retry="load" />
+    <div v-else-if="loading && !rows.length" class="project-loading" role="status">正在加载项目…</div>
     <template v-else
       ><div class="project-grid">
         <button v-if="canCreate" class="new-project-card" @click="open = true">

@@ -3,7 +3,7 @@ import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref, watch } from 'vue'
 import { EditorContent } from '@tiptap/vue-3'
 import { ElAlert, ElPopover } from 'element-plus'
-import { useIntersectionObserver } from '@vueuse/core'
+import { useEventListener, useIntersectionObserver } from '@vueuse/core'
 import { IconCheck, IconAt, IconCircleX, IconArrowBackUp } from '@tabler/icons-vue'
 import ReferenceThumbnail from '@/components/projects/ReferenceThumbnail.vue'
 import ElementEditor from '@/components/projects/ElementEditor.vue'
@@ -64,11 +64,30 @@ const editorState = {
     return props.context
   },
 }
-const { editor, rows, picker, error, visible, anchor, highlighted, select, insert } =
+const { replacing, dismiss, editor, rows, picker, error, visible, anchor, highlighted, select, insert } =
   usePromptEditor(
     () => editorState,
     (value) => emit('apply', value),
   )
+const replacementInput = ref<HTMLInputElement>()
+useEventListener('pointerdown', event => {
+  if (replacing.value && event.target instanceof Element && !event.target.closest('.prompt-element-suggestions')) dismiss()
+}, { capture: true })
+function navigateReplacement(event: KeyboardEvent) {
+  if (event.isComposing) return
+  if (event.key === 'Escape') dismiss()
+  else if (event.key === 'Enter') select(highlighted.value)
+  else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    const count = rows.value.length
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    for (let i = 1; i <= count; i++) {
+      const index = (highlighted.value + step * i + count) % count
+      if (!rows.value[index]?.disabled) { highlighted.value = index; break }
+    }
+  } else return
+  event.preventDefault()
+  event.stopPropagation()
+}
 const suggestionList = ref<HTMLElement>()
 const nextPageMarker = ref<HTMLElement>()
 useIntersectionObserver(nextPageMarker, ([entry]) => {
@@ -93,6 +112,9 @@ const preview = usePromptReferencePreview(
   () => props.references,
   () => !!props.disabled,
 )
+watch(replacing, value => {
+  if (value) preview.visible.value = false
+})
 defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value)), insert, focus: () => editor.value?.commands.focus('end') })
 </script>
 
@@ -103,21 +125,27 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
       <IconArrowBackUp v-if="clearedPrompt" :size="16" aria-hidden="true" />
       <IconCircleX v-else :size="16" aria-hidden="true" />
     </button>
-    <EditorContent :editor="editor" @mouseover="preview.show" @mouseleave="preview.hide" />
+    <EditorContent :editor="editor" @mouseover="!visible && preview.show($event)" @mousedown="preview.hide" @mouseleave="preview.hide" />
     <ElPopover
       :visible="visible"
       :virtual-ref="anchor"
       virtual-triggering
       placement="top-start"
-      :width="300"
+      :width="replacing ? 264 : 300"
+      @after-enter="replacementInput?.focus({ preventScroll: true })"
       :show-arrow="false"
       popper-class="prompt-element-suggestions"
     >
+      <div v-if="replacing" class="replace-search">
+        <strong>替换 @{{ replacing.label }}</strong>
+        <input ref="replacementInput" v-model="picker.q.value" placeholder="搜索素材或元素" aria-label="搜索素材或元素"
+          @input="highlighted = 0; picker.search()" @keydown="navigateReplacement" />
+      </div>
       <div v-if="rows.length || picker.loading.value || picker.error.value" ref="suggestionList" class="mention-scroll">
         <div v-if="rows.length" role="listbox" aria-label="素材与元素候选" :aria-busy="picker.loading.value">
+          <template v-for="(row, index) in rows" :key="`${row.candidate.kind}:${row.candidate.id}`">
+          <div v-if="replacing && row.candidate.kind !== rows[index - 1]?.candidate.kind" class="replacement-group">{{ row.candidate.kind === 'asset' ? '参考素材' : '元素' }}</div>
           <button
-            v-for="(row, index) in rows"
-            :key="`${row.candidate.kind}:${row.candidate.id}`"
             type="button"
             role="option"
             :aria-selected="index === highlighted"
@@ -130,7 +158,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
             <span v-if="row.candidate.allowedMediaRoles.includes('reference_audio')" aria-hidden="true">♫</span>
             <ReferenceThumbnail
               v-else-if="row.candidate.assetVersionIds.length"
-              :version-id="row.candidate.primaryAssetVersionId || row.candidate.assetVersionIds[0]!"
+              :element-revision-id="row.candidate.elementRevisionId" :version-id="row.candidate.primaryAssetVersionId || row.candidate.assetVersionIds[0]!"
               passive
               allow-original
             />
@@ -140,6 +168,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
             >
             <IconCheck v-if="row.selected" :size="16" class="mention-check" aria-label="已在提示词中引用" />
           </button>
+          </template>
         </div>
         <div v-if="picker.error.value" class="mention-status" role="alert">
           {{ picker.error.value }}
@@ -154,7 +183,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
       <EmptyState v-else compact>没有匹配的项目元素，可使用下方 @ 浏览或创建。</EmptyState>
     </ElPopover>
     <ElPopover
-      :visible="preview.visible.value"
+      :visible="!visible && preview.visible.value"
       :virtual-ref="preview.anchor.value"
       virtual-triggering
       placement="top"
@@ -166,7 +195,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
         <div class="mention-preview-media">
           <ReferenceThumbnail
             v-if="preview.reference.value && preview.reference.value.mediaRole !== 'reference_audio'"
-            :version-id="preview.reference.value.assetVersionId"
+            :element-revision-id="preview.reference.value.elementRevisionId" :version-id="preview.reference.value.assetVersionId"
             passive
             allow-original
             fill
@@ -251,7 +280,14 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
   pointer-events: none;
   height: 0;
 }
+.replace-search { display:grid; gap:8px; padding:6px; font-size:13px; }
+.replace-search strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.replace-search input { width:100%; min-width:0; background:var(--surface-hover); color:var(--foreground); padding:7px 10px; border:0; border-radius:8px; }
+.replacement-group { padding:8px; font-size:12px; color:var(--muted-foreground); }
+.replace-search + .mention-scroll { max-height:min(260px, 35vh); }
+.replace-search + .mention-scroll .mention-option { min-height:42px; padding:4px 8px; }
 :deep(.prompt-element-tag) {
+  cursor:pointer;
   display: inline;
   padding: 2px 6px;
   border-radius: 5px;

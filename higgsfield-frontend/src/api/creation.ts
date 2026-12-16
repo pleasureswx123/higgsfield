@@ -34,7 +34,7 @@ export interface ParameterRule {
 }
 export interface ModelCapability {
   requestPreview?: { model: string; native: boolean } | null
-  inputMethod?: 'free' | 'frames' | 'edit' | 'extend'
+  inputMethod?: 'free' | 'edit' | 'extend'
   referenceSeconds?: Record<string, number>
   gptImageEdit?: boolean
   availableVariants?: {

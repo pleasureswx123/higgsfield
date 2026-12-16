@@ -7,14 +7,19 @@ import StudioPopover from '@/components/ui/StudioPopover.vue'
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount, onActivated } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { ElInputNumber, ElTooltip } from 'element-plus'
-import { IconCircle, IconCircleDot, IconChevronLeft, IconChevronRight, IconPhoto, IconVideo, IconPlus, IconAt, IconSparkles, IconDiamond, IconMaximize, IconClock, IconVolume, IconVolumeOff, IconArrowLeft, IconArrowRight, IconScissors, IconLayoutColumns } from '@tabler/icons-vue'
+import { IconCircle, IconCircleDot, IconChevronLeft, IconChevronRight, IconPhoto, IconVideo, IconPlus, IconAt, IconSparkles, IconDiamond, IconMaximize, IconClock, IconVolume, IconVolumeOff, IconArrowLeft, IconArrowRight, IconScissors, IconLayoutColumns, IconCircleArrowLeft, IconCircleArrowRight, IconCheck } from '@tabler/icons-vue'
 import { seedanceVideoSize } from '@/utils/seedanceVideoSize'
 import { requestedVideoSeconds } from '@/utils/requestedVideoSeconds'
 import { imageSize, imageSizeIssue } from '@/utils/imageSize'
 import type { ModelCapability, ParameterRule, Scalar } from '@/api/creation'
 
 import { isH3, type CreationMethod } from '@/composables/useVideoCreationMethod'
-const methodLabels: Record<CreationMethod, string> = { free: '自由创作', frames: '首尾帧', edit: '编辑视频', extend: '延长视频' }
+const methodItems = [
+  { key: 'free', label: '全能参考', icon: IconLayoutColumns },
+  { key: 'after', label: '向后延长', icon: IconCircleArrowRight },
+  { key: 'before', label: '向前延长', icon: IconCircleArrowLeft },
+  { key: 'edit', label: '编辑视频', icon: IconScissors },
+] as const
 // 全平台共用的创作栏。只展示和发出操作，不自行请求或持有项目业务状态。
 const props = withDefaults(defineProps<{
   kind: 'image' | 'video'
@@ -27,6 +32,9 @@ const props = withDefaults(defineProps<{
   needsEditInstructions?: boolean
   checkingReferences?: boolean
   generationBlock?: string
+  frameGuidance?: boolean
+  frameIssue?: string
+  missingFirstFrame?: boolean
   disabled?: boolean
   promptReadonly?: boolean
   loading?: boolean
@@ -51,7 +59,9 @@ const emit = defineEmits<{
   model: [versionId: string]
   parameter: [name: string, value: Scalar | undefined]
   imageMethod: [edit: boolean]
-  method: [value: CreationMethod]
+  keepFrames: []
+  restoreReferences: []
+  method: [value: CreationMethod, direction?: 'before' | 'after']
   project: []
   reference: [source: 'asset' | 'element', anchor: HTMLElement]
   more: []
@@ -161,13 +171,16 @@ const modelOptions = computed(() => {
   })
   return [...seedance, ...rows.filter(isH3)]
 })
-const methodOptions = computed<CreationMethod[]>(() => {
-  if (isH3(props.selected)) return ['free', 'frames']
-  return props.selected?.parametersSchema.properties.omni_reference_task_type
-    ? ['free', 'frames', 'edit', 'extend'] : ['free', 'frames']
+const methodOptions = computed(() => !isH3(props.selected) && props.selected?.parametersSchema.properties.omni_reference_task_type
+  ? methodItems : methodItems.slice(0, 1))
+const currentMethod = computed(() => {
+  const key = props.creationMethod === 'extend' ? (props.parameters.extend_direction === 'before' ? 'before' : 'after') : props.creationMethod
+  return methodItems.find(item => item.key === key) ?? methodItems[0]
 })
-function methodTitle(method: CreationMethod) {
-  return methodLabels[method]
+function chooseMethod(key: typeof methodItems[number]['key']) {
+  if (key === 'before' || key === 'after') emit('method', 'extend', key)
+  else emit('method', key)
+  menu.value = ''
 }
 const menu = ref('')
 const valueOf = (name: string) => props.parameters[name] ?? props.selected?.defaultParameters[name]
@@ -207,6 +220,7 @@ const screenFields = computed(() => {
     return { ratioKey: 'ratio', ratios: props.h3TextOnly ? fields.ratio.enum.filter(value => value !== 'adaptive') : fields.ratio.enum, resolutions: sample.value ? ['480p'] : fields.resolution.enum }
   if (mappedImageSize.value && fields?.aspect_ratio?.enum?.length && fields.resolution?.enum?.length)
     return { ratioKey: 'aspect_ratio', ratios: fields.aspect_ratio.enum, resolutions: fields.resolution.enum }
+  return undefined
 })
 const screenRatio = computed(() => screenFields.value && valueOf(screenFields.value.ratioKey))
 function resolutionForRatio(ratio: Scalar) {
@@ -257,7 +271,9 @@ function followSourceVideo() {
 }
 const overEstimate = ref(false)
 const generationHint = computed(() => props.generationBlock ||
-  (props.activeTask ? '本次内容已提交，请修改创作内容后再生成' : props.estimateDetail))
+  (props.activeTask ? '本次内容已提交，请修改创作内容后再生成' : props.frameGuidance
+    ? '开始或结束画面将通过提示词引导，生成结果可能与指定图片有差异。可在生成请求预览中查看。'
+    : props.estimateDetail))
 const generationLabel = computed(() => {
   if (props.kind === 'image') {
     const batch = quickParameters.value.find(([name]) => ['count', 'n', 'num_images', 'batch_size'].includes(name))
@@ -406,18 +422,25 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
               </button>
             </div>
           </StudioPopover>
-          <StudioPopover v-if="creationMethod" placement="top-start" :width="174" :visible="menu === 'method'" :disabled="disabled" @update:visible="menu = $event ? 'method' : ''" popper-class="creation-control-popover">
-            <template #reference><button type="button" class="composer-tool" :disabled="disabled" :aria-label="'创作方式：' + methodTitle(creationMethod)" data-studio-hint="创作方式"><IconLayoutColumns :size="16" /><ParameterLabel :options="methodOptions.map(methodTitle)">{{ methodTitle(creationMethod) }}</ParameterLabel>▾</button></template>
-            <span class="parameter-label">创作方式</span>
-            <div class="parameter-options"><button v-for="option in methodOptions" :key="option" type="button" :aria-pressed="creationMethod === option" :class="{ active: creationMethod === option }" @click="emit('method', option); menu = ''">{{ methodTitle(option) }}</button></div>
+          <StudioPopover v-if="creationMethod && methodOptions.length > 1" placement="top-start" :width="204" :show-arrow="false"
+            :visible="menu === 'method'" :disabled="disabled" @update:visible="menu = $event ? 'method' : ''" popper-class="creation-control-popover">
+            <template #reference>
+              <button type="button" class="composer-tool" :disabled="disabled" :aria-label="'创作方式：' + currentMethod.label" data-studio-hint="创作方式">
+                <component :is="currentMethod.icon" :size="16" /><ParameterLabel :options="methodOptions.map(item => item.label)">{{ currentMethod.label }}</ParameterLabel>▾
+              </button>
+            </template>
+            <div class="video-method-options">
+              <button v-for="option in methodOptions" :key="option.key" type="button" :aria-pressed="currentMethod.key === option.key" @click="chooseMethod(option.key)">
+                <component :is="option.icon" :size="18" />{{ option.label }}<IconCheck v-if="currentMethod.key === option.key" class="ml-auto" :size="15" />
+              </button>
+            </div>
           </StudioPopover>
+          <span v-else-if="creationMethod" class="composer-tool"><IconLayoutColumns :size="16" />全能参考</span>
           <button v-if="kind === 'video' && selected?.supportsVideoSample && !projectRequired" type="button"
             class="composer-tool" :aria-pressed="sample" :disabled="disabled || checking || saving" @click="sample = !sample">
             <IconCircleDot v-if="sample" class="sample-selected" :size="16" aria-hidden="true" />
             <IconCircle v-else :size="16" aria-hidden="true" />{{ sourceOutput && sample ? '480p 样片' : '样片' }}
           </button>
-          <button v-if="creationMethod === 'extend'" type="button" class="composer-tool" :disabled="disabled" data-studio-hint="切换延长方向"
-            @click="emit('parameter', 'extend_direction', parameters.extend_direction === 'before' ? 'after' : 'before')">{{ parameters.extend_direction === 'before' ? '向前补拍' : '向后续写' }} ⇄</button>
           <StudioPopover v-if="kind === 'image' && selected?.referenceRules.roles.reference_image?.maxCount && !selected.referenceRules.roles.reference_image.minCount" placement="top" :width="180" :show-arrow="false" popper-class="creation-control-popover" :visible="menu === 'image-method'" :disabled="disabled" @update:visible="menu = $event ? 'image-method' : ''">
             <template #reference><button type="button" class="composer-tool" :disabled="disabled" aria-label="图片创作方式"><IconLayoutColumns :size="16" /><ParameterLabel :options="['图片编辑', '自由创作']">{{ imageEdit ? '图片编辑' : '自由创作' }}</ParameterLabel>▾</button></template>
             <span class="parameter-label">创作方式</span>
@@ -463,7 +486,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
               <button type="button" :data-studio-hint="`每次最多 ${batchMax(rule)} 张`" aria-label="增加生成数量" :disabled="disabled || batchValue(name, rule) >= batchMax(rule)" @click="stepBatch(name, rule, 1)">＋</button>
             </div>
             <button v-else-if="rule.type === 'boolean' && ['audio', 'generate_audio'].includes(name)" type="button" class="composer-tool" :disabled="disabled" aria-label="生成声音" :aria-pressed="valueOf(name) === true" @click="changeParameter(name, valueOf(name) !== true)"><IconVolume v-if="valueOf(name) === true" :size="16" /><IconVolumeOff v-else :size="16" />{{ displayValue(name, valueOf(name)) }}</button>
-            <span v-else-if="name === 'ratio' && frameRatioLocked" class="composer-tool" data-studio-hint="首帧和首尾帧模式使用首帧画幅"><IconMaximize :size="16" />跟随首帧</span>
+            <span v-else-if="name === 'ratio' && frameRatioLocked" class="composer-tool" data-studio-hint="设置首帧后自动跟随画幅"><IconMaximize :size="16" />跟随首帧</span>
             <label v-else-if="kind === 'image' && name === 'resolution' && valueOf('aspect_ratio') === 'Custom'" class="composer-tool">像素
               <input aria-label="自定义宽高像素" placeholder="1536x864" :value="valueOf('custom_size') ?? ''" size="10" maxlength="12" :disabled="disabled" @input="emit('parameter', 'custom_size', ($event.target as HTMLInputElement).value)" />
             </label>
@@ -535,8 +558,23 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
         </div>
       </div>
       <slot v-if="projectRequired && !selected" name="video" :label="referenceVideoLabel"><button v-if="kind === 'video'" type="button" class="composer-video-reference" :disabled="disabled" aria-label="添加参考视频" @click="reference('asset', $event)"><IconPlus :size="18" /><span>{{ referenceVideoLabel }}</span></button></slot>
-      <div class="composer-submit">
-        <button v-if="needsSourceVideo && !jobBusy && !checking && !activeTask" type="button" class="composer-generate" :disabled="disabled || saving" @click="emit('sourceVideo', $event.currentTarget as HTMLElement)">
+      <div class="composer-submit" :class="{ 'has-frame-issue': frameIssue && estimatedCost }">
+        <StudioPopover v-if="frameIssue && !jobBusy && !checking && !activeTask" placement="top-end" :width="278"
+          :show-arrow="false" :visible="menu === 'resolveFrames'" :disabled="disabled"
+          @update:visible="menu = $event ? 'resolveFrames' : ''" popper-class="creation-control-popover">
+          <template #reference>
+            <button type="button" class="composer-generate frame-resolve" :disabled="disabled || saving" :aria-description="frameIssue">
+              <strong>调整参考用途</strong><span>{{ missingFirstFrame ? '需要首帧' : '当前模型不支持混用' }}</span>
+            </button>
+          </template>
+          <div class="video-method-options">
+            <p class="frame-explanation">{{ frameIssue }}</p>
+            <button type="button" @click="menu = ''; emit('restoreReferences')">全部改为参考</button>
+            <button v-if="!missingFirstFrame" type="button" data-studio-hint="移除普通参考及其对应标签"
+              @click="menu = ''; emit('keepFrames')">仅保留首尾帧</button>
+          </div>
+        </StudioPopover>
+        <button v-else-if="needsSourceVideo && !jobBusy && !checking && !activeTask" type="button" class="composer-generate" :disabled="disabled || saving" @click="emit('sourceVideo', $event.currentTarget as HTMLElement)">
           <strong>{{ creationMethod === 'extend' ? '选择待延长视频' : '选择待编辑视频' }}</strong>
         </button>
         <ElTooltip v-else placement="top" :offset="10" :show-after="280" :hide-after="60"
@@ -614,7 +652,7 @@ watch(() => [props.kind, props.selected?.versionId, props.disabled], () => { men
 .generate-surface:has(.composer-generate:disabled) { cursor:not-allowed; }
 .generate-surface .composer-generate::after { content:""; position:absolute; inset:0; border-radius:13px; }
 .composer-estimate { display:flex; align-items:center; justify-content:center; font-size:11px; gap:2px; pointer-events:none; }
-.composer-submit:has(.composer-estimate) { flex-basis:168px; }
+.composer-submit.has-frame-issue, .composer-submit:has(.composer-estimate) { flex-basis:168px; }
 .composer-generate strong { display:flex; align-items:center; gap:6px; font-weight:700; }
 .composer-generate .generate-spinner { width:12px; height:12px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:generate-spin .7s linear infinite; }
 .composer-generate[aria-busy="true"] { cursor:wait; }
@@ -633,7 +671,7 @@ button:disabled { opacity:.45; cursor:not-allowed; }
   color:var(--foreground); font-size:13px; line-height:19px; font-weight:500; text-align:left; cursor:pointer;
 }
 .parameter-options button:disabled { cursor:not-allowed; }
-.parameter-options button.active, .model-menu-option.active { background:var(--surface-hover); }
+:is(.parameter-options button,.model-menu-option):is(:hover,:focus-visible,.active):enabled { background:var(--studio-highlight); }
 .ratio-options { grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px 4px; }
 .ratio-options .parameter-option-copy { white-space:nowrap; }
 .ratio-icon-slot { display:grid; place-items:center; flex:0 0 16px; color:var(--muted-foreground); }
@@ -683,8 +721,7 @@ button:disabled { opacity:.45; cursor:not-allowed; }
 
 <style>
 .creation-control-popover.studio-popover {
-  padding:8px; background:var(--surface-raised); color:var(--foreground);
-  border:1px solid var(--border); border-radius:12px; box-shadow:0 6px 20px #0002;
+  padding:6px;
 }
 .creation-control-popover .parameter-label {
   display:block; margin:0; padding:4px 10px 6px;
@@ -756,4 +793,14 @@ button:disabled { opacity:.45; cursor:not-allowed; }
     transition: background-color 140ms ease-out, border-color 140ms ease-out;
   }
 }
+</style>
+
+<style scoped>
+.frame-explanation { padding:6px 10px; margin:0; color:var(--muted-foreground); font-size:12px; line-height:1.6; }
+.composer-generate.frame-resolve { background:var(--surface-hover); color:var(--foreground); box-shadow:none; }
+.frame-resolve span { color:var(--muted-foreground); }
+.video-method-options { display:grid; gap:2px; }
+.video-method-options button { display:flex; align-items:center; gap:8px; padding:0 10px; height:36px; border:0; border-radius:9px; background:transparent; color:var(--foreground); font-size:13px; font-weight:600; cursor:pointer; }
+.video-method-options button:is(:hover,:focus-visible) { background:var(--surface-hover); }
+.video-method-options button[aria-pressed=true] svg:last-child { margin-left:auto; color:var(--primary); }
 </style>

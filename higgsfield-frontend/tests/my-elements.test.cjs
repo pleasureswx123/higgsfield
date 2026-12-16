@@ -23,6 +23,7 @@ function harness() {
       exports,
       AbortController,
       require(name) {
+      if (name === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
         if (name === 'vue')
           return {
             ...vue,

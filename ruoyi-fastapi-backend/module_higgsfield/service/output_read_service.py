@@ -1,5 +1,6 @@
 """生成输出的授权投影与持久媒体读取。"""
 
+from module_higgsfield.entity.vo.asset_formats import ARCHIVE_MEDIA_TYPES
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.dao.generation_read_dao import GenerationReadDao
@@ -35,6 +36,7 @@ class OutputReadService:
         }
         metadata = OutputMetadata.model_validate(metadata).model_dump(by_alias=True, exclude_none=True)
         image_evidence = await ProviderResponseDao.for_completed_image(db, output.job_id) if output.kind == 'image' and output.archive_state == '3' else None
+        reason = (output.actual_metadata.get('archiveRecovery') or {}).get('reason')
         result = {
             'id': str(output.output_id),
             'jobId': str(output.job_id),
@@ -57,6 +59,7 @@ class OutputReadService:
                                 if key in {'stage', 'errorCode', 'requests', 'bytes', 'totalBytes', 'elapsedSeconds', 'bytesPerSecond',
                                            'networkSeconds', 'writeSeconds', 'verifySeconds'}},
             'destinationIssue': output.actual_metadata.get('destinationIssue'),
+            'archiveFailure': reason if output.archive_state == '3' and reason in ('unsupported_format', 'invalid_metadata') else None,
             'archivePaused': bool((output.actual_metadata.get('archiveRecovery') or {}).get('paused')),
             'archiveNextRetryAt': output.next_retry_time if output.archive_state == '3' else None,
             'allowedActions': ['output:archive'] if (
@@ -84,7 +87,7 @@ class OutputReadService:
                         result['allowedActions'].append('output:work-status')
                     result['previewUrl'] = f'/api/v1/outputs/{output.output_id}/preview'
                     if ('asset:reference' in allowed and output.kind in {'image', 'video'}
-                            and file.mime_type in {'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'}
+                            and file.mime_type in ARCHIVE_MEDIA_TYPES
                             and file.mime_type.split('/')[0] == output.kind):
                         result['allowedActions'].append('output:to-asset')
                     if 'asset:download' in allowed:

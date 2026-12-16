@@ -8,6 +8,12 @@ from module_higgsfield.entity.vo.project_workspace_vo import BigId, WorkspaceInp
 Color = Literal['lime', 'cyan', 'slate', 'violet', 'purple', 'pink', 'yellow']
 
 
+class TrashPurge(WorkspaceInput):
+    """只处理用户确认过的回收记录，重新删除后产生的新记录不受影响。"""
+
+    entry_ids: list[BigId] = Field(min_length=1, max_length=20000)
+
+
 def normalized_name(value: str) -> str:
     return unicodedata.normalize('NFKC', value.strip()).casefold()
 

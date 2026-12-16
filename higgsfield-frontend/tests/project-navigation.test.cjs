@@ -19,6 +19,7 @@ function setup(getProjects, getProject) {
   if (getProject) Object.assign(route, { name: 'project-detail', params: { id: '7' }, query: { tab: 'generations' } })
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useProjects.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
     exports, AbortController, Error, require(id) {
+      if (id === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (id === '@/api/client') return { ApiError }
       if (id === 'vue') return { ...vue, onActivated: fn => { hooks.activate = fn }, onDeactivated: fn => { hooks.deactivate = fn }, onBeforeUnmount: fn => { hooks.unmount = fn } }
       if (id === '@/stores/projectUpdates') return { useProjectUpdatesStore: () => vue.reactive({ revision: 0 }) }

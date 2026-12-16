@@ -5,7 +5,8 @@ import { useAuthStore } from '@/stores/auth'
 import { upgradeReferenceGroup } from '@/utils/draftReferences'
 
 export function useReferenceUpdates(projectId: () => string, references: Ref<DraftReference[]>,
-  disabled: () => boolean, model: () => ModelCapability | null | undefined) {
+  disabled: () => boolean, model: () => ModelCapability | null | undefined,
+  apply?: (items: ReferenceUpdate[]) => void) {
   const auth = useAuthStore(), items = ref<ReferenceUpdate[]>([]), loading = ref(false), error = ref('')
   let active = true, epoch = 0, request: AbortController | undefined
   const identities = computed(() => [...new Set(references.value.map(item => item.elementRevisionId).filter((id): id is string => !!id))].sort())
@@ -18,7 +19,10 @@ export function useReferenceUpdates(projectId: () => string, references: Ref<Dra
     request = new AbortController(); loading.value = true
     try {
       const result = await checkReferenceUpdates(projectId(), identities.value, request.signal)
-      if (ticket === epoch) items.value = result.data.items
+      if (ticket === epoch && !disabled()) {
+        items.value = result.data.items
+        apply?.(items.value)
+      }
     } catch (cause) {
       if (ticket === epoch) error.value = cause instanceof Error ? cause.message : '修订检查失败，旧引用保持不变'
     } finally { if (ticket === epoch) loading.value = false }
@@ -35,8 +39,8 @@ export function useReferenceUpdates(projectId: () => string, references: Ref<Dra
     try { references.value = upgradeReferenceGroup(references.value, key, old, candidate, model()); error.value = '' }
     catch (cause) { error.value = cause instanceof Error ? cause.message : '升级失败，原引用已保留' }
   }
-  watch(() => [projectId(), identities.value.join(','), disabled(), auth.token, auth.user?.user.userId,
-    JSON.stringify(auth.user?.permissions ?? [])], check, { immediate: true, flush: 'sync' })
+  watch([projectId, () => apply ? references.value.map(item => [item.referenceKey, item.elementRevisionId, item.assetVersionId, item.mediaRole].join(':')).join(',') : identities.value.join(','), disabled, () => auth.token, () => auth.user?.user.userId,
+    () => JSON.stringify(auth.user?.permissions ?? [])], check, { immediate: true, flush: 'sync' })
   function stop() { active = false; epoch++; request?.abort(); items.value = []; loading.value = false; error.value = '' }
   onDeactivated(stop)
   onActivated(() => { if (!active) { active = true; void check() } })

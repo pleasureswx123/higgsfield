@@ -574,3 +574,25 @@ test('移动批次隐藏后不继续提交，返回仅重试原目标和修订',
  assert.equal(h.calls[1].args[1].revision,'4');assert.equal(h.calls[1].args[1].folderId,null)
  h.calls[1].resolve({});await retry;assert.equal(h.changed(),2);h.close()
 })
+
+test('跨项目移动根目录不按同目录跳过，重试保留项目和素材修订', async () => {
+  const h = harness()
+  const entry = { id: '4', revision: '5', folderId: null, name: '素材', asset: { revision: '11' } }
+  h.state.open(entry)
+  h.state.chooseProject({ id: '39', name: '目标' })
+  await tick()
+  entry.asset.revision = '12'
+  const first = h.state.save()
+  assert.equal(h.calls[0].args[1].targetProjectId, '39')
+  assert.equal(h.calls[0].args[1].assetRevision, '11')
+  h.calls[0].reject(new Error('超时'))
+  await first
+  h.state.chooseProject({ id: '40', name: '其他' })
+  const retry = h.state.save()
+  assert.equal(h.calls[1].args[1].targetProjectId, '39')
+  assert.equal(h.calls[1].args[2], h.calls[0].args[2])
+  h.calls[1].resolve({ data: {} })
+  await retry
+  assert.equal(h.state.crossProject.value, false)
+  h.close()
+})

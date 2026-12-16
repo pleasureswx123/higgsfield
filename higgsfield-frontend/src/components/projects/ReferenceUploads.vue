@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { studioMessage } from '@/utils/studioMessage'
 import { assetUploadMime } from '@/utils/assetFormats'
 import { computed, ref } from 'vue'
-import { ElMessage, ElTooltip } from 'element-plus'
+import { ElTooltip } from 'element-plus'
 import { IconCloudUpload, IconPlayerPause } from '@tabler/icons-vue'
 import Button from '@/components/ui/Button.vue'
 import { useReferenceUploads } from '@/composables/useReferenceUploads'
@@ -22,25 +23,25 @@ async function choose(event: Event) {
   const selectionIssue = await props.validateFiles?.(files)
   if (!input.value || props.disabled) return
   if (selectionIssue) {
-    ElMessage.warning(selectionIssue)
+    studioMessage.warning(selectionIssue)
     control.value = ''
     return
   }
   if (props.imageSlots !== undefined) {
     const issue = files.map(file => imageFileIssue(assetUploadMime(file), file.size)).find(Boolean)
     if (issue || files.length > props.imageSlots) {
-      ElMessage.warning(issue || `本次还可添加 ${props.imageSlots} 张图片`)
+      studioMessage.warning(issue || `本次还可添加 ${props.imageSlots} 张图片`)
       control.value = ''
       return
     }
   }
   if (files.some(file => assetUploadMime(file).startsWith('audio/') && (!props.allowAudio || file.size > 15_000_000))) {
-    ElMessage.warning(props.allowAudio ? '每段参考音频最多 15 MB' : '当前模式不支持参考音频')
+    studioMessage.warning(props.allowAudio ? '每段参考音频最多 15 MB' : '当前模式不支持参考音频')
     control.value = ''
     return
   }
   if (props.requiredMediaType && files.some(file => !assetUploadMime(file).startsWith(props.requiredMediaType + '/'))) {
-    ElMessage.warning(props.requiredMediaType === 'image' ? '图片元素只能添加图片' : props.requiredMediaType === 'audio' ? '请选择 MP3 或 WAV 音频' : '视频元素只能添加视频')
+    studioMessage.warning(props.requiredMediaType === 'image' ? '图片元素只能添加图片' : props.requiredMediaType === 'audio' ? '请选择 MP3 或 WAV 音频' : '视频元素只能添加视频')
     control.value = ''
     return
   }

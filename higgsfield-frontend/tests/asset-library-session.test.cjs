@@ -9,10 +9,11 @@ test('素材缓存停用取消列表，激活和权限变化重新读取，退�
   const exports = {}, calls = [], hooks = {}, auth = vue.reactive({ token: 'one', user: { permissions: ['asset:read'] } })
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useAssetLibrary.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, AbortController, URL: { revokeObjectURL() {} }, require(name) {
+      if (name === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (name === 'vue') return { ...vue, onActivated: fn => { hooks.activate = fn }, onDeactivated: fn => { hooks.deactivate = fn }, onBeforeUnmount: fn => { hooks.unmount = fn } }
       if (name.includes('stores/auth')) return { useAuthStore: () => auth }
       if (name.includes('libraryWindow')) return { libraryWindow: () => ({}) }
-      return { listAssets: (...args) => new Promise(resolve => calls.push({ args, resolve })) }
+      return { listAssets: (...args) => new Promise((resolve, reject) => calls.push({ args, resolve, reject })) }
     },
   })
   const scope = vue.effectScope(), state = scope.run(() => exports.useAssetLibrary('99', vue.ref(null)))
@@ -38,6 +39,7 @@ test('素材缓存停用取消列表，激活和权限变化重新读取，退�
   const exports = {}, calls = [], auth = { token: 'one', user: { permissions: [] } }
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useAssetLibrary.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, AbortController, URL: { revokeObjectURL() {} }, require(name) {
+      if (name === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (name === 'vue') return { ...vue, onActivated() {}, onDeactivated() {}, onBeforeUnmount() {} }
       if (name.includes('stores/auth')) return { useAuthStore: () => auth }
       if (name.includes('libraryWindow')) return { libraryWindow: dates => dates ? { from: dates[0], to: dates[1] } : {} }
@@ -68,32 +70,48 @@ test('素材缓存停用取消列表，激活和权限变化重新读取，退�
   scope.stop()
 })
 
-test('素材删除末页后等待回退结果，保留目录与筛选且不重复读取', async () => {
+test('素材滚动追加防重、失败重试、删除末页后刷新保留目录与筛选', async () => {
   const exports = {}, calls = [], auth = vue.reactive({ token: 'one', user: { permissions: [] } })
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useAssetLibrary.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, AbortController, URL: { revokeObjectURL() {} }, require(name) {
+      if (name === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (name === 'vue') return { ...vue, onActivated() {}, onDeactivated() {}, onBeforeUnmount() {} }
       if (name.includes('stores/auth')) return { useAuthStore: () => auth }
       if (name.includes('libraryWindow')) return { libraryWindow: dates => dates ? { from: dates[0], to: dates[1] } : {} }
-      return { listAssets: (...args) => new Promise(resolve => calls.push({ args, resolve })) }
+      return { listAssets: (...args) => new Promise((resolve, reject) => calls.push({ args, resolve, reject })) }
     },
   })
   const scope = vue.effectScope(), state = scope.run(() => exports.useAssetLibrary('99', vue.ref('9007199254740993')))
   calls[0].resolve({ rows: [], total: 31 }); await tick()
   state.search.value='图片';state.fileType.value='image';state.includeDescendants.value=true
   state.dates.value=['2024-02-29','2024-03-01'];state.activity.value='liked'
-  state.page.value=2;calls[1].resolve({ rows: [{id:'last'}], total:31 });await tick()
-  let done=false;const refresh=state.refresh().then(()=>{done=true})
-  calls[2].resolve({rows:[],total:30});await tick()
-  assert.equal(calls.length,4);assert.equal(state.page.value,1);assert.equal(done,false)
+  const first = Array.from({length:30}, (_, i) => ({id:String(i)}))
+  state.filter()
+  calls[1].resolve({rows:first, total:31}); await tick()
+  assert.equal(state.hasMore.value,true)
+  const loading = state.loadMore()
+  await state.loadMore()
+  assert.equal(calls.length,3)
+  assert.equal(calls[2].args[1].pageNum,2)
+  calls[2].reject({code:503}); await loading
+  assert.ok(state.moreError.value)
+  assert.equal(state.rows.value.length,30)
+  const retry = state.loadMore()
   const query=calls[3].args[1]
+  assert.equal(query.pageNum,2)
   assert.equal(query.folderId,'9007199254740993');assert.equal(query.includeDescendants,true)
   assert.equal(query.q,'图片');assert.equal(query.fileType,'image');assert.equal(query.activity,'liked')
   assert.equal(query.from,'2024-02-29');assert.equal(query.to,'2024-03-01')
-  calls[3].resolve({rows:[{id:'remaining'}],total:30});await refresh
-  assert.equal(state.rows.value[0].id,'remaining');assert.equal(state.loading.value,false)
-  state.page.value=2;calls[4].resolve({rows:[],total:0});await tick()
-  assert.equal(state.page.value,1);assert.equal(state.rows.value.length,0);assert.equal(calls.length,5)
+  calls[3].resolve({rows:[first[29],{id:'last'}],total:31}); await retry
+  assert.equal(state.rows.value.length,31)
+  assert.equal(state.rows.value[30].id,'last')
+  assert.equal(state.hasMore.value,false)
+  await state.loadMore()
+  assert.equal(calls.length,4)
+  const refresh=state.refresh()
+  assert.equal(state.rows.value.length,31)
+  calls[4].resolve({rows:first,total:30});await refresh
+  assert.equal(state.page.value,1);assert.equal(state.rows.value.length,30);assert.equal(calls.length,5)
   scope.stop()
 })
 
@@ -101,6 +119,7 @@ test('素材v-show显隐停止列表和预览请求，返回保留筛选并重�
  const exports={},calls=[],media=[],hooks={},visible=vue.ref(false),auth=vue.reactive({token:'one',user:{permissions:['asset:read']}})
  runInNewContext(ts.transpileModule(readFileSync(join(__dirname,'../src/composables/useAssetLibrary.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{
   exports,AbortController,URL:{revokeObjectURL(){},createObjectURL:()=> 'blob:preview'},require(name){
+      if (name === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
    if(name==='vue')return {...vue,onActivated:fn=>{hooks.activate=fn},onDeactivated:fn=>{hooks.deactivate=fn},onBeforeUnmount:fn=>{hooks.unmount=fn}}
    if(name.includes('stores/auth'))return {useAuthStore:()=>auth}
    if(name.includes('libraryWindow'))return {libraryWindow:()=>({})}
@@ -109,15 +128,16 @@ test('素材v-show显隐停止列表和预览请求，返回保留筛选并重�
  })
  const scope=vue.effectScope(),state=scope.run(()=>exports.useAssetLibrary('99',vue.ref(null),()=>visible.value))
  hooks.activate(); assert.equal(calls.length,0)
+ state.search.value='镜头'
  visible.value=true; assert.equal(calls.length,1)
- calls[0].resolve({rows:[{id:'retained'}],total:60}); await tick()
- state.search.value='镜头'; state.page.value=2; assert.equal(calls.length,2)
+ calls[0].resolve({rows:Array.from({length:30},(_,i)=>({id:String(i)})),total:60}); await tick()
+ void state.loadMore(); assert.equal(calls.length,2)
  const opening=state.openMedia({id:'asset',currentVersionId:'v1',mediaType:'image',name:'图片',file:{mimeType:'image/png'}})
  visible.value=false; assert.equal(calls[1].args[2].aborted,true); assert.equal(media[0].args[2].aborted,true)
  media[0].resolve({}); await opening
- assert.equal(state.selected.value.id,'asset'); assert.equal(state.rows.value[0].id,'retained'); assert.equal(state.mediaUrl.value,'')
+ assert.equal(state.selected.value.id,'asset'); assert.equal(state.rows.value[0].id,'0'); assert.equal(state.mediaUrl.value,'')
  await state.refresh(); assert.equal(calls.length,2)
- visible.value=true; assert.equal(calls.length,3); assert.equal(calls[2].args[1].q,'镜头'); assert.equal(calls[2].args[1].pageNum,2)
+ visible.value=true; assert.equal(calls.length,3); assert.equal(calls[2].args[1].q,'镜头'); assert.equal(calls[2].args[1].pageNum,1)
  assert.equal(media.length,2); media[1].resolve({}); await tick(); assert.equal(state.mediaUrl.value,'blob:preview')
  auth.token=''; assert.equal(state.selected.value,null); assert.equal(state.mediaUrl.value,'')
  hooks.unmount();scope.stop()

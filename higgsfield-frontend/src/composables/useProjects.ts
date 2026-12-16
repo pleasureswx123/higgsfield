@@ -1,3 +1,4 @@
+import { canRetainList } from '@/utils/listFeedback'
 import { ref, computed, onActivated, onDeactivated, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
@@ -28,6 +29,7 @@ export function useProjects(recent = false) {
   let controller: AbortController | undefined,
     sequence = 0,
     active = false
+  let loadedQuery = ''
   async function load() {
     if (!active || !auth.token) return
     controller?.abort()
@@ -48,6 +50,7 @@ export function useProjects(recent = false) {
     }
     loading.value = true
     error.value = ''
+    const query = JSON.stringify([page.value, search.value, status.value, hidden.value, pinned.value, collectionId.value])
     try {
       const result = await getProjects(
         {
@@ -71,12 +74,12 @@ export function useProjects(recent = false) {
           return
         }
         rows.value = result.rows
+        loadedQuery = query
         total.value = result.total
       }
     } catch (cause) {
       if (ticket === sequence && !controller.signal.aborted) {
-        rows.value = []
-        total.value = 0
+        if (query !== loadedQuery || !canRetainList(cause)) { rows.value = []; total.value = 0 }
         error.value = cause instanceof Error ? cause.message : '项目加载失败'
       }
     } finally {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LoadFailure from '@/components/shared/LoadFailure.vue'
+import { useRefreshFeedback } from '@/composables/useStudioFeedback'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -29,6 +31,7 @@ const {
   refresh,
   filter,
 } = useMyElements()
+useRefreshFeedback(error, () => rows.value.length > 0)
 const generationEntry = useElementGenerationEntry()
 const selection = useContentSelection(
   () => rows.value,
@@ -153,8 +156,8 @@ function open(element: ElementRecord) {
       /></label>
     </div>
     <ElementViewPreference :settings="settings" @restore="restoreView" />
-    <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <p v-if="loading" role="status">正在加载元素…</p>
+    <LoadFailure v-if="error && !rows.length" title="元素加载失败" :message="error" @retry="refresh" />
+    <p v-else-if="loading && !rows.length" role="status">正在加载元素…</p>
     <div class="element-toolbar">
       <Button
         :disabled="
@@ -181,7 +184,7 @@ function open(element: ElementRecord) {
       </p>
     </EmptyState>
     <ElementViewCollection
-      v-if="!loading && rows.length"
+      v-if="rows.length"
       selectable
       :selected="selection.selected.value"
       :selection-disabled="generationEntry.pending.value"

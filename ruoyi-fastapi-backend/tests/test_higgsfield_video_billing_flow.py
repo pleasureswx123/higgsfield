@@ -78,6 +78,18 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.check_video_flow(['/v1/assets/upload', '/v1/chat/completions', '/v1/video/tasks/task'])
 
     async def test_native_seedance_archive_and_total_token_charge(self):
+        await self.check_seedance_archive('video/mp4')
+
+    async def test_native_seedance_mov_with_mp4_response_headers(self):
+        # 网关地址和响应头仍声称是 MP4，登记时必须以文件内容为准。
+        path = Path(self.temporary.name) / 'source.mov'
+        await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-i',
+            str(path.with_suffix('.mp4')), '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=16000',
+            '-t', '1', '-c:v', 'copy', '-c:a', 'pcm_s16le', str(path)], check=True, timeout=30)
+        self.video_bytes = path.read_bytes()
+        await self.check_seedance_archive('video/quicktime')
+
+    async def check_seedance_archive(self, expected_mime):
         self.mode = 'native_video'
         async with self.sessions() as db:
             base = await db.scalar(text('SELECT base_url FROM hf_provider_connection_version LIMIT 1'))
@@ -85,7 +97,7 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
             await db.commit()
         with patch('module_higgsfield.service.gateway_image_test.BASE', base.rstrip('/')):
             await self.check_video_flow(['/v1/assets/upload', '/v1/contents/generations/tasks',
-                                         '/v1/contents/generations/get/tasks/task'])
+                                         '/v1/contents/generations/get/tasks/task'], expected_mime)
 
     async def add_sample_asset(self, db, kind, data, width, height, seconds=None):
         digest = hashlib.sha256(data).hexdigest()
@@ -263,7 +275,7 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.downloads), 42)
         self.assertEqual(self.errors, [])
 
-    async def check_video_flow(self, paths):
+    async def check_video_flow(self, paths, expected_mime='video/mp4'):
         identity = self.lease.job_id
         self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
         async with self.sessions() as db:
@@ -307,7 +319,7 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             row = (await db.execute(text('SELECT f.storage_key,f.sha256,f.width,f.height,f.seconds,f.mime_type '
                 'FROM hf_generated_output o JOIN hf_stored_file f ON f.file_id=o.file_id'))).one()
-            self.assertEqual((row.width, row.height, row.seconds, row.mime_type), (32, 16, Decimal('1'), 'video/mp4'))
+            self.assertEqual((row.width, row.height, row.seconds, row.mime_type), (32, 16, Decimal('1'), expected_mime))
             self.assertEqual(row.sha256, hashlib.sha256(self.video_bytes).hexdigest())
             self.assertEqual((Path(self.temporary.name) / row.storage_key).read_bytes(), self.video_bytes)
             self.assertEqual((await db.execute(text('SELECT to_jsonb(e) FROM hf_budget_ledger_entry e ORDER BY entry_id'))).all(), before)

@@ -36,6 +36,15 @@ async def prepare_references(request: Request, payload: VideoReferenceCheck, db:
     return ResponseUtil.success()
 
 
+@generation_controller.post('/generations/preview-references', summary='查看当前模型已准备的参考地址和审核状态')
+async def preview_references(request: Request, payload: VideoReferenceCheck, db: Db, user: User):
+    try:
+        rows = await ReferencePreparationService.prepare(db, user, payload, request.is_disconnected, preview=True)
+    except ValueError:
+        WorkspaceService.conflict('REFERENCE_PREVIEW_UNAVAILABLE', '暂时无法核对素材地址，请检查参考素材')
+    return ResponseUtil.success(data=rows or [], headers={'Cache-Control': 'private, no-store'})
+
+
 @generation_controller.post('/generations/check-video-references', summary='只读检查视频参考素材及可适配性')
 async def check_video_references(request: Request, payload: VideoReferenceCheck, db: Db, user: User):
     return ResponseUtil.success(data=await VideoReferenceCheckService.check(db, user, payload))

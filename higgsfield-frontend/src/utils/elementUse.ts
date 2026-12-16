@@ -33,7 +33,7 @@ export function prepareElementUse(
       ) &&
       !additions.some((item) => item.key === key)
     )
-      additions.push({ name: candidate.displayName, key })
+      additions.push({ name: candidate.alias || candidate.displayName, key })
   }
   if (model) {
     if (next.length > model.referenceRules.maxTotal)

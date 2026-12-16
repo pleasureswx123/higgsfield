@@ -7,7 +7,7 @@ import Button from '@/components/ui/Button.vue'
 import StudioPopover from '@/components/ui/StudioPopover.vue'
 import { Slider } from '@/components/ui/slider'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
-import { type AssetFileType } from '@/utils/assetFormats'
+import { assetMediaLabels, type AssetFileType } from '@/utils/assetFormats'
 
 export interface AssetFilterValues {
   creatorId: string
@@ -58,7 +58,7 @@ function apply() {
     <form class="library-filter-form" @submit.prevent="apply">
       <label class="library-field"><span>素材名称</span><ElInput v-model="draft.search" aria-label="素材名称" placeholder="输入名称关键词" clearable maxlength="200" @input="scheduleSearch()" @clear="apply" /></label>
       <div class="library-field-row">
-        <div class="library-field"><span>素材类型</span><ElSelect v-model="draft.fileType" @change="apply" aria-label="素材类型" placeholder="全部类型" :teleported="false"><ElOption label="全部类型" value="" /><ElOption label="图片" value="image" /><ElOption label="视频" value="video" /></ElSelect></div>
+        <div class="library-field"><span>素材类型</span><ElSelect v-model="draft.fileType" @change="apply" aria-label="素材类型" placeholder="全部类型" :teleported="false"><ElOption label="全部类型" value="" /><ElOption v-for="(label, type) in assetMediaLabels" :key="type" :label="label" :value="type" /></ElSelect></div>
         <div class="library-field"><span>素材来源</span><ElSelect v-model="draft.activity" @change="apply" aria-label="素材来源" placeholder="全部" :teleported="false"><ElOption label="全部" value="" /><ElOption label="AI 生成" value="generated" /><ElOption label="手动上传" value="uploaded" /></ElSelect></div>
       </div>
       <div class="library-field"><span>创建人</span>
@@ -88,7 +88,7 @@ function apply() {
     <DropdownMenuTrigger as-child><Button variant="outline" aria-label="素材更多操作"><IconDots :size="16" /></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="library-more-menu">
       <DropdownMenuItem :disabled="loading" @select="emit('refresh')"><IconRefresh :size="16" />刷新素材</DropdownMenuItem>
-      <DropdownMenuItem :disabled="loading || !itemCount" @select="emit('selectAll')"><IconCheckbox :size="16" />选择当前页<span class="library-menu-count">{{ itemCount }} 项</span></DropdownMenuItem>
+      <DropdownMenuItem :disabled="loading || !itemCount" @select="emit('selectAll')"><IconCheckbox :size="16" />选择已加载素材<span class="library-menu-count">{{ itemCount }} 项</span></DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
 </template>

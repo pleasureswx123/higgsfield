@@ -6,6 +6,7 @@ import unicodedata
 
 from common.vo import PageModel
 from exceptions.exception import PermissionException
+from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.element_dao import ElementDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
@@ -60,6 +61,32 @@ class ElementService:
         return element, project, allowed
 
     @classmethod
+    async def recycle_in_transaction(cls, db, user, element, project_id, now):
+        if element.del_flag != '0':
+            cls.fail('RESOURCE_REMOVED', '元素已在回收站中')
+        await ElementDao.add(
+            db,
+            HfRecycleEntry,
+            project_id=project_id,
+            target_kind='element',
+            target_id=element.element_id,
+            original_parent_id=element.folder_id,
+            deleted_time=now,
+            restore_until=now + timedelta(days=30),
+            actor_id=user.user.user_id,
+            state='active',
+            revision=1,
+            snapshot={
+                'name': element.element_name,
+                'alias': element.alias,
+                'category': element.category,
+                'currentRevisionId': str(element.current_revision_id),
+            },
+            **WriteService.audit(user),
+        )
+        element.del_flag = '2'
+
+    @classmethod
     async def lifecycle(cls, db, user, element_id, action, payload, key=None):
         path = f'/elements/{element_id}' + ('/restore' if action == 'restore' else '')
         method = 'POST' if action == 'restore' else 'DELETE'
@@ -77,29 +104,7 @@ class ElementService:
             await FolderDao.space(db, project.project_id, lock=True)
             now = TimezoneUtil.utc_now()
             if action == 'delete':
-                if element.del_flag != '0':
-                    cls.fail('RESOURCE_REMOVED', '元素已在回收站中')
-                await ElementDao.add(
-                    db,
-                    HfRecycleEntry,
-                    project_id=project.project_id,
-                    target_kind='element',
-                    target_id=element_id,
-                    original_parent_id=element.folder_id,
-                    deleted_time=now,
-                    restore_until=now + timedelta(days=30),
-                    actor_id=user.user.user_id,
-                    state='active',
-                    revision=1,
-                    snapshot={
-                        'name': element.element_name,
-                        'alias': element.alias,
-                        'category': element.category,
-                        'currentRevisionId': str(element.current_revision_id),
-                    },
-                    **WriteService.audit(user),
-                )
-                element.del_flag = '2'
+                await cls.recycle_in_transaction(db, user, element, project.project_id, now)
             else:
                 recycle = await ElementDao.recycle(db, element_id)
                 if element.del_flag != '2' or recycle is None:
@@ -152,6 +157,8 @@ class ElementService:
                     'targetKind': 'element',
                     'targetId': str(element.element_id),
                     'name': element.element_name,
+                    'alias': element.alias,
+                    'category': element.category,
                     'originalParentId': str(entry.original_parent_id) if entry.original_parent_id else None,
                     'deletedTime': entry.deleted_time,
                     'restoreUntil': entry.restore_until,
@@ -172,12 +179,24 @@ class ElementService:
             allowed = allowed - {'element:edit', 'element:remove', 'element:configure', 'content:review'}
         result = cls.result(element, project.project_id)
         result['allowedActions'] = sorted(allowed)
-        return {
-            'element': result,
-            'currentRevision': await ElementContentService.result(
-                db, await ElementDao.revision(db, element.current_revision_id)
-            ),
-        }
+        result['projectName'] = project.project_name
+        author = await WorkspaceDao.user(db, element.create_user_id)
+        result['authorName'] = (author['nick_name'] or author['user_name']) if author and author['del_flag'] == '0' else '已删除用户'
+        revision = await ElementContentService.result(db, await ElementDao.revision(db, element.current_revision_id))
+        sources = await ElementDao.media_sources(db, [int(item['assetVersionId']) for item in revision['media']])
+        # 来源入口遵守素材自身的读取权限，不能沿用元素作者的本人范围。
+        if sources:
+            _, role, _ = await WorkspaceService.authorize(db, user, project.project_id, 'project:read')
+            scopes = await WorkspaceDao.permission_scopes(db, role, project.project_id)
+            scope = scopes.get('asset:read')
+            if role == 'owner' or '*:*:*' in user.permissions or 'asset:read' in user.permissions:
+                revision['sourceAssets'] = {
+                    str(version.version_id): {'id': str(asset.asset_id), 'name': asset.asset_name}
+                    for version, asset, _ in sources
+                    if asset.del_flag == '0' and asset.space_id == element.space_id
+                    and (scope == 'project' or (scope == 'own' and asset.create_user_id == user.user.user_id))
+                }
+        return {'element': result, 'currentRevision': revision}
 
     @classmethod
     async def listing(cls, db, user, query):
@@ -186,15 +205,45 @@ class ElementService:
         owner_only = '*:*:*' not in user.permissions and 'element:read' not in user.permissions
         if query.project_id:
             # 列表的本人范围在SQL中按每个对象作者校验，不能用空作者误拒绝 own 读取。
-            await WorkspaceService.authorize(db, user, int(query.project_id), 'project:read')
+            access = await WorkspaceService.authorize(db, user, int(query.project_id), 'project:read')
             if query.folder_id:
                 space = await FolderDao.space(db, int(query.project_id))
                 await FolderService.check_target(db, space.space_id, int(query.folder_id), 'element')
         rows, total = await ElementDao.list_elements(db, user.user.user_id, query, STATUS_CODES, owner_only=owner_only)
+        items = [{**cls.result(row, project_id), 'projectName': project_name, 'description': description,
+                  'label': label or '', 'revisionNo': revision_no}
+                 for row, project_id, project_name, description, label, revision_no in rows]
+        if query.assignment_targets and query.project_id and rows:
+            project, _, project_actions = access
+            _, _, own_actions = await WorkspaceService.authorize(
+                db, user, int(query.project_id), 'project:read', owner_id=user.user.user_id
+            )
+            media = await ElementDao.assignment_media(db, [row.current_revision_id for row, *_ in rows])
+            assigned = set()
+            if query.assignment_version_id and query.assignment_source_id:
+                source = int(query.assignment_source_id)
+                space = await FolderDao.space(db, source)
+                origins = await ElementDao.media_sources(db, [int(query.assignment_version_id)])
+                if not space or not origins or origins[0][1].space_id != space.space_id or origins[0][1].del_flag != '0':
+                    cls.fail('REFERENCE_UNAVAILABLE', '来源素材不可用')
+                await WorkspaceService.authorize(db, user, source, 'asset:read', owner_id=origins[0][1].create_user_id)
+                assigned = await ElementDao.assigned_revisions(
+                    db, [row.current_revision_id for row, *_ in rows], int(query.assignment_version_id)
+                )
+            by_revision = {}
+            for link, kind in media:
+                group = by_revision.setdefault(link.element_revision_id, {'mediaType': kind, 'media': []})
+                group['media'].append({
+                    'assetVersionId': str(link.asset_version_id), 'ordinal': link.ordinal,
+                    'isPrimary': link.is_primary == 'Y',
+                })
+            for item, (row, *_) in zip(items, rows):
+                actions = own_actions if row.create_user_id == user.user.user_id else project_actions
+                item['alreadyAssigned'] = row.current_revision_id in assigned
+                item['allowedActions'] = ['element:edit'] if project.status == '0' and 'element:edit' in actions else []
+                item.update(by_revision.get(row.current_revision_id, {'mediaType': None, 'media': []}))
         return PageModel(
-            rows=[{**cls.result(row, project_id), 'projectName': project_name, 'description': description,
-                   'label': label or '', 'revisionNo': revision_no}
-                  for row, project_id, project_name, description, label, revision_no in rows],
+            rows=items,
             pageNum=query.page_num,
             pageSize=query.page_size,
             total=total,
@@ -262,6 +311,26 @@ class ElementService:
         return {'id': str(asset.asset_id), 'revision': str(asset.revision), 'isFictionalPerson': asset.is_fictional_person, 'linkedElements': linked}
 
     @classmethod
+    async def suggest_alias(cls, db, user, project_id, alias):
+        await WorkspaceService.authorize(db, user, project_id, 'element:create', owner_id=user.user.user_id)
+        space = await FolderDao.space(db, project_id)
+        base = alias.strip()
+        if not space or not base or any(ord(char) < 32 for char in base):
+            cls.fail('INVALID_ALIAS', '请检查元素 ID')
+        # 批量检查候选值，截断长名称时保留完整数字后缀，创建事务仍执行唯一性校验。
+        start = 1
+        while True:
+            candidates = []
+            for number in range(start, start + 64):
+                suffix = f'_{number}' if number > 1 else ''
+                candidates.append(base[:100 - len(suffix)] + suffix)
+            occupied = await ElementDao.occupied_aliases(db, space.space_id, candidates)
+            for candidate in candidates:
+                if candidate not in occupied:
+                    return {'alias': candidate}
+            start += len(candidates)
+
+    @classmethod
     async def create_in_transaction(cls, db, user, payload):
         """调用方须先授权并持有项目写锁；本方法不提交事务。"""
         project_id = int(payload.project_id)
@@ -320,6 +389,86 @@ class ElementService:
             raise
 
     @classmethod
+    async def assign(cls, db, user, element_id, payload, key):
+        """按项目顺序加锁，跨项目副本和元素修订一起提交。"""
+        from module_higgsfield.service.element_copy_service import ElementCopyService
+        from module_higgsfield.service.folder_content_service import FolderContentService
+
+        path = f'/elements/{element_id}/assign'
+        data = payload.model_dump(by_alias=True)
+        source, version_id = int(payload.source_project_id), int(payload.asset_version_id)
+        try:
+            await WriteService.lock(db, user, path, key)
+            target = await ElementDao.project_id(db, element_id)
+            if target is None:
+                cls.fail('RESOURCE_NOT_FOUND', '元素不可用，请重新选择')
+            projects = sorted({source, target})
+            for pid in projects:
+                await WorkspaceDao.lock_project(db, pid)
+            element, _, _ = await cls.authorized(db, user, element_id, 'element:edit', write=True)
+            spaces = {}
+            for pid in projects:
+                spaces[pid] = await FolderDao.space(db, pid, lock=True)
+                if not spaces[pid]:
+                    cls.fail('RESOURCE_NOT_FOUND', '项目空间不可用')
+            sources = await ElementDao.media_sources(db, [version_id])
+            if not sources or sources[0][1].space_id != spaces[source].space_id:
+                cls.fail('REFERENCE_UNAVAILABLE', '来源素材不可用')
+            _, asset, _ = sources[0]
+            for permission in ('asset:read', 'asset:reference'):
+                await WorkspaceService.authorize(db, user, source, permission, owner_id=asset.create_user_id)
+            if source != target:
+                await WorkspaceService.authorize(db, user, target, 'folder:write', write=True)
+                await WorkspaceService.authorize(db, user, target, 'asset:create', write=True, owner_id=user.user.user_id)
+            replay = await WriteService.replay(db, user, path, key, data)
+            if replay:
+                await db.commit()
+                return replay, True
+            WorkspaceService.check_revision(element, payload.revision)
+            WorkspaceService.check_revision(asset, payload.asset_revision)
+            if asset.del_flag != '0' or asset.current_version_id != version_id:
+                cls.fail('REFERENCE_UNAVAILABLE', '素材已变化，请刷新后重新选择')
+            revision = await ElementDao.revision(db, element.current_revision_id)
+            if await ElementDao.assigned_revisions(db, [revision.revision_id], version_id):
+                cls.fail('ELEMENT_MEDIA_DUPLICATE', '该素材已分配给此元素')
+            previous = await ElementContentService.result(db, revision)
+            if previous['mediaType'] and previous['mediaType'] != asset.media_type:
+                cls.fail('ELEMENT_MEDIA_TYPE_MIXED', '请选择相同媒体类型的元素')
+            if source != target:
+                entry = await AssetDao.asset_entry(db, asset.asset_id)
+                if not entry or entry.space_id != spaces[source].space_id:
+                    cls.fail('REFERENCE_UNAVAILABLE', '来源素材已移除')
+                _, copied = await FolderContentService.copy_asset(
+                    db, user, asset, entry, element.space_id, None, WriteService.audit(user)
+                )
+                await ElementCopyService.evidence(db, user, 'asset', source, version_id, target, copied.version_id)
+                version_id = copied.version_id
+            media = previous['media']
+            if not media and asset.media_type in ('image', 'video') and (
+                bool(asset.is_fictional_person) != bool(revision.is_fictional_person)
+            ):
+                cls.fail('ELEMENT_PORTRAIT_MISMATCH', '素材与空元素的人物性质不同，请先编辑元素的人物性质')
+            ordinal = max((item['ordinal'] for item in media), default=-1) + 1
+            content = RevisionContent(
+                description=revision.description, isFictionalPerson=revision.is_fictional_person,
+                propertyValues=previous['propertyValues'],
+                media=[*media, {'assetVersionId': str(version_id), 'ordinal': ordinal, 'isPrimary': not media}],
+            )
+            await ElementContentService.validate(db, user, target, element.space_id, content, revision.revision_id)
+            updated = await ElementContentService.append(
+                db, user, element, content, revision.property_snapshot, previous['label']
+            )
+
+            element.revision += 1
+            element.update_by, element.update_time = user.user.user_name, TimezoneUtil.utc_now()
+            await db.flush()
+            result = {'element': cls.result(element, target), 'currentRevision': await ElementContentService.result(db, updated)}
+            return await WriteService.finish(db, user, path, key, data, result, 'element', element_id)
+        except Exception:
+            await db.rollback()
+            raise
+
+    @classmethod
     async def mutate(cls, db, user, element_id, action, payload, key=None):
         path = f'/elements/{element_id}' + ('' if action == 'patch' else '/' + action)
         method, data = (
@@ -360,7 +509,7 @@ class ElementService:
                     element.performer_id = int(payload.performer_id) if payload.performer_id else None
                     await cls.set_status(db, user, element, payload.work_status)
                 snapshots = await ElementContentService.validate(
-                    db, user, project.project_id, element.space_id, payload
+                    db, user, project.project_id, element.space_id, payload, revision.revision_id
                 )
                 previous = await ElementContentService.result(db, revision)
                 media = sorted(

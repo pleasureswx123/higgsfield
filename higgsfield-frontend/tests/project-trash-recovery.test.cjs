@@ -16,6 +16,7 @@ function setup(kind, count = 2, fault = '') {
     const exports = {}; cache[name] = exports
     runInNewContext(ts.transpileModule(readFileSync(join(__dirname, `../src/composables/${name}.ts`), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
       exports, AbortController, Map, Error, crypto: require('node:crypto').webcrypto, require(id) {
+      if (id === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
         if (id === 'vue') return { ...vue, onBeforeUnmount: fn => hooks.push(fn), onActivated() {}, onDeactivated() {} }
         if (id === 'vue-router') return { onBeforeRouteLeave() {}, onBeforeRouteUpdate() {} }
         if (id === '@/stores/auth') return { useAuthStore: () => auth }

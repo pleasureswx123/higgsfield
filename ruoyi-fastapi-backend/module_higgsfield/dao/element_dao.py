@@ -1,6 +1,6 @@
 from module_higgsfield.entity.do.project_permission_do import HfProjectPermissionConfig
 from module_higgsfield.entity.do.project_do import HfProjectRole
-from sqlalchemy import func, select, or_
+from sqlalchemy import case, func, select, or_
 from module_higgsfield.dao.project_dao import ProjectDao
 from module_higgsfield.entity.do.folder_do import HfRecycleEntry
 from module_higgsfield.entity.do.favorite_do import HfFavorite
@@ -18,6 +18,21 @@ from module_higgsfield.entity.do.project_do import HfAssetSpace, HfProject, HfPr
 
 class ElementDao:
     @staticmethod
+    async def linked_elements(db, asset, owner_id=None):
+        """仅列出当前修订仍引用该素材的有效元素，含非主图。"""
+        query = (
+            select(HfElement.element_id, HfElement.element_name, HfElement.alias, HfAssetVersion.version_id)
+            .join(HfElementRevisionMedia, HfElementRevisionMedia.element_revision_id == HfElement.current_revision_id)
+            .join(HfAssetVersion, HfAssetVersion.version_id == HfElementRevisionMedia.asset_version_id)
+            .where(HfAssetVersion.asset_id == asset.asset_id, HfElement.space_id == asset.space_id,
+                   HfElement.del_flag == '0')
+            .order_by(HfElement.element_id.desc(), HfElementRevisionMedia.ordinal)
+        )
+        if owner_id is not None:
+            query = query.where(HfElement.create_user_id == owner_id)
+        return (await db.execute(query)).all()
+
+    @staticmethod
     async def current_elements_with_primary_asset(db, asset):
         return (await db.execute(select(HfElement, HfElementRevision)
             .join(HfElementRevision, HfElementRevision.revision_id == HfElement.current_revision_id)
@@ -25,6 +40,18 @@ class ElementDao:
             .join(HfAssetVersion, HfAssetVersion.version_id == HfElementRevisionMedia.asset_version_id)
             .where(HfElement.space_id == asset.space_id, HfElement.del_flag == '0',
                    HfAssetVersion.asset_id == asset.asset_id, HfElementRevisionMedia.is_primary == 'Y'))).all()
+
+    @staticmethod
+    async def deleted_snapshot(db, project_id, element_id):
+        """只读查找删除时的快照，永久删除后也不使用已释放的别名。"""
+        return await db.scalar(
+            select(HfRecycleEntry.snapshot).where(
+                HfRecycleEntry.project_id == project_id,
+                HfRecycleEntry.target_kind == 'element',
+                HfRecycleEntry.target_id == element_id,
+                HfRecycleEntry.state.in_(('active', 'expired')),
+            ).order_by(HfRecycleEntry.recycle_id.desc()).limit(1)
+        )
 
     @staticmethod
     async def recycle(db, element_id):
@@ -125,6 +152,10 @@ class ElementDao:
                     HfElement.alias.icontains(query.q.strip(), autoescape=True),
                 )
             )
+        if getattr(query, 'empty_only', False):
+            statement = statement.where(~select(HfElementRevisionMedia.asset_version_id).where(
+                HfElementRevisionMedia.element_revision_id == HfElement.current_revision_id
+            ).exists())
         if query.category:
             statement = statement.where(HfElement.category == query.category)
         if query.work_status:
@@ -134,6 +165,10 @@ class ElementDao:
                 HfElement.work_status.in_(['3'] if query.status_group == 'active' else ['0', '1', '2'])
             )
         total = await db.scalar(select(func.count()).select_from(statement.subquery()))
+        # 先按个人固定顺序排序再分页，固定项也必须满足上面的权限和筛选条件。
+        if query.pinned:
+            ranks = {int(key): i for i, key in enumerate(query.pinned.split(','))}
+            statement = statement.order_by(case(ranks, value=HfElement.element_id, else_=len(ranks)))
         rows = (
             await db.execute(
                 statement.order_by(HfElement.create_time.desc(), HfElement.element_id.desc())
@@ -191,6 +226,12 @@ class ElementDao:
         )
 
     @staticmethod
+    async def occupied_aliases(db, space_id, candidates):
+        # 删除的元素仍持有项目内唯一 ID。
+        query = select(HfElement.alias).where(HfElement.space_id == space_id, HfElement.alias.in_(candidates))
+        return set((await db.scalars(query)).all())
+
+    @staticmethod
     async def alias_exists(db, space_id, alias, excluding=None):
         query = select(HfElement.element_id).where(HfElement.space_id == space_id, HfElement.alias == alias)
         if excluding is not None:
@@ -200,6 +241,29 @@ class ElementDao:
     @staticmethod
     async def revision(db, revision_id):
         return await db.get(HfElementRevision, revision_id)
+
+    @staticmethod
+    async def assigned_revisions(db, revision_ids, version_id):
+        """识别直接引用及跨项目复制的来源，不返回其他项目的素材编号。"""
+        return set(await db.scalars(
+            select(HfElementRevisionMedia.element_revision_id)
+            .join(HfAssetVersion, HfAssetVersion.version_id == HfElementRevisionMedia.asset_version_id)
+            .where(HfElementRevisionMedia.element_revision_id.in_(revision_ids),
+                   or_(HfAssetVersion.version_id == version_id, HfAssetVersion.source_asset_version_id == version_id))
+        ))
+
+    @staticmethod
+    async def assignment_media(db, revision_ids):
+        """仅查询已通过元素列表权限过滤的本页固定修订。"""
+        if not revision_ids:
+            return []
+        return (await db.execute(
+            select(HfElementRevisionMedia, HfAsset.media_type)
+            .join(HfAssetVersion, HfAssetVersion.version_id == HfElementRevisionMedia.asset_version_id)
+            .join(HfAsset, HfAsset.asset_id == HfAssetVersion.asset_id)
+            .where(HfElementRevisionMedia.element_revision_id.in_(revision_ids))
+            .order_by(HfElementRevisionMedia.element_revision_id, HfElementRevisionMedia.ordinal)
+        )).all()
 
     @staticmethod
     async def revision_media(db, revision_id):

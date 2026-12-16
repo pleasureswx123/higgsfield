@@ -9,13 +9,17 @@ export function useElementPreviewDownload(allowed: () => boolean) {
   const resolving = ref(false)
   let controller: AbortController | undefined
   function stop() { controller?.abort(); downloader.stop() }
-  async function download(version: string) {
+  async function download(version: string, elementRevisionId?: string, name = '元素') {
     if (!allowed() || resolving.value || downloader.pending.value) return
     const current = new AbortController()
     controller = current
     resolving.value = true
     downloader.message.value = ''
     try {
+      if (elementRevisionId) {
+        await downloader.downloadOne({ id: version, currentVersionId: version, name, elementRevisionId })
+        return
+      }
       const result = await readAssetVersion(version, current.signal)
       if (!current.signal.aborted && allowed()) await downloader.downloadOne(result.data)
     } catch (cause) {

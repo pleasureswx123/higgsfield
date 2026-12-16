@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import { studioMessage } from '@/utils/studioMessage'
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ElMessage } from 'element-plus'
 import { IconEye, IconEyeOff } from '@tabler/icons-vue'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -46,7 +46,7 @@ function goBack() {
 }
 async function changePassword() {
   if (await center.savePassword()) {
-    ElMessage.success('密码已修改，请重新登录')
+    studioMessage.success('密码已修改，请重新登录')
     await auth.signOut().catch(() => {})
     await router.replace('/login')
   }

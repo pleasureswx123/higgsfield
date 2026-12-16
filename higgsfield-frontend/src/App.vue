@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ElConfigProvider } from 'element-plus'
+import { ConfigProvider } from 'reka-ui'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { useThemeStore } from '@/stores/theme'
 import { ref } from 'vue'
@@ -8,6 +9,8 @@ import { useAuthStore } from '@/stores/auth'
 import StudioHint from '@/components/StudioHint.vue'
 import Button from '@/components/ui/Button.vue'
 useThemeStore()
+// 浏览器已保留滚动条占位时，弹层只锁定滚动，避免再次补齐右侧宽度。
+const compensateScrollbar = !CSS.supports('scrollbar-gutter', 'stable')
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const retrying = ref(false)
 async function retry() {
@@ -20,10 +23,16 @@ async function retry() {
 }
 </script>
 <template>
-  <ElConfigProvider :locale="zhCn" :z-index="2000"><main v-if="auth.token && !auth.isAuthenticated && (auth.restoreError || retrying)" class="session-recovery">
-    <p role="status">{{ retrying ? '正在恢复登录…' : auth.restoreError }}</p>
-    <Button :disabled="retrying" @click="retry">重新连接</Button>
-  </main><RouterView v-else /><StudioHint /></ElConfigProvider>
+  <ConfigProvider :scroll-body="compensateScrollbar">
+    <ElConfigProvider :locale="zhCn" :z-index="2000">
+      <main v-if="auth.token && !auth.isAuthenticated && (auth.restoreError || retrying)" class="session-recovery">
+        <p role="status">{{ retrying ? '正在恢复登录…' : auth.restoreError }}</p>
+        <Button :disabled="retrying" @click="retry">重新连接</Button>
+      </main>
+      <RouterView v-else />
+      <StudioHint />
+    </ElConfigProvider>
+  </ConfigProvider>
 </template>
 
 <style scoped>

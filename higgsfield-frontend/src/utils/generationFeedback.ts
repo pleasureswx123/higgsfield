@@ -48,7 +48,7 @@ export function generationFeedback(row: GenerationSummary, now = Date.now()) {
 }
 
 /** 任务受理即结束提交；后台排队和生成由状态卡展示，不锁住创作入口。 */
-export function generationSubmissionFeedback(row: GenerationSummary) {
+export function generationSubmissionFeedback() {
   return { busy: false, label: '生成', spinning: false }
 }
 

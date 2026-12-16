@@ -1,10 +1,11 @@
+import { elementAlias, usesGeneratedAlias } from '@/utils/elementAlias'
 import { ref } from 'vue'
-import { readElement, saveElement, type ElementCategory, type ElementRecord } from '@/api/elements'
+import { readElement, saveElement, suggestElementAlias, type ElementCategory, type ElementRecord } from '@/api/elements'
 
 export function useElementCellEdit() {
   const saving = ref(false)
   const error = ref('')
-  async function saveFields(row: ElementRecord, patch: Partial<Pick<ElementRecord, 'category' | 'alias' | 'description' | 'label' | 'performerId' | 'workStatus'>>) {
+  async function saveFields(row: ElementRecord, patch: Partial<Pick<ElementRecord, 'name' | 'category' | 'alias' | 'description' | 'label' | 'performerId' | 'workStatus'>>) {
     if (saving.value) return false
     saving.value = true
     error.value = ''
@@ -15,8 +16,19 @@ export function useElementCellEdit() {
       if (patch.workStatus !== undefined && !data.element.allowedActions?.includes('content:review')) throw new Error('你没有修改状态的权限')
       if (data.element.revision !== row.revision) throw new Error('元素已被更新，请刷新列表后重试')
       const { element, currentRevision } = data
+      const before = { ...element, label: currentRevision.label }
+      let alias = patch.alias ?? element.alias
+      if (patch.alias === undefined && usesGeneratedAlias(before)) {
+        const next = elementAlias({ ...before, ...patch })
+        if (next !== elementAlias(before)) {
+          alias = next
+          try {
+            alias = await suggestElementAlias(row.projectId, next, new AbortController().signal)
+          } catch { /* 仅有编辑权限时由保存事务检查冲突。 */ }
+        }
+      }
       const result = await saveElement(row.id, element.revision, {
-        name: element.name, alias: patch.alias ?? element.alias, category: patch.category ?? element.category,
+        name: patch.name ?? element.name, alias, category: patch.category ?? element.category,
         workStatus: patch.workStatus ?? element.workStatus, performerId: patch.performerId !== undefined ? patch.performerId : element.performerId,
         description: patch.description ?? currentRevision.description, label: patch.label ?? currentRevision.label,
         media: currentRevision.media, propertyValues: currentRevision.propertyValues,

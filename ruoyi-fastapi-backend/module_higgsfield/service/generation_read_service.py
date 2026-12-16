@@ -83,6 +83,12 @@ class GenerationReadService:
         creator = await WorkspaceDao.user(db, job.actor_id)
         stage = (job.input_snapshot or {}).get('videoStage')
         reference = await SampleVideoService.saved_reference(db, job) if stage == 'sample' and visible else None
+        diagnostic = await GenerationDiagnosticService.read(db, job)
+        show_urls = include_media_urls and visible and 'asset:download' in allowed
+        source_urls = GenerationTraceService.output_urls(output_rows) if show_urls else {}
+        for output in outputs:
+            if output.get('downloadRequests') and output['ordinal'] in source_urls:
+                output['sourceUrl'] = source_urls[output['ordinal']]
         return {
             'videoStage': stage,
             'sampleFinals': await GenerationReadDao.sample_finals(db, job, user.user.user_id)
@@ -95,8 +101,11 @@ class GenerationReadService:
             'projectId': str(job.project_id),
             'promptExcerpt': cls.prompt_excerpt(job),
             'sourceJobId': await cls.source_job(db, user, job),
-            'diagnostic': await GenerationDiagnosticService.read(db, job),
-            'execution': await GenerationTraceService.read(db, job, include_body=visible, include_media_urls=include_media_urls),
+            'diagnostic': diagnostic,
+            'execution': await GenerationTraceService.read(
+                db, job, include_body=visible, include_media_urls=show_urls, source_urls=source_urls,
+                registration_rejected=(diagnostic or {}).get('code') == 'ASSET_REGISTRATION_REJECTED',
+            ),
             'executionStage': await GenerationTraceDao.latest_stage(db, job.job_id),
             'queueReason': (await ProductionCapacityDao.waiting_reasons(db, [job])).get(job.job_id),
             **cls.request_context(job, await GenerationReadDao.latest_execution_call(db, job.job_id)),

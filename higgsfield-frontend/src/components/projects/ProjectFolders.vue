@@ -5,6 +5,7 @@ import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { computed, ref, watch } from 'vue'
 import { useFolderPresentation } from '@/composables/useFolderPresentation'
 import ProjectTrash from './ProjectTrash.vue'
+import { studioMessage } from '@/utils/studioMessage'
 import FolderDestinationTree from './FolderDestinationTree.vue'
 import ProjectAssets from './ProjectAssets.vue'
 import '@/styles/folders.css'
@@ -36,12 +37,13 @@ const props = defineProps<{
   canGenerate?: boolean
   useAsset?: UsePreviewAsset
 }>()
-const emit = defineEmits<{ create: []; selectionChange: [count: number]; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
+const emit = defineEmits<{ useElements: [items: import('@/api/elements').ElementRecord[], completed: () => void]; create: []; selectionChange: [count: number]; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
 const destinationTreeBusy = ref(false)
 // 暂时隐藏侧栏文件夹搜索入口，需要时可重新开启。
 const folderSearchEnabled = false
 const assetRefreshKey = ref(0)
 const assetPanel = ref<InstanceType<typeof ProjectAssets>>()
+const gallerySize = ref(3)
 const {
   active,
   assetCounts,
@@ -92,6 +94,7 @@ const {
   createInDestination,
   transfer,
 } = useFolders(props.projectId, () => props.visible !== false)
+watch(error, value => { if (value && !trash.value && props.visible !== false) studioMessage.error(value) })
 const personal = useFolderPresentation(expanded, loadTree)
 const orderedRoots = computed(() => personal.arrange(roots.value))
 const orderedChildren = computed(() => Object.fromEntries(Object.entries(children).map(([id, values]) => [id, personal.arrange(values)])))
@@ -227,8 +230,7 @@ const rules: FormRules = {
         </ElSelect>
       </div>
       </details>
-      <ProjectTrash v-if="trash" :project-id="projectId" :actions="projectActions || []" :visible="active && visible !== false && navigationActive !== false" :refresh-related="refreshAll" />
-      <p v-if="error && !trash" class="project-error" role="alert">{{ error }}</p>
+      <ProjectTrash v-if="trash" v-model:card-size="gallerySize" :project-id="projectId" :actions="projectActions || []" :visible="active && visible !== false && navigationActive !== false" :refresh-related="refreshAll" />
       <span v-if="loading && !trash" class="folder-loading-status" role="status">正在加载目录…</span>
       <template v-if="!trash && !sidebar">
         <div v-for="folder in rows" :key="folder.id" class="folder-list-row">
@@ -260,7 +262,8 @@ const rules: FormRules = {
         layout="prev, pager, next"
         @current-change="changePage"
       />
-      <ProjectAssets ref="assetPanel" @empty-change="emit('emptyChange', $event)"
+      <ProjectAssets ref="assetPanel" @use-elements="(items, done) => emit('useElements', items, done)" @empty-change="emit('emptyChange', $event)"
+        v-model:card-size="gallerySize"
         :compact="sidebar"
         :project-actions="projectActions"
         v-show="!trash"

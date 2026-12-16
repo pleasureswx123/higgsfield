@@ -299,6 +299,14 @@
 .destination-create-link:hover { color:var(--el-text-color-primary); background:var(--el-fill-color-light); }
 
 /* 长目录树在内部滚动，短窗口下仍保留确认和取消入口。 */
+.folder-destination-dialog .el-dialog__footer .ui-button { background:var(--studio-highlight); color:var(--foreground); border:0; }
+.folder-destination-dialog .el-dialog__footer .ui-button:last-child { min-width:86px; background:var(--foreground); color:var(--surface); }
+.folder-destination-dialog .el-dialog__footer .ui-button:enabled:hover { opacity:.84; }
+/* 关闭时目录树同步清理，避免清空后的弹窗在退场中重新居中。 */
+@media (prefers-reduced-motion:no-preference) {
+  .asset-transfer-enter-active { transition:opacity .12s ease; }
+  .asset-transfer-enter-from { opacity:0; }
+}
 .folder-destination-dialog { display:flex; flex-direction:column; max-height:90dvh; }
 .folder-destination-dialog > .el-dialog__header,
 .folder-destination-dialog > .el-dialog__footer { flex-shrink:0; }

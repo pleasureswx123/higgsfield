@@ -9,6 +9,13 @@ from module_higgsfield.service.storage_service import StoragePolicy
 from module_higgsfield.service.project_upload_storage_service import ProjectUploadStorageService
 
 class UploadMimeTests(unittest.TestCase):
+    def test_video_limit_is_independent(self):
+        policy = StoragePolicy('', 'local-test', '', 67108864, 40000000)
+        for mime in ('video/mp4', 'video/quicktime', 'video/webm'):
+            self.assertEqual(policy.upload_limit(mime), 500_000_000)
+        for mime in ('image/png', 'audio/wav', 'text/csv'):
+            self.assertEqual(policy.upload_limit(mime), policy.max_bytes)
+
     def test_supported_images_use_actual_format(self):
         for fmt, mime in [('PNG', 'image/png'), ('JPEG', 'image/jpeg'), ('WEBP', 'image/webp'), ('HEIF', 'image/heic')]:
             with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as root:

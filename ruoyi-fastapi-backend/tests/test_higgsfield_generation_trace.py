@@ -1,8 +1,35 @@
 """执行过程只展示已有证据，并保持请求响应脱敏。"""
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
+from module_higgsfield.dao.generation_trace_dao import GenerationTraceDao
 from module_higgsfield.service.generation_trace_service import GenerationTraceService
 from module_higgsfield.service.videoplus_response_service import VideoPlusResponseService
+
+
+class ReferenceRejectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_current_failed_video_before_submit(self):
+        job = SimpleNamespace(kind='video', orchestration_state='6', upstream_state='0', upstream_task_id=None)
+        response = {'Id': 'asset-1', 'Status': 'Failed', 'AssetType': 'Video',
+                    'Error': {'Message': {'Code': 'InputVideoSensitiveContentDetected.PolicyViolation',
+                                          'Message': 'private detail'}}}
+        row = {'request': {'body': {'Id': 'asset-1'}}, 'response': response, 'httpStatus': 200, 'finishedAt': 'end'}
+        call = SimpleNamespace(operation='asset_get', http_status=200, response_metadata={'assetStatus': 'Failed'},
+                               request_metadata={'assetVersionId': '144', 'exchanges': {'a': row}})
+        refs = [{'assetVersionId': version, 'mediaType': 'video'} for version in ('194', '144')]
+        with patch.object(GenerationTraceDao, 'reference_name', return_value='test.mp4') as name:
+            await GenerationTraceService.mark_rejection(None, job, [call, SimpleNamespace(operation='video_submit')], refs)
+            job.upstream_state = '6'
+            await GenerationTraceService.mark_rejection(None, job, [call], refs)
+            job.upstream_state = '0'
+            response['Id'] = 'asset-other'
+            await GenerationTraceService.mark_rejection(None, job, [call], refs)
+            name.assert_not_awaited()
+            response['Id'] = 'asset-1'
+            await GenerationTraceService.mark_rejection(None, job, [call], refs)
+            name.assert_awaited_once_with(None, 144)
+        self.assertNotIn('rejection', refs[0])
+        self.assertEqual(refs[1]['rejection'], {'name': 'test.mp4', 'copyright': True, 'reason': '输入视频可能涉及版权限制。'})
 
 
 class GenerationTraceTests(unittest.TestCase):
@@ -18,6 +45,20 @@ class GenerationTraceTests(unittest.TestCase):
         self.assertEqual(row['request']['GroupId'], '2128716887477284866')
         self.assertIn('"GroupId": 2128716887477284866', row['curl'])
         self.assertNotIn('secret', str(row))
+        link = 'https://media.example/video?signature=example'
+        urls = {'a': {0: link}}
+        resolved = GenerationTraceService.call(call, replay_urls=urls)['exchanges'][0]
+        self.assertEqual(resolved['request']['URL'], link)
+        self.assertNotIn('secret', str(resolved))
+        self.assertNotIn(link, str(call.request_metadata))
+        self.assertNotIn(link, str(GenerationTraceService.call(call, include_body=False, replay_urls=urls)))
+        hidden = '[媒体或外部地址已脱敏]'
+        response = {'data': {'url': hidden}, 'other': hidden}
+        GenerationTraceService.restore_response('upload', {}, response, link, {})
+        self.assertEqual(response, {'data': {'url': link}, 'other': hidden})
+        video = {'content': {'video_url': hidden}}
+        GenerationTraceService.restore_response('video_poll', {}, video, None, {0: link})
+        self.assertEqual(video['content']['video_url'], link)
         request['headers']['Content-Type'] = 'multipart/form-data'
         call.operation = 'upload'
         call.request_metadata.update(mimeType='video/mp4', fileId='19')

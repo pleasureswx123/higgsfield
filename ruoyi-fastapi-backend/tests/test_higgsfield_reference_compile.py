@@ -113,8 +113,10 @@ class ReferenceResolveTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             await db.execute(text("UPDATE hf_asset SET del_flag='2'"))
             await db.commit()
+        # 活跃元素的固定版本仍可用，直接引用已删除的素材则必须拒绝。
+        self.assertEqual((await self.resolve())['media'], compiled['media'])
         with self.assertRaises(ServiceWarning):
-            await self.resolve()
+            await self.resolve(payload([ref(version=self.asset['currentVersionId'])]))
 
     async def test_fictional_person_uses_fixed_revision_for_registration(self):
         value = self.input()

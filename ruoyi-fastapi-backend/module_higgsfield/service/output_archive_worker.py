@@ -8,7 +8,7 @@ from exceptions.exception import ServiceWarning
 from module_higgsfield.dao.generated_output_dao import GeneratedOutputDao
 from module_higgsfield.dao.job_lease_dao import JobLeaseDao
 from module_higgsfield.service.job_lease_service import JobLeaseService
-from module_higgsfield.service.output_archive_service import OutputArchiveService
+from module_higgsfield.service.output_archive_service import ArchiveMetadataError, OutputArchiveService
 from module_higgsfield.service.output_download_service import OutputDownloadService
 
 
@@ -23,7 +23,7 @@ class OutputArchiveWorker:
         self.downloader, self.crypto = downloader, crypto
         self.batch_size, self.lease_seconds = batch_size, lease_seconds
 
-    async def change(self, identity, revision, action):
+    async def change(self, identity, revision, action, failure_code=None):
         async with self.sessions() as db:
             return await OutputArchiveService.mutate(
                 db,
@@ -32,6 +32,7 @@ class OutputArchiveWorker:
                 action=action,
                 worker=self.worker,
                 delay_seconds=self.lease_seconds,
+                failure_code=failure_code,
             )
 
     async def heartbeat(self, identity, revision):
@@ -55,7 +56,13 @@ class OutputArchiveWorker:
             async with self.sessions() as db:
                 await OutputArchiveService.progress(db, identity, revision=revision, worker=self.worker, facts=facts)
         options = {'progress': progress} if isinstance(self.downloader, OutputDownloadService) else {}
-        facts = await self.downloader.download(url, kind=kind, **options)
+        try:
+            facts = await self.downloader.download(url, kind=kind, **options)
+        except ServiceWarning as exc:
+            # 媒体损坏或格式不受支持时暂停；工具不可用、网络中断等仍走限次重试。
+            if isinstance(exc.data, dict) and exc.data.get('errorCode') == 'MEDIA_INVALID':
+                raise ArchiveMetadataError('invalid_metadata') from None
+            raise
         async with self.sessions() as db:
             return await OutputArchiveService.register_download(
                 db,
@@ -92,7 +99,7 @@ class OutputArchiveWorker:
             await asyncio.gather(work, heartbeat, return_exceptions=True)
             # 不输出源地址或原始异常；失败登记仍受旧版本栅栏约束。
             with suppress(Exception):
-                await self.change(identity, revision, 'fail')
+                await self.change(identity, revision, 'fail', error.code if isinstance(error, ArchiveMetadataError) else None)
             return {'outputId': str(identity), 'status': 'failed'}
         finally:
             for task in (work, heartbeat):

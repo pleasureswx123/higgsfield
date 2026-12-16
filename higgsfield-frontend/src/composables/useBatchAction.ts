@@ -12,6 +12,7 @@ export function useBatchAction<T extends BatchItem>(rows: () => T[], allowed: ()
   const allSelected = computed(() => eligible.value.length > 0 && eligible.value.every(item => selected.value.includes(item.id)))
   const intents = new Map<string, { item: T; key: string }>()
   const uncertainCount = ref(0)
+  const hasFailures = ref(false)
   let epoch = 0, interaction = 0, active = true
   function toggle(id: string, checked: boolean) {
     if (!active || pending.value || !allowed()) return
@@ -59,9 +60,10 @@ export function useBatchAction<T extends BatchItem>(rows: () => T[], allowed: ()
       }
       if (ticket !== epoch) return
       const remaining = items.length - success - failures.length
+      hasFailures.value = !!(remaining || failures.length)
       message.value = `已${verb} ${success} 个${label}。${remaining ? `页面停用或权限变化，剩余 ${remaining} 项未执行。` : ''}${failures.length ? `失败 ${failures.length} 项：${failures.join('；')}` : ''}`
       try { if (active && allowed()) await refresh() }
-      catch { if (ticket === epoch) message.value += '列表刷新失败，请手动刷新。' }
+      catch { if (ticket === epoch) { hasFailures.value = true; message.value += '列表刷新失败，请手动刷新。' } }
       if (ticket === epoch) selected.value = selected.value.filter(id => rows().some(item => item.id === id && (selection || eligibleItem(item))))
     } finally { if (ticket === epoch) { pending.value = false; uncertainCount.value = intents.size } }
   }
@@ -76,6 +78,6 @@ export function useBatchAction<T extends BatchItem>(rows: () => T[], allowed: ()
   onBeforeRouteLeave(() => !pending.value)
   onBeforeRouteUpdate((to, from) => to.fullPath === from.fullPath || !pending.value)
   onBeforeUnmount(clear)
-  return { selected, pending, message, allSelected, toggle, selectAll, execute, uncertainCount, retryUncertain }
+  return { selected, pending, message, hasFailures, allSelected, toggle, selectAll, execute, uncertainCount, retryUncertain }
 }
 

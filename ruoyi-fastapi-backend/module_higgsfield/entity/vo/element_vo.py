@@ -95,6 +95,13 @@ class ElementPatch(WorkspaceInput):
         return self
 
 
+class ElementAssignment(WorkspaceInput):
+    revision: BigId
+    source_project_id: BigId
+    asset_version_id: BigId
+    asset_revision: BigId
+
+
 class ElementMove(WorkspaceInput):
     revision: BigId
     folder_id: BigId | None
@@ -105,6 +112,9 @@ class ElementRevisionAction(WorkspaceInput):
 
 
 class ElementCopy(WorkspaceInput):
+    target_folder_id: BigId | None = None
+    move_revision: BigId | None = None
+    auto_alias: StrictBool = False
     target_project_id: BigId
     source_revision_id: BigId
     name: str | None = Field(default=None, min_length=1, max_length=200)
@@ -124,6 +134,19 @@ class ElementLabel(WorkspaceInput):
 
 
 class ElementQuery(WorkspaceInput):
+    assignment_targets: bool = False
+    empty_only: bool = False
+    assignment_version_id: BigId | None = None
+    assignment_source_id: BigId | None = None
+    pinned: str = Field(default='', max_length=1000, pattern=r'^(?:[1-9][0-9]{0,18}(?:,[1-9][0-9]{0,18}){0,49})?$')
+
+    @field_validator('pinned')
+    @classmethod
+    def validate_pins(cls, value):
+        if value and any(int(item) > 9223372036854775807 for item in value.split(',')):
+            raise ValueError('固定元素编号无效')
+        return value
+
     project_id: BigId | None = None
     scope: Literal['project', 'mine'] = 'project'
     mine_filter: Literal['all', 'created', 'favorites'] = 'all'

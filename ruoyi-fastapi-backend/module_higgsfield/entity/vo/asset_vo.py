@@ -74,6 +74,9 @@ class AssetPatch(AssetAction):
         return UploadCreate.safe_name(value)
 
 
+LibraryFileType = Literal['image', 'video', 'audio', 'pdf', 'txt', 'md', 'html', 'docx', 'pptx']
+
+
 class LibraryQuery(WorkspaceInput):
     creator_id: BigId | None = None
     from_time: AwareDatetime | None = Field(default=None, alias='from')
@@ -84,7 +87,7 @@ class LibraryQuery(WorkspaceInput):
     include_descendants: bool = False
     q: str = Field(default='', max_length=200)
     kind: Literal['asset'] = 'asset'
-    file_type: Literal['image', 'video', 'pdf', 'txt', 'md', 'html', 'docx', 'pptx'] | None = None
+    file_type: LibraryFileType | None = None
     activity: Literal['uploaded', 'generated', 'liked', 'downloaded'] | None = None
 
     @model_validator(mode='after')
@@ -95,6 +98,8 @@ class LibraryQuery(WorkspaceInput):
 
 
 class LibraryMove(WorkspaceInput):
+    target_project_id: BigId | None = None
+    asset_revision: BigId | None = None
     entry_id: BigId
     revision: BigId
     folder_id: BigId | None

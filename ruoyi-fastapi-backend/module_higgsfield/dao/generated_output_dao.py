@@ -1,5 +1,6 @@
 """批量归档统计从输出事实读取，逻辑删除不影响历史任务完整性。"""
 
+from module_higgsfield.entity.vo.asset_formats import ARCHIVE_VIDEO_TYPES
 from sqlalchemy import select, func, or_, and_
 from module_higgsfield.entity.do.generated_output_do import HfGeneratedOutput
 from module_higgsfield.entity.do.job_do import HfCreationJob
@@ -21,7 +22,7 @@ class GeneratedOutputDao:
                 HfGeneratedOutput.archive_state == '2', HfStoredFile.state == '1',
                 or_(
                     and_(HfGeneratedOutput.kind == 'image', HfStoredFile.mime_type.in_(('image/png', 'image/jpeg', 'image/webp', 'image/gif'))),
-                    and_(HfGeneratedOutput.kind == 'video', HfStoredFile.mime_type.in_(('video/mp4', 'video/webm', 'video/quicktime'))),
+                    and_(HfGeneratedOutput.kind == 'video', HfStoredFile.mime_type.in_(ARCHIVE_VIDEO_TYPES)),
                 ),
             )
             .distinct(HfGeneratedOutput.job_id)

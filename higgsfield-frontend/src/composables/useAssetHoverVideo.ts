@@ -9,8 +9,8 @@ export function useAssetHoverVideo(version: () => string, enabled: () => boolean
   const progress = ref<number | null>(null)
   let pending = false
   let lastX = 0
-  let entering = true
-  let lastMoveTime = 0
+  let enteredAt = 0
+  let lastY = 0
   let resumeTimer: ReturnType<typeof setTimeout> | undefined
   function resume() {
     const video = player.value
@@ -36,21 +36,25 @@ export function useAssetHoverVideo(version: () => string, enabled: () => boolean
   }
   function move(event: PointerEvent) {
     if (event.pointerType === 'touch' || progress.value === null) return
-    // 第一次移入的连续移动只更新指针基准，停稳后再次移动才定位视频。
-    if (entering) {
-      const settled = event.timeStamp - lastMoveTime >= 450
-      lastMoveTime = event.timeStamp
-      if (!settled || !player.value || player.value.readyState < 2) {
-        lastX = event.clientX
-        return
-      }
-      entering = false
+    // 防误触只从移入时算一次，连续移动不会推迟进度定位。
+    if (event.timeStamp - enteredAt < 240 || !player.value || (player.value.readyState < 2 && !player.value.seeking)) {
+      lastX = event.clientX
+      lastY = event.clientY
+      return
     }
-    if (Math.abs(event.clientX - lastX) < 3) return
+    const dx = Math.abs(event.clientX - lastX)
+    const dy = Math.abs(event.clientY - lastY)
+    if (resumeTimer === undefined && dy > dx && dy >= 8) {
+      lastX = event.clientX
+      lastY = event.clientY
+      return
+    }
+    if (dx < (resumeTimer === undefined ? 8 : 1)) return
     const { left, width } = (event.currentTarget as HTMLElement).getBoundingClientRect()
     if (!width) return
     const ratio = Math.min(1, Math.max(0, (event.clientX - left) / width))
     lastX = event.clientX
+    lastY = event.clientY
     player.value?.pause()
     clearTimeout(resumeTimer)
     resumeTimer = setTimeout(() => {
@@ -76,8 +80,8 @@ export function useAssetHoverVideo(version: () => string, enabled: () => boolean
   }
   function start(event: PointerEvent) {
     if (event.pointerType === 'touch' || !enabled() || !auth.token || progress.value !== null) return
-    entering = true
-    lastMoveTime = event.timeStamp
+    enteredAt = event.timeStamp
+    lastY = event.clientY
     lastX = event.clientX
     progress.value = 0
     timer = setTimeout(async () => {
@@ -86,7 +90,9 @@ export function useAssetHoverVideo(version: () => string, enabled: () => boolean
       try {
         const blob = await readMedia(version(), false, current.signal, () => {})
         if (!current.signal.aborted) url.value = URL.createObjectURL(blob)
-      } catch { /* 预播不可用时保留封面，完整预览仍可点击打开。 */ }
+      } catch {
+        if (!current.signal.aborted) stop()
+      }
     }, 180)
   }
   watch(() => [version(), enabled(), auth.token, JSON.stringify(auth.user?.permissions)], stop)

@@ -6,7 +6,7 @@ from pydantic import SecretStr
 
 from module_higgsfield.entity.vo.model_capability_vo import ModelCapabilities
 from module_higgsfield.service.video_reference_adaptation import video_lengths
-from module_higgsfield.service.video_reference_padding import SEEDANCE_25, check_audio_inputs, check_h3_inputs, check_image_roles, check_video_inputs
+from module_higgsfield.service.video_reference_padding import SEEDANCE_25, seedance_frame_input, check_audio_inputs, check_h3_inputs, check_image_roles, check_video_inputs
 from module_higgsfield.service.model_capability_service import ModelCapabilityService
 from utils.output_source_util import validate_output_source
 
@@ -77,7 +77,9 @@ class VideoPlusRequestService:
             raise ValueError('不支持的固定输入编译版本')
         ModelCapabilityService.references(capabilities, compiled)
         urls = media_urls or {}
-        media = compiled['media']
+        media, guidance = seedance_frame_input(
+            gateway_alias, compiled['media'], capabilities.reference_rules, task_type
+        )
         if any(item['mediaType'] == 'audio' for item in media) and (not native or (gateway_alias not in SEEDANCE_25 and gateway_alias != 'mm-h3')):
             raise ValueError('此线路未开放参考音频')
         check_audio_inputs(media, task_type)
@@ -133,6 +135,8 @@ class VideoPlusRequestService:
                     raise ValueError('不支持的提示词节点')
             paragraphs.append(''.join(segments))
         prompt = '\n'.join(paragraphs)
+        if guidance:
+            prompt = guidance + ('\n' + prompt if prompt.strip() else '')
         if task_type == 'edit':
             prompt = '编辑视频 1。' + prompt
         elif task_type == 'extend':

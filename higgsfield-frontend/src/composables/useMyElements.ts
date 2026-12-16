@@ -7,6 +7,7 @@ import {
 } from '@/api/elements'
 import { useAuthStore } from '@/stores/auth'
 
+import { canRetainList } from '@/utils/listFeedback'
 export function useMyElements() {
   const auth = useAuthStore()
   let active = true,
@@ -40,6 +41,7 @@ export function useMyElements() {
     filter()
   }
   let controller: AbortController | undefined
+  let loadedQuery = ''
   async function refresh() {
     if (!active || !auth.token) return
     controller?.abort()
@@ -48,7 +50,7 @@ export function useMyElements() {
     controller = current
     loading.value = true
     error.value = ''
-    rows.value = []
+    const query = JSON.stringify([mineFilter.value, page.value, search.value, category.value, workStatus.value, statusGroup.value])
     try {
       const result = await listElements(
         undefined,
@@ -79,10 +81,11 @@ export function useMyElements() {
           }
         }
         rows.value = result.rows
+        loadedQuery = query
       }
     } catch (cause) {
       if (!current.signal.aborted) {
-        total.value = 0
+        if (query !== loadedQuery || !canRetainList(cause)) { rows.value = []; total.value = 0 }
         error.value = cause instanceof Error ? cause.message : '元素加载失败'
       }
     } finally {

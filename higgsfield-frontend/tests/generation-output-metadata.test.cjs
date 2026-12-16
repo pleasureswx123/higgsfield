@@ -15,9 +15,24 @@ const code = ts.transpileModule(compiled, { compilerOptions: { module: ts.Module
 const exported = {}
 runInNewContext(code, { exports: exported, require: name => {
   if (name === 'vue') return vue
+  if (name === '@/utils/archiveProgress') {
+    const source = readFileSync(path.join(__dirname, '../src/utils/archiveProgress.ts'), 'utf8')
+    const utils = {}
+    runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: utils })
+    return utils
+  }
   throw new Error(`不支持的运行时依赖：${name}`)
 } })
 const render = output => renderToString(vue.createSSRApp(exported.default, { output }))
+
+test('归档校验失败显示具体原因，不误报 NAS 异常', async () => {
+  for (const [archiveFailure, reason] of [['unsupported_format', '文件格式暂不支持归档'], ['invalid_metadata', '文件信息未通过校验']]) {
+    const html = await render({ kind: 'video', archiveState: 'archive_failed', archivePaused: true, archiveFailure })
+    assert.ok(html.includes(reason))
+    assert.match(html, /文件已下载.*自动重试已暂停.*无需重新生成/)
+    assert.doesNotMatch(html, /检查存储/)
+  }
+})
 
 test('作品工作状态与真实输出规格独立显示，精确时长及修订提示词安全渲染', async () => {
   const html = await render({ kind: 'video', workStatus: 'review', actualMetadata: {

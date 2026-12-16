@@ -4,9 +4,10 @@ import ElementDescriptionCell from './ElementDescriptionCell.vue'
 import ElementAliasCell from './ElementAliasCell.vue'
 import ElementCategoryCell from './ElementCategoryCell.vue'
 import ElementMediaThumbnail from './ElementMediaThumbnail.vue'
-import { computed } from 'vue'
-import { IconPhoto, IconDotsVertical, IconEye, IconPencil, IconTrash } from '@tabler/icons-vue'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { elementMenuKey } from '@/composables/useElementCommands'
+import { computed, inject } from 'vue'
+import { IconPin, IconPhoto, IconDotsVertical, IconEye, IconPencil, IconTrash } from '@tabler/icons-vue'
+import { DropdownMenuSeparator, DropdownMenuLabel, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { ElCheckbox } from 'element-plus'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -21,7 +22,31 @@ const props = defineProps<{
   selected?: string[]
   selectionDisabled?: boolean
 }>()
-const emit = defineEmits<{ view: [element: ElementRecord]; remove: [element: ElementRecord]; open: [element: ElementRecord]; select: [id: string, checked: boolean]; preview: [versionId: string]; saved: [row: ElementRecord] }>()
+const emit = defineEmits<{ view: [element: ElementRecord]; remove: [element: ElementRecord]; open: [element: ElementRecord]; select: [id: string, checked: boolean]; preview: [versionId: string, element: ElementRecord]; saved: [row: ElementRecord] }>()
+const names = computed(() => props.rows.map(row => row.name))
+const menu = inject(elementMenuKey, null)
+function setMenu(id: string, open: boolean, event?: MouseEvent) {
+  if (!menu || (!open && menu.active.value !== id)) return
+  if (open && props.selectionDisabled) return
+  if (open && menu.selection.selected.value.length && !menu.selection.selected.value.includes(id))
+    menu.selection.selectAll(false)
+  const x = event?.clientX, y = event?.clientY
+  menu.anchor.value = x || y ? { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) } : undefined
+  menu.active.value = open ? id : ''
+}
+function context(event: MouseEvent, id: string) {
+  if (!menu || (event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]'))) return
+  event.preventDefault()
+  setMenu(id, true, event)
+}
+function selectRange(event: MouseEvent, id: string) {
+  if (!menu || !(event.shiftKey || event.ctrlKey || event.metaKey) || event.button !== 0 || props.selectionDisabled) return
+  if (event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]')) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.shiftKey) menu.range(id)
+  else menu.selection.toggle(id, !menu.selection.selected.value.includes(id))
+}
 const categoryNames = { character: '角色', scene: '场景', prop: '道具', other: '其他' }
 const statusNames = {
   none: '未开始',
@@ -61,30 +86,40 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
         </colgroup>
         <TableHeader>
           <TableRow>
-            <TableHead scope="col">#</TableHead>
+            <TableHead scope="col">
+              <Checkbox v-if="menu" aria-label="选择当前页元素" :disabled="selectionDisabled || !rows.length"
+                :model-value="menu.selection.allSelected.value || (selected?.length ? 'indeterminate' : false)"
+                @update:model-value="menu.selection.selectAll($event === true)" />
+              <template v-else>#</template>
+            </TableHead>
             <TableHead scope="col">素材</TableHead>
             <TableHead v-for="column in textColumns" :key="column.key" scope="col">{{ column.title }}</TableHead>
             <TableHead scope="col"><span class="sr-only">操作</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="(row, index) in rows" :key="row.id" :data-state="selected?.includes(row.id) ? 'selected' : undefined">
-            <TableCell class="element-index-cell">
+          <TableRow v-for="(row, index) in rows" :key="row.id" @contextmenu.capture="context($event, row.id)"
+            @pointerdown.capture="menu && ($event.shiftKey || $event.ctrlKey || $event.metaKey) && $event.button === 0 && $event.stopPropagation()"
+            @click.capture="selectRange($event, row.id)" :class="{ 'element-menu-active': menu?.active.value === row.id }"
+            :data-state="selected?.includes(row.id) ? 'selected' : undefined">
+            <TableCell class="element-index-cell" @click="selectable && !selectionDisabled && !($event.target as Element).closest('button') && emit('select', row.id, !selected?.includes(row.id))">
+              <IconPin v-if="menu?.pinned(row.id)" class="element-pin" :size="13" aria-label="已固定" />
               <span class="element-row-index">{{ index + 1 }}</span>
               <Checkbox v-if="selectable" class="element-row-select" :model-value="selected?.includes(row.id) || false" :aria-label="`选择元素 ${row.name}`" :disabled="selectionDisabled" @update:model-value="emit('select', row.id, $event === true)" />
             </TableCell>
             <TableCell class="element-media-cell">
               <div class="element-table-media">
                 <template v-if="row.media?.length">
-                  <button v-for="media in row.media.slice(0, 3)" :key="media.assetVersionId" type="button" class="element-media-preview" :aria-label="`查看素材详情 ${row.name}`" data-studio-hint="查看素材详情" @click.stop="emit('preview', media.assetVersionId)">
-                    <ElementMediaThumbnail :version-id="media.assetVersionId" :kind="row.mediaType" :alt="row.name" />
+                  <button v-for="media in row.media.slice(0, 3)" :key="media.assetVersionId" type="button" class="element-media-preview" :aria-label="`查看元素详情 ${row.name}`" data-studio-hint="查看元素详情" @click.stop="showProject ? emit('open', row) : emit('preview', media.assetVersionId, row)">
+                    <ElementMediaThumbnail :element-revision-id="row.currentRevisionId" :version-id="media.assetVersionId" :kind="row.mediaType" :alt="row.name" />
                   </button>
                 </template>
                 <button v-else type="button" class="element-empty-media" :aria-label="`为 ${row.name} 添加素材`" @click="emit('open', row)"><span>＋</span>添加元素素材</button>
               </div>
             </TableCell>
-            <TableCell v-for="column in textColumns" :key="column.key" :class="{ 'cursor-pointer': column.key === 'name', 'element-category-cell': ['category', 'alias', 'description', 'label', 'performer', 'status'].includes(column.key) }" @click="column.key === 'name' && emit('open', row)">
-              <ElementCategoryCell :can-review="canReview" v-if="column.key === 'category' || column.key === 'performer' || column.key === 'status'" :field="column.key" :row="row" :can-edit="canEdit" :disabled="selectionDisabled" @saved="emit('saved', $event)" />
+            <TableCell v-for="column in textColumns" :key="column.key" :class="{ 'element-category-cell': (menu && column.key === 'name') || ['category', 'alias', 'description', 'label', 'performer', 'status'].includes(column.key) }">
+              <ElementAliasCell v-if="menu && column.key === 'name'" field="name" :names="names" :row="row" :can-edit="canEdit" :disabled="selectionDisabled" @saved="emit('saved', $event)" />
+              <ElementCategoryCell :can-review="canReview" v-else-if="column.key === 'category' || column.key === 'performer' || column.key === 'status'" :field="column.key" :row="row" :can-edit="canEdit" :disabled="selectionDisabled" @saved="emit('saved', $event)" />
               <ElementAliasCell v-else-if="column.key === 'alias' || column.key === 'label'" :field="column.key" :row="row" :can-edit="canEdit" :disabled="selectionDisabled" @saved="emit('saved', $event)" />
               <ElementDescriptionCell v-else-if="column.key === 'description'" :row="row" :can-edit="canEdit" :disabled="selectionDisabled" @saved="emit('saved', $event)" />
               <Tooltip v-else-if="column.value(row)">
@@ -96,14 +131,26 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
               </Tooltip>
             </TableCell>
             <TableCell class="element-more-cell">
-              <DropdownMenu :modal="false">
+              <DropdownMenu :modal="false" :open="menu ? menu.active.value === row.id : undefined"
+                @update:open="setMenu(row.id, $event)">
                 <DropdownMenuTrigger as-child>
                   <button type="button" class="element-more-button" :aria-label="`${row.name} 的更多操作`" :disabled="selectionDisabled"><IconDotsVertical :size="16" /></button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
+                <DropdownMenuContent :reference="menu?.anchor.value" :align="menu?.anchor.value ? 'start' : 'end'"
+                  :collision-padding="8" class="element-row-menu" @close-auto-focus="menu && $event.preventDefault()">
+                  <template v-if="menu">
+                    <DropdownMenuLabel v-if="menu.count(row) > 1">已选择 {{ menu.count(row) }} 个元素</DropdownMenuLabel>
+                    <template v-for="action in menu.items(row)" :key="action.label">
+                      <DropdownMenuSeparator v-if="action.divider" />
+                      <DropdownMenuItem :disabled="selectionDisabled || action.disabled" :class="{ 'text-destructive': action.danger }"
+                        @select="action.run"><component :is="action.icon" :size="16" />{{ action.label }}</DropdownMenuItem>
+                    </template>
+                  </template>
+                  <template v-else>
                   <DropdownMenuItem @select="emit('view', row)"><IconEye :size="16" aria-hidden="true" />查看元素</DropdownMenuItem>
                   <DropdownMenuItem v-if="row.allowedActions ? row.allowedActions.includes('element:edit') : canEdit" @select="emit('open', row)"><IconPencil :size="16" aria-hidden="true" />编辑元素</DropdownMenuItem>
                   <DropdownMenuItem v-if="canRemove && (!row.allowedActions || row.allowedActions.includes('element:remove'))" class="text-destructive" @select="emit('remove', row)"><IconTrash :size="16" aria-hidden="true" />删除元素</DropdownMenuItem>
+                  </template>
                 </DropdownMenuContent>
               </DropdownMenu>
             </TableCell>
@@ -122,8 +169,13 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
         </h3>
         <div v-for="element in column.rows" :key="element.id" class="element-select-card">
           <ElCheckbox v-if="selectable" :model-value="selected?.includes(element.id) || false" :aria-label="`选择元素 ${element.name}`" :disabled="selectionDisabled" @change="emit('select', element.id, Boolean($event))">选择</ElCheckbox>
+          <button v-if="!showProject && (element.allowedActions ? element.allowedActions.includes('element:edit') : canEdit)"
+            type="button" class="element-quick-edit" :disabled="selectionDisabled"
+            :aria-label="'编辑元素 ' + element.name" data-studio-hint="编辑元素" @click="emit('open', element)">
+            <IconPencil :size="16" />
+          </button>
           <button class="element-card"
-          @click="emit('open', element)"
+          @click="showProject ? emit('open', element) : emit('view', element)"
         >
           <strong>{{ element.name }}</strong
           ><small class="muted">@{{ element.alias }}</small
@@ -140,10 +192,15 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
   <div v-else class="element-grid">
     <div v-for="element in rows" :key="element.id" class="element-select-card">
           <ElCheckbox v-if="selectable" :model-value="selected?.includes(element.id) || false" :aria-label="`选择元素 ${element.name}`" :disabled="selectionDisabled" @change="emit('select', element.id, Boolean($event))">选择</ElCheckbox>
+          <button v-if="!showProject && (element.allowedActions ? element.allowedActions.includes('element:edit') : canEdit)"
+            type="button" class="element-quick-edit" :disabled="selectionDisabled"
+            :aria-label="'编辑元素 ' + element.name" data-studio-hint="编辑元素" @click="emit('open', element)">
+            <IconPencil :size="16" />
+          </button>
           <button class="element-card"
-      @click="emit('open', element)"
+      @click="showProject ? emit('open', element) : emit('view', element)"
     >
-      <div class="element-card-image"><ElementMediaThumbnail v-if="element.media?.length" :version-id="element.media[0]!.assetVersionId" :kind="element.mediaType" :alt="element.name" /><template v-else><IconPhoto :size="40" /><span>查看元素</span></template></div>
+      <div class="element-card-image"><ElementMediaThumbnail v-if="element.media?.length" :element-revision-id="element.currentRevisionId" :version-id="element.media[0]!.assetVersionId" :kind="element.mediaType" :alt="element.name" /><template v-else><IconPhoto :size="40" /><span>查看元素</span></template></div>
       <strong>{{ element.name }}</strong
       ><small class="muted">@{{ element.alias }}</small
       ><small v-if="showProject" class="muted">{{ element.projectName }}</small>
@@ -158,10 +215,22 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
 
 
 <style scoped>
+.element-index-cell:has(.element-row-select) { cursor:pointer; }
+.element-pin { position:absolute; top:34px; left:13px; color:var(--primary); }
+.element-category-cell:hover { background:var(--surface-hover); }
 .element-category-cell { position:relative; }
 .element-table td.element-more-cell { padding:6px 8px; }
 .element-more-button { display:grid; place-items:center; width:32px; height:28px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--muted-foreground); cursor:pointer; }
 .element-more-button:hover,.element-more-button[data-state=open] { background:var(--surface-hover); color:var(--foreground); }
-.element-select-card { min-width: 0; }
+.element-select-card { min-width: 0; position: relative; }
+.element-quick-edit { position:absolute; top:0; right:0; display:grid; place-items:center; width:30px; height:30px; background:var(--surface-raised); color:var(--foreground); border-radius:50%; cursor:pointer; }
+.element-quick-edit:hover { background:var(--surface-hover); }
+@media (hover:hover) {
+  .element-quick-edit { opacity:0; pointer-events:none; }
+  .element-select-card:is(:hover,:focus-within) .element-quick-edit { opacity:1; pointer-events:auto; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .element-quick-edit { transition:opacity .15s ease; }
+}
 .element-select-card > .element-card { width: 100%; }
 </style>

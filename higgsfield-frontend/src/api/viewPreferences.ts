@@ -1,3 +1,4 @@
+import type { AssetFileType } from '@/utils/assetFormats'
 import { request } from './client'
 import type { ProjectStatus } from './projects'
 import type { ElementCategory, WorkStatus } from './elements'
@@ -22,7 +23,7 @@ export interface LibraryViewSettings extends FolderViewSettings {
   layout: 'square' | 'masonry'
   cardSize: number
   splitByDate: boolean
-  fileType: 'image' | 'video' | 'pdf' | 'txt' | 'md' | 'html' | 'docx' | 'pptx' | null
+  fileType: AssetFileType | null
 }
 export interface ProjectViewSettings {
   sort: 'created_desc' | 'created_asc' | 'name_asc'

@@ -61,6 +61,8 @@ class ReferenceCompileService:
         space = await FolderDao.space(db, project_id)
         snapshots, revisions, fictional = {}, {}, {}
         portrait_versions = set()
+        recycled_versions = set()
+        deleted_revisions = set()
         # 旧草稿中的人物角色在普通图片模型中沿用原素材及引用键。
         if 'reference_person' not in role_media_types:
             payload = payload.model_copy(update={'references': [
@@ -77,13 +79,14 @@ class ReferenceCompileService:
                 if (
                     asset is None
                     or asset.space_id != space.space_id
-                    or asset.del_flag != '0'
                     or file is None
                     or file.state != '1'
                 ):
                     cls.fail('REFERENCE_UNAVAILABLE', '引用媒体不属于当前项目或已不可用')
                 for permission in ('asset:read', 'asset:reference'):
                     await WorkspaceService.authorize(db, user, project_id, permission, owner_id=asset.create_user_id)
+                if asset.del_flag != '0':
+                    recycled_versions.add(item.asset_version_id)
                 if asset.is_fictional_person:
                     portrait_versions.add(item.asset_version_id)
                 snapshots[item.asset_version_id] = {
@@ -97,6 +100,9 @@ class ReferenceCompileService:
                     'height': file.height,
                     'seconds': str(file.seconds) if file.seconds is not None else None,
                 }
+            # 同一版本可能既直接引用又以元素引用，每一项都要独立校验。
+            if item.asset_version_id in recycled_versions and not item.element_revision_id:
+                cls.fail('REFERENCE_UNAVAILABLE', '来源素材已删除，请重新选择')
             if snapshots[item.asset_version_id]['mediaType'] not in role_media_types.get(item.media_role, ()):
                 cls.fail('REFERENCE_ROLE_UNSUPPORTED', '模型能力未开放此媒体角色或媒体类型不匹配')
             if item.element_revision_id:
@@ -105,8 +111,12 @@ class ReferenceCompileService:
                     if revision is None:
                         cls.fail('REFERENCE_UNAVAILABLE', '引用元素修订不存在')
                     element = await ElementDao.element(db, revision.element_id)
-                    if element is None or element.space_id != space.space_id or element.del_flag != '0':
-                        cls.fail('REFERENCE_UNAVAILABLE', '引用元素不属于当前项目或已删除')
+                    if element is None or element.space_id != space.space_id:
+                        cls.fail('REFERENCE_UNAVAILABLE', '引用元素不属于当前项目')
+                    if element.del_flag != '0':
+                        if not await ElementDao.deleted_snapshot(db, project_id, element.element_id):
+                            cls.fail('REFERENCE_UNAVAILABLE', '元素快照不可用')
+                        deleted_revisions.add(item.element_revision_id)
                     await WorkspaceService.authorize(
                         db, user, project_id, 'element:read', owner_id=element.create_user_id
                     )
@@ -114,6 +124,9 @@ class ReferenceCompileService:
                         str(row.asset_version_id) for row in await ElementDao.revision_media(db, revision.revision_id)
                     }
                     fictional[item.element_revision_id] = revision.is_fictional_person
+                # 同一修订可能选择多张图片，逐项检查，不能用已删除元素访问已删除素材。
+                if item.element_revision_id in deleted_revisions and item.asset_version_id in recycled_versions:
+                    cls.fail('REFERENCE_UNAVAILABLE', '元素和来源素材均已删除，请重新选择')
                 if item.asset_version_id not in revisions[item.element_revision_id]:
                     cls.fail('REFERENCE_REVISION_MISMATCH', '所选素材版本不属于指定元素修订')
         # 以固定修订为准，旧客户端和已保存草稿也不能漏掉人物注册；不修改原输入。

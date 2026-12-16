@@ -24,6 +24,7 @@ test('文档预览保留源码，切换与关闭拒绝迟到正文，下载走�
     AbortController, URL: { createObjectURL: () => 'blob:document', revokeObjectURL: value => revoked.push(value) },
     document: { createElement: () => { const a = { click() {} }; anchors.push(a); return a } },
     require(name) {
+      if (name === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (name === 'vue') return { ...vue, onActivated() {}, onDeactivated(fn) { hooks.deactivate = fn }, onBeforeUnmount(fn) { hooks.unmount = fn } }
       if (name.includes('assetFormats')) return formats
       if (name.includes('libraryWindow')) return { libraryWindow: () => ({}) }

@@ -11,7 +11,7 @@ class ElementContentService:
     fail = staticmethod(WorkspaceService.conflict)
 
     @classmethod
-    async def validate(cls, db, user, project_id, space_id, content):
+    async def validate(cls, db, user, project_id, space_id, content, previous_revision_id=None):
         snapshots, keys = [], set()
         for item in content.property_values:
             definition = await ElementDao.definition(db, int(item.definition_id))
@@ -53,8 +53,12 @@ class ElementContentService:
             cls.fail('REFERENCE_UNAVAILABLE', '所选素材版本不存在或不可用')
         for version, asset, file in sources:
             await WorkspaceService.authorize(db, user, project_id, 'asset:read', owner_id=asset.create_user_id)
-            if asset.space_id != space_id or asset.del_flag != '0':
+            if asset.space_id != space_id:
                 cls.fail('REFERENCE_UNAVAILABLE', '素材必须来自当前项目的可用素材')
+            if asset.del_flag != '0':
+                retained = await ElementDao.revision_media(db, previous_revision_id) if previous_revision_id else []
+                if not any(row.asset_version_id == version.version_id for row in retained):
+                    cls.fail('REFERENCE_UNAVAILABLE', '不能从回收站新增元素素材')
             if (asset.media_type not in ('image', 'video', 'audio') or file.state != '1'
                     or not file.mime_type.startswith(asset.media_type + '/')):
                 cls.fail('REFERENCE_MEDIA_INVALID', '元素素材必须是归档就绪的图片、视频或音频版本')

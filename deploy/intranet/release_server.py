@@ -334,7 +334,7 @@ def workers(target):
 
 
 def busy(*, migrating=False):
-    # 迁移仍要求所有任务结束。普通切换只排除已暂停、无租约且确实已释放名额的未知提交。
+    # 迁移仍要求所有任务结束。普通切换另核实已释放名额的未知提交和提交前已被拒绝的素材。
     if migrating:
         return sql("select count(*) from hf_creation_job where finished_time is null") != "0"
     return sql("""
@@ -353,6 +353,21 @@ def busy(*, migrating=False):
                 SELECT 1 FROM hf_provider_call c WHERE c.job_id = j.job_id
                 AND (c.finished_time IS NULL OR (c.operation IN ('image', 'video_submit', 'chat')
                      AND c.request_metadata ->> 'capacityReleasedAt' IS NULL))
+            )
+        ) AND NOT (
+            j.kind = 'video' AND j.orchestration_state = '6' AND j.upstream_state = '0'
+            AND j.upstream_task_id IS NULL AND j.next_action_time IS NULL
+            AND j.lease_owner IS NULL AND j.lease_until IS NULL
+            AND EXISTS (
+                SELECT 1 FROM hf_audit_log a
+                WHERE a.project_id = j.project_id AND a.object_type = 'creation_job'
+                  AND a.object_id = j.job_id::text AND a.action = 'generation.prepare.deferred'
+                  AND a.before_after ->> 'revision' = j.revision::text
+                  AND a.before_after ->> 'code' = 'ASSET_REGISTRATION_REJECTED'
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM hf_provider_call c WHERE c.job_id = j.job_id
+                AND (c.finished_time IS NULL OR c.operation IN ('image', 'video_submit', 'chat'))
             )
         )
     """) != "0"

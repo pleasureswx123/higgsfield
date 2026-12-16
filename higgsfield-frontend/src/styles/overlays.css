@@ -1,0 +1,152 @@
+/* 统一挂载在页面根部的菜单、编辑器和选择弹窗。 */
+:root {
+  --studio-flyout:var(--surface);
+  --studio-inset:var(--background);
+  --studio-edge:color-mix(in srgb, var(--foreground) 9%, transparent);
+  --studio-highlight:color-mix(in srgb, var(--foreground) 8%, transparent);
+  --studio-scroll:color-mix(in srgb, var(--foreground) 28%, transparent);
+  --studio-shadow:0 8px 26px #0002, 0 0 0 1px var(--studio-edge);
+}
+:root.dark {
+  --studio-flyout:#202224;
+  --studio-inset:#303235;
+  --studio-shadow:0 10px 32px #0005, 0 0 0 1px #ffffff06;
+}
+
+.studio-floating-panel[data-state],
+.studio-select-content[data-state],
+.el-select__popper.el-popper,
+.el-popper.el-popover:not(.is-dark,.creation-reference-popover,.prompt-reference-preview,.studio-hint,.composer-generation-hint) {
+  border: 0;
+  border-radius: 12px;
+  background: var(--studio-flyout);
+  color: var(--foreground);
+  box-shadow: var(--studio-shadow);
+}
+.el-select__popper.el-popper .el-popper__arrow::before,
+.el-popper.el-popover:not(.is-dark,.creation-reference-popover,.prompt-reference-preview,.studio-hint,.composer-generation-hint) .el-popper__arrow::before {
+  background: var(--studio-flyout);
+  border-color: transparent;
+}
+.studio-select-content [role=option],
+.el-select-dropdown .el-select-dropdown__item {
+  box-sizing: border-box;
+  min-height: 32px;
+  height: 32px;
+  padding-block: 6px;
+  padding-left: 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.studio-select-content [role=option]:is([data-highlighted],[data-state=checked]):not([data-disabled]),
+.el-select-dropdown .el-select-dropdown__item:is(.is-hovering,.is-selected):not(.is-disabled) {
+  background: var(--studio-highlight);
+  color: var(--foreground);
+}
+.el-select-dropdown:not(.is-multiple) .el-select-dropdown__item { padding-right: 32px; }
+.el-select-dropdown:not(.is-multiple) .el-select-dropdown__item.is-selected::after {
+  content: '✓' / '';
+  position: absolute;
+  right: 10px;
+}
+:is(.studio-action-menu,.studio-floating-panel,.studio-select-content,.el-popover,.el-dialog,.studio-dialog,.el-message-box),
+:is(.studio-floating-panel,.studio-select-content,.el-popover,.el-dialog,.studio-dialog,.el-message-box) :where(div,ul,section,textarea) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--studio-scroll) transparent;
+}
+:is(.studio-floating-panel,.studio-select-content,.el-popover,.el-dialog,.studio-dialog) :is([role=listbox],ul,.el-dialog__body) {
+  overscroll-behavior: contain;
+}
+
+/* 保留媒体预览和专用编辑器自己的尺寸与定位。 */
+.el-dialog:not(.is-fullscreen,.element-dialog,.reference-crop-dialog),
+.el-overlay .el-message-box,
+.studio-dialog[role=dialog] {
+  --el-dialog-bg-color: var(--studio-flyout);
+  --el-messagebox-bg-color: var(--studio-flyout);
+  background: var(--studio-flyout);
+  border: 0;
+  border-radius: 18px;
+  box-shadow: var(--studio-shadow);
+  padding: 16px;
+}
+.el-dialog:not(.is-fullscreen,.element-dialog,.reference-crop-dialog) .el-dialog__header {
+  padding: 0 32px 10px 0;
+  margin: 0;
+}
+.el-dialog.batch-copy-dialog .el-dialog__header { padding-bottom: 4px; }
+.el-dialog:not(.is-fullscreen,.element-dialog,.reference-crop-dialog) .el-dialog__title,
+.el-message-box .el-message-box__title,
+.studio-dialog h2 {
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.el-dialog:not(.is-fullscreen,.element-dialog,.reference-crop-dialog) .el-dialog__headerbtn,
+.el-message-box .el-message-box__headerbtn {
+  top: 12px;
+  right: 12px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--studio-highlight);
+}
+.el-dialog:not(.is-fullscreen,.element-dialog,.reference-crop-dialog) .el-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0 0;
+}
+.el-dialog:not(.is-fullscreen,.element-dialog,.reference-crop-dialog) .el-dialog__footer .ui-button,
+.el-message-box .el-message-box__btns .el-button,
+.studio-dialog .ui-button {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.project-picker-results {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  margin: 10px 0;
+  height: min(38dvh, 290px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.project-picker-results > [role=status] { padding: 8px 10px; margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.project-picker-results > button.ui-button {
+  justify-content: flex-start;
+  background: transparent;
+  color: var(--foreground);
+  border: 0;
+  box-shadow: none;
+  border-radius: 7px;
+  font-size: 13px;
+  padding: 7px 10px;
+  min-height: 34px;
+}
+.project-picker-results > button.ui-button:is(:hover,:focus-visible):enabled {
+  background: var(--studio-highlight);
+}
+
+/* 只改变透明度，保持定位组件算出的锚点不动。 */
+.studio-floating-panel[data-state], .studio-action-menu[data-state],
+.studio-select-content[data-state], .studio-dialog[data-state],
+.dialog-fade-enter-active .el-dialog:not(.is-fullscreen),
+.dialog-fade-leave-active .el-dialog:not(.is-fullscreen),
+.msgbox-fade-enter-active .el-message-box, .msgbox-fade-leave-active .el-message-box {
+  animation: none !important;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .studio-floating-panel[data-state=open], .studio-action-menu[data-state=open],
+  .studio-select-content[data-state=open], .studio-dialog[data-state=open] {
+    animation: studio-panel-in 110ms ease-out !important;
+  }
+}
+@keyframes studio-panel-in { from { opacity: 0; } to { opacity: 1; } }

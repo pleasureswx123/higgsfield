@@ -42,7 +42,7 @@ export function useGenerationActivity(project: () => string, allowed: () => bool
       return
     }
     const delay = failures ? Math.min(30000, 5000 * 2 ** (Math.min(failures, 4) - 1))
-      : rows.value.some(row => pending(row) && generationSubmissionFeedback(row).busy) || (latestAccepted && !rows.value.some(row => row.id === latestAccepted) && missingAccepted < 3) ? 1000
+      : rows.value.some(row => pending(row) && generationSubmissionFeedback().busy) || (latestAccepted && !rows.value.some(row => row.id === latestAccepted) && missingAccepted < 3) ? 1000
       : count.value ? 5000 : 30000
     autoUpdating.value = true
     // 团队页面同时启动时错开后续查询，避免定时器集中冲击数据库。

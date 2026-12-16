@@ -111,13 +111,12 @@ function select() {
 .destination-path { min-width:0; }
 .destination-path button,.destination-parent { overflow-wrap:anywhere; }
 .destination-new { flex:none; border:1px solid var(--border); background:var(--surface-raised); gap:6px; }
-.destination-list { display:grid; align-content:start; gap:4px; padding:6px; border:1px solid var(--border); border-radius:12px; max-height:min(320px,44dvh); overflow:auto; }
+.destination-list { display:grid; align-content:start; gap:2px; padding:2px; height:min(260px,36dvh); overflow:auto; scrollbar-gutter:stable; }
 .destination-list > p,.destination-parent { margin:8px; color:var(--muted-foreground); font-size:13px; }
 .destination-parent { margin:0 0 16px; }
-.destination-row { border:1px solid transparent; border-radius:8px; }
-.destination-row:hover { background:var(--surface-hover); }
-.destination-row.selected { background:color-mix(in srgb, var(--primary) 13%, var(--surface)); border-color:color-mix(in srgb, var(--primary) 55%, var(--border)); }
-.destination-row label { position:relative; min-width:0; flex:1; gap:10px; min-height:44px; padding:8px 12px; cursor:pointer; font-size:14px; }
+.destination-row { border-radius:7px; }
+.destination-row:is(:hover,.selected) { background:var(--studio-highlight); }
+.destination-row label { position:relative; min-width:0; flex:1; gap:10px; min-height:36px; padding:6px 10px; cursor:pointer; font-size:13px; }
 .destination-row label span { overflow-wrap:anywhere; }
 .destination-row svg { flex-shrink:0; }
 .destination-row small { color:var(--muted-foreground); white-space:nowrap; }

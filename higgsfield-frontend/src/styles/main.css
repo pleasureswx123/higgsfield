@@ -94,12 +94,12 @@
 * {
   box-sizing: border-box;
 }
-/* 项目弹窗锁定滚动时保留滚动条占位，防止固定创作栏和底部操作栏横向跳动。 */
+/* 制作端统一由浏览器保留滚动条位置，与 App 中的 Reka UI 配置配套。 */
 @supports (scrollbar-gutter: stable) {
-  html:has(.project-studio-page) {
+  html {
     scrollbar-gutter: stable;
   }
-  html:has(.project-studio-page) body:is(.el-popup-parent--hidden, .el-message-box-parent--hidden) {
+  body:is(.el-popup-parent--hidden, .el-message-box-parent--hidden) {
     /* 浏览器已保留占位，不再叠加 Element Plus 写入的滚动条宽度补偿。 */
     width: auto !important;
   }
@@ -959,6 +959,31 @@ p {
   background: var(--surface-hover);
 }
 .member-dialog,
+.el-message.studio-message {
+  z-index: 100000 !important;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 12px 16px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #0002, 0 1px 4px #0001;
+  transition: opacity .18s ease, transform .18s ease, top .18s ease;
+}
+.el-message.studio-message .el-message__content {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+.el-message.studio-message .el-message__closeBtn { color: var(--muted-foreground); }
+.el-message.studio-message .el-message__closeBtn:hover { color: var(--foreground); }
+.studio-message.el-message-fade-enter-from { transform: translate(-50%, 8px); opacity: 0; }
+.studio-message.el-message-fade-leave-to { transform: translate(-50%, -8px); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .el-message.studio-message { transition: none; }
+}
 .el-message-box {
   --el-dialog-bg-color: var(--surface);
   --el-messagebox-bg-color: var(--surface);
@@ -1100,7 +1125,6 @@ p {
   font-size: 13px;
   margin: 12px 3px 0;
 }
-.project-error,
 .project-loading {
   padding: 48px 20px;
   text-align: center;
@@ -1109,6 +1133,11 @@ p {
   line-height: 1.8;
 }
 .project-error {
+  margin: 6px 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
   color: var(--destructive);
 }
 .project-empty-note {
@@ -1539,3 +1568,5 @@ p {
 .brand > img { flex-shrink:0; }
 .brand-name { min-width:0; line-height:1.15; }
 .brand-name > span { display:block; white-space:nowrap; }
+
+.studio-message-action { margin-left: 12px; border: 0; background: transparent; color: var(--foreground); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }

@@ -2,6 +2,7 @@ import { onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import { cancelFavorite, listFavorites, type Favorite, type FavoriteKind } from '@/api/favorites'
 import { useAuthStore } from '@/stores/auth'
 
+import { canRetainList } from '@/utils/listFeedback'
 export function useFavorites() {
   const rows = ref<Favorite[]>([]),
     total = ref(0),
@@ -19,8 +20,6 @@ export function useFavorites() {
     reader?.abort()
     const current = new AbortController()
     reader = current
-    rows.value = []
-    total.value = 0
     loading.value = true
     error.value = ''
     try {
@@ -32,8 +31,10 @@ export function useFavorites() {
           page.value = Math.max(1, Math.ceil(result.total / 30))
       }
     } catch (cause) {
-      if (!current.signal.aborted)
+      if (!current.signal.aborted) {
+        if (!canRetainList(cause)) { rows.value = []; total.value = 0 }
         error.value = cause instanceof Error ? cause.message : '收藏加载失败'
+      }
     } finally {
       if (!current.signal.aborted) loading.value = false
     }
@@ -69,9 +70,13 @@ export function useFavorites() {
     pending.value = ''
   }
   watch(page, () => {
+    rows.value = []
+    total.value = 0
     if (active) void refresh()
   })
   watch(kind, () => {
+    rows.value = []
+    total.value = 0
     if (page.value !== 1) page.value = 1
     else if (active) void refresh()
   })

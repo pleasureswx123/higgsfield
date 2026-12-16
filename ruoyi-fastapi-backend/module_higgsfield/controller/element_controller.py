@@ -17,6 +17,7 @@ from module_higgsfield.entity.vo.element_vo import (
     ElementCreate,
     ElementCopy,
     ElementLabel,
+    ElementAssignment,
     ElementMove,
     ElementPatch,
     ElementQuery,
@@ -35,6 +36,12 @@ element_controller = APIRouterPro(
 )
 PageNumber = Annotated[int, Query(ge=1)]
 PageSize = Annotated[int, Query(ge=1, le=100)]
+
+
+@element_controller.get('/projects/{project_id}/element-alias-suggestion', summary='建议项目内可用的元素 ID')
+async def suggest_alias(request: Request, project_id: ProjectId, alias: Annotated[str, Query(min_length=1, max_length=100)],
+                        db: Db, user: User):
+    return ResponseUtil.success(data=await ElementService.suggest_alias(db, user, project_id, alias))
 
 
 @element_controller.post('/elements/{element_id}/copy', summary='双向授权复制元素固定修订')
@@ -100,6 +107,12 @@ async def patch_element(
 @Log(title='保存项目元素', business_type=BusinessType.UPDATE)
 async def save_element(request: Request, element_id: ProjectId, payload: ElementSave, key: Key, db: Db, user: User):
     return mutation_response(await ElementService.mutate(db, user, element_id, 'save', payload, key))
+
+
+@element_controller.post('/elements/{element_id}/assign', summary='追加素材到已有元素')
+@Log(title='分配元素素材', business_type=BusinessType.UPDATE)
+async def assign_asset(request: Request, element_id: ProjectId, payload: ElementAssignment, key: Key, db: Db, user: User):
+    return mutation_response(await ElementService.assign(db, user, element_id, payload, key))
 
 
 @element_controller.post('/elements/{element_id}/move', summary='移动元素目录归属')

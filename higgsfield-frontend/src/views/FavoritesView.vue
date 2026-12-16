@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LoadFailure from '@/components/shared/LoadFailure.vue'
+import { useRefreshFeedback } from '@/composables/useStudioFeedback'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { ElSelect, ElOption, ElPagination, ElDialog } from 'element-plus'
 import Button from '@/components/ui/Button.vue'
@@ -7,6 +9,7 @@ import { useFavoritePreview } from '@/composables/useFavoritePreview'
 import '@/styles/elements.css'
 const { rows, total, page, kind, loading, error, pending, refresh, remove } = useFavorites()
 const preview = useFavoritePreview()
+useRefreshFeedback(error, () => rows.value.length > 0)
 const { assetOpen, title, url, mediaType } = preview
 const kinds = { element: '元素', asset: '素材', output: '作品' }
 </script>
@@ -29,8 +32,8 @@ const kinds = { element: '元素', asset: '素材', output: '作品' }
       /></ElSelect>
       <span class="muted">共 {{ total }} 项收藏</span>
     </div>
-    <p v-if="error" class="project-error" role="alert">{{ error }}</p>
-    <p v-if="loading" role="status">正在加载收藏…</p>
+    <LoadFailure v-if="error && !rows.length" title="收藏加载失败" :message="error" @retry="refresh" />
+    <p v-else-if="loading && !rows.length" role="status">正在加载收藏…</p>
     <div v-else class="element-grid">
       <article v-for="row in rows" :key="row.id" class="favorite-card">
         <small class="muted">{{ kinds[row.kind] }}</small>

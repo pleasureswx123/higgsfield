@@ -1,7 +1,8 @@
+import { studioMessage } from '@/utils/studioMessage'
 import { ref, reactive, computed, watch, onBeforeUnmount, onDeactivated, onActivated } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import { getProject, changeProjectLifecycle, type Project } from '@/api/projects'
 import { readBrief } from '@/api/projectWorkspace'
 import { ApiError } from '@/api/client'
@@ -92,7 +93,7 @@ export function useProjectLifecycle(changed: (project: Project) => void) {
       intent = undefined; uncertain.value = false; saving.value = false; dismiss()
       if (current.action === 'delete') {
         updates.notify()
-        ElMessage.success('空项目已删除')
+        studioMessage.success('空项目已删除')
         if (router.currentRoute.value.params.id === current.id) void router.replace('/home')
       } else changed(result.data)
     } catch (cause) {

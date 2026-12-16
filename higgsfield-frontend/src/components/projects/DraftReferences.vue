@@ -1,20 +1,25 @@
 <script setup lang="ts">
+import { studioMessage } from '@/utils/studioMessage'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import PortraitBadge from './PortraitBadge.vue'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ElButton, ElMessage, ElDialog, ElPopover, ElTooltip, ElInput, ElOption, ElSelect, ElMessageBox } from 'element-plus'
+import { ElButton, ElDialog, ElPopover, ElTooltip, ElInput, ElOption, ElSelect, ElMessageBox } from 'element-plus'
 
 
 import { useIntersectionObserver } from '@vueuse/core'
 import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue'
-import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox, IconMusic } from '@tabler/icons-vue'
+import { IconFolder, IconChevronDown, IconSearch, IconSortDescending, IconCrop, IconPlus, IconCheck, IconMaximize, IconTrash, IconPlayerPlay, IconAdjustments, IconX, IconAt, IconUser, IconMountain, IconBox } from '@tabler/icons-vue'
 import { useAssetPortrait } from '@/composables/useAssetPortrait'
 import { readAssetVersion, type Asset } from '@/api/assets'
 import type { DraftReference, ModelCapability } from '@/api/creation'
 import type { ReferenceCandidate } from '@/api/references'
 import ElementEditor from './ElementEditor.vue'
+import ElementImageLightbox from './ElementImageLightbox.vue'
+import { useElementPreviewDownload } from '@/composables/useElementPreviewDownload'
 import { useReferenceElementCreate } from '@/composables/useReferenceElementCreate'
-import DialogHeading from '@/components/shared/DialogHeading.vue'
+import ReferenceDetailDialog from './ReferenceDetailDialog.vue'
+import ElementDetailDialog from './ElementDetailDialog.vue'
+import ReferenceAudioSample from './ReferenceAudioSample.vue'
 import { useReferenceAssetDelete } from '@/composables/useReferenceAssetDelete'
 import { useReferencePreview } from '@/composables/useReferencePreview'
 import { usePickerElementCopy } from '@/composables/usePickerElementCopy'
@@ -30,6 +35,8 @@ import ReferenceUploads from './ReferenceUploads.vue'
 import ReferenceThumbnail from './ReferenceThumbnail.vue'
 import Button from '@/components/ui/Button.vue'
 const props = defineProps<{
+  actions?: string[]
+  canDownload?: boolean
   chooseSource?: (candidate: ReferenceCandidate) => void
   sourceVersionId?: string
   pickerOnly?: boolean
@@ -47,7 +54,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ uploaded: []; assetDeleted: [versionIds: string[]]; pickerOpen: [value: boolean]; elementSelect: [candidate: ReferenceCandidate, role: string]; mediaSelect: [candidate: ReferenceCandidate]; mediaDeselect: [versionIds: string[]] }>()
 const references = defineModel<DraftReference[]>({ required: true })
-const revisionUpdates = useReferenceUpdates(() => props.projectId, references, () => props.disabled, () => props.model)
+const revisionUpdates = useReferenceUpdates(() => props.projectId, references, () => !!props.pickerOnly || props.disabled, () => props.model)
 const firstForKey = (index: number) => references.value.findIndex(item => item.referenceKey === references.value[index]?.referenceKey) === index
 function upgrade(key: string) {
   void revisionUpdates.upgrade(key, message => ElMessageBox.confirm(message, '确认升级元素引用', {
@@ -96,7 +103,33 @@ function changeScope(value: 'mine' | 'project') { elementScope.value = value; se
 const newElement = useReferenceElementCreate(() => props.projectId, () => open.value && !props.disabled)
 watch(open, value => emit('pickerOpen', value), { flush: 'sync' })
 const preview = useReferencePreview(() => open.value && !props.disabled)
-const audioPreview = computed(() => preview.candidate.value?.allowedMediaRoles.includes('reference_audio'))
+const videoPreview = useReferencePreview(() => open.value && !props.disabled, undefined, true)
+const elementPreview = shallowRef<ReferenceCandidate>()
+const editing = shallowRef<ReferenceCandidate>()
+const listening = ref('')
+const previewOpen = computed(() => !!(preview.candidate.value || videoPreview.candidate.value || elementPreview.value || editing.value))
+watch([open, kind, mediaType, source, contextRevision, previewOpen], () => { listening.value = '' })
+watch([open, contextRevision, () => props.disabled], () => {
+  elementPreview.value = editing.value = undefined
+})
+function openPreview(row: ReferenceCandidate) {
+  if (row.kind === 'element') elementPreview.value = row
+  else if (row.allowedMediaRoles.includes('reference_video')) void videoPreview.show(row)
+  else void preview.show(row)
+}
+function usePreviewElement() {
+  const row = elementPreview.value
+  if (!row) return
+  elementPreview.value = undefined
+  toggleCandidate(row)
+}
+const previewDownload = useElementPreviewDownload(() => !!props.canDownload)
+watch(previewDownload.message, message => { if (message) studioMessage.error(message) })
+function downloadPreview() {
+  const row = preview.candidate.value
+  const version = row?.primaryAssetVersionId || row?.assetVersionIds[0]
+  if (row && version) void previewDownload.download(version, row.elementRevisionId, row.displayName)
+}
 const deletion = useReferenceAssetDelete(props.projectId, () => open.value && !props.disabled, canSelect,
   () => { preview.close(); search(); emit('uploaded') },
   versionIds => emit('assetDeleted', versionIds))
@@ -259,7 +292,7 @@ async function applyPortrait(row: ReferenceCandidate, portrait: boolean) {
     }
     error.value = ''
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : '设置虚拟人物失败')
+    studioMessage.error(cause instanceof Error ? cause.message : '设置虚拟人物失败')
 
   }
 }
@@ -281,7 +314,7 @@ async function uploaded(asset?: Asset) {
       else references.value = selectCandidate(references.value, candidate, role, props.model, props.protectedKeys)
       if (frameRole.value) { close(); return }
     } catch (cause) {
-      ElMessage.warning(cause instanceof Error ? cause.message : '素材已保存，当前模式无法引用')
+      studioMessage.warning(cause instanceof Error ? cause.message : '素材已保存，当前模式无法引用')
       return
     }
   }
@@ -310,7 +343,7 @@ async function add(row: ReferenceCandidate) {
     }
     error.value = ''
   } catch (cause) {
-    ElMessage.warning(cause instanceof Error ? cause.message : '添加引用失败')
+    studioMessage.warning(cause instanceof Error ? cause.message : '添加引用失败')
   }
 }
 function remove(index: number) {
@@ -408,8 +441,12 @@ function toggleCandidate(row: ReferenceCandidate) {
   if (!isSelected(row)) { add(row); return }
   row = copiedCandidates[mediaIdentity(row)] || row
   const matches = references.value.filter(item => item.elementRevisionId === (row.elementRevisionId || null) && row.assetVersionIds.includes(item.assetVersionId))
+  if (matches.some(item => item.mediaRole === 'reference_video' && item.assetVersionId === props.sourceVersionId)) {
+    studioMessage.warning('这是当前原片，请在创作栏的原片缩略图上更换或移除')
+    return
+  }
   if (matches.some(item => props.protectedKeys.includes(item.referenceKey))) {
-    ElMessage.warning('提示词仍提及此引用，请先编辑提示词')
+    studioMessage.warning('提示词仍提及此引用，请先编辑提示词')
     return
   }
   references.value = references.value.filter(item => !matches.includes(item)).map((item, ordinal) => ({ ...item, ordinal }))
@@ -447,7 +484,7 @@ defineExpose({ show, close })
       >
         <ReferenceThumbnail
           v-if="['reference_image', 'reference_person', 'first_frame', 'last_frame'].includes(item.mediaRole)"
-          :version-id="item.assetVersionId"
+          :element-revision-id="item.elementRevisionId" :version-id="item.assetVersionId"
         />
         <span
           >{{ index + 1 }} · {{ labels[item.mediaRole] || item.mediaRole }} · 素材版本
@@ -458,7 +495,7 @@ defineExpose({ show, close })
         >
         <div v-if="item.elementRevisionId && firstForKey(index) && revisionUpdates.updates.value[item.elementRevisionId]?.state === 'updated'" class="reference-upgrade">
           <p>元素已有新修订 {{ revisionUpdates.updates.value[item.elementRevisionId]?.candidate?.elementRevisionId }}，当前仍使用旧修订。</p>
-          <ReferenceThumbnail v-for="id in revisionUpdates.updates.value[item.elementRevisionId]?.candidate?.assetVersionIds" :key="id" :version-id="id" />
+          <ReferenceThumbnail v-for="id in revisionUpdates.updates.value[item.elementRevisionId]?.candidate?.assetVersionIds" :key="id" :element-revision-id="revisionUpdates.updates.value[item.elementRevisionId]?.candidate?.elementRevisionId" :version-id="id" />
           <Button variant="ghost" :disabled="disabled" @click="upgrade(item.referenceKey)">检查并升级此引用</Button>
         </div>
         <p v-if="item.elementRevisionId && firstForKey(index) && revisionUpdates.updates.value[item.elementRevisionId]?.state === 'unavailable'" class="muted">无法确认此元素的新修订是否可用，旧引用保留；保存及提交时仍会重新校验权限。</p>
@@ -485,7 +522,8 @@ defineExpose({ show, close })
       </li>
     </ul>
     </template>
-    <ElPopover ref="popover" :visible="open" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="pickerOptions">
+    <!-- 触发点隐藏时跳过退场残影，避免面板在动画期间被重新定位到左上角。 -->
+    <ElPopover ref="popover" :visible="open" :popper-style="disabled || previewOpen ? { visibility: 'hidden' } : {}" :virtual-ref="anchor" :append-to="appendTo" virtual-triggering placement="top-start" :width="800" :show-arrow="false" popper-class="creation-reference-popover" :popper-options="pickerOptions">
       <section class="reference-picker-panel" :style="{ maxHeight: availableHeight === undefined ? undefined : availableHeight + 'px' }" role="dialog" :aria-label="frameRole ? '选择' + pickerRoleLabel : '选择参考素材'" @keydown.esc.stop="close">
       <header class="reference-picker-tabs">
         <strong v-if="frameRole">选择{{ pickerRoleLabel }}</strong>
@@ -540,19 +578,21 @@ defineExpose({ show, close })
             <span class="reference-choice" :tabindex="blockedReasons.get(identity(row)) ? 0 : undefined" :aria-label="blockedReasons.get(identity(row)) || undefined">
             <button type="button" class="reference-candidate-select" :aria-label="`选择引用 ${row.displayName}`" :aria-pressed="isSelected(row)" :disabled="disabled || elementCopy.pending.value || Boolean(blockedReasons.get(identity(row)))" @click="toggleCandidate(row)">
               <span v-if="row.allowedMediaRoles.includes('reference_audio')" class="reference-audio-label">
-                <IconMusic :size="22" aria-hidden="true" />
                 <span class="reference-audio-name" :data-studio-hint="blockedReasons.get(identity(row)) ? undefined : row.displayName">{{ row.displayName }}</span>
               </span>
-              <ReferenceThumbnail v-else-if="row.primaryAssetVersionId || row.assetVersionIds[0]" :version-id="row.primaryAssetVersionId || row.assetVersionIds[0]!" :alt="row.displayName" :allow-original="row.allowedMediaRoles.includes('reference_image') && Number(row.byteSize || 0) > 0 && Number(row.byteSize) <= 20 * 1024 * 1024" fill passive />
+              <ReferenceThumbnail :element-revision-id="row.elementRevisionId" v-else-if="row.primaryAssetVersionId || row.assetVersionIds[0]" :version-id="row.primaryAssetVersionId || row.assetVersionIds[0]!" :alt="row.displayName" :allow-original="row.allowedMediaRoles.includes('reference_image') && Number(row.byteSize || 0) > 0 && Number(row.byteSize) <= 20 * 1024 * 1024" fill passive />
               <span v-if="!row.assetVersionIds.length" class="reference-no-image">暂无元素素材</span>
-              <IconPlayerPlay v-if="row.allowedMediaRoles.includes('reference_video')" class="reference-video-mark" :size="28" />
               <PortraitBadge v-if="row.kind === 'asset' ? (portraitSetting.pending.get(row.id) ?? row.isFictionalPerson) : row.isFictionalPerson" />
               <span class="reference-candidate-check"><IconCheck v-if="isSelected(row)" :size="16" /></span>
             </button>
             </span>
             </ElTooltip>
+            <ReferenceAudioSample v-if="row.allowedMediaRoles.includes('reference_audio') && row.assetVersionIds.length"
+              v-model="listening" :row="row" :key="row.assetVersionIds[0]" />
+            <button v-if="row.allowedMediaRoles.includes('reference_video')" type="button" class="reference-video-mark"
+              :aria-label="'播放预览 ' + row.displayName" @click="openPreview(row)"><IconPlayerPlay :size="28" /></button>
             <div v-if="row.assetVersionIds.length" class="reference-candidate-tools">
-              <button type="button" :aria-label="`预览 ${row.displayName}`" data-studio-hint="预览" @click="preview.show(row)"><IconMaximize :size="16" /></button>
+              <button v-if="row.kind === 'element' || !row.allowedMediaRoles.includes('reference_audio')" type="button" :aria-label="`预览 ${row.displayName}`" data-studio-hint="预览" @click="openPreview(row)"><IconMaximize :size="16" /></button>
               <button v-if="row.kind === 'asset' && row.allowedMediaRoles.includes('reference_image')" type="button" :aria-label="`裁剪 ${row.displayName}`" data-studio-hint="裁剪后新增素材" :disabled="disabled" @click="showCrop(row)"><IconCrop :size="16" /></button>
               <button v-if="portraitShortcut(row)" type="button" class="portrait-toggle"
                 :aria-label="`虚拟人物 ${row.displayName}`" :aria-pressed="!!row.isFictionalPerson"
@@ -573,7 +613,7 @@ defineExpose({ show, close })
                 </fieldset>
                 <div v-if="row.kind === 'element' && ['reference_image', 'reference_person'].includes(selectedRole(row) || compatibleReferenceRoles(row, model)[0] || '')" class="reference-media-options">
                   <ElTooltip popper-class="studio-hint" v-for="id in row.assetVersionIds" :key="id" :content="elementMediaIssue(row, id)" :disabled="!elementMediaIssue(row, id)">
-                    <label :tabindex="elementMediaIssue(row, id) ? 0 : undefined"><input type="checkbox" :checked="selectedMedia(row).includes(id)" :disabled="disabled || Boolean(elementMediaIssue(row, id))" :aria-label="`选择素材版本 ${id}`" @change="toggleMedia(row, id, ($event.target as HTMLInputElement).checked)" /><ReferenceThumbnail :version-id="id" /><span>{{ id === row.primaryAssetVersionId ? '主图' : '附图' }}</span></label>
+                    <label :tabindex="elementMediaIssue(row, id) ? 0 : undefined"><input type="checkbox" :checked="selectedMedia(row).includes(id)" :disabled="disabled || Boolean(elementMediaIssue(row, id))" :aria-label="`选择素材版本 ${id}`" @change="toggleMedia(row, id, ($event.target as HTMLInputElement).checked)" /><ReferenceThumbnail :element-revision-id="row.elementRevisionId" :version-id="id" /><span>{{ id === row.primaryAssetVersionId ? '主图' : '附图' }}</span></label>
                   </ElTooltip>
                 </div>
                 <Button :disabled="disabled || !options(row).length" @click="add(row)">加入引用</Button>
@@ -612,14 +652,19 @@ defineExpose({ show, close })
     </ElDialog>
     <ReferenceCropDialog v-if="cropSource" :candidate="cropSource" :project-id="projectId" :folder-id="folderId ?? null" :visible="open && !disabled" @close="cropSource = null" @saved="cropped" />
     <Teleport to="body"><ElementEditor v-if="newElement.open.value" :project-id="projectId" :element-id="null" :actions="newElement.actions.value" :visible="open" @close="newElement.open.value = false" @saved="newElement.open.value = false; search(); emit('uploaded')" /></Teleport>
-    <ElDialog :model-value="Boolean(preview.candidate.value)" :width="audioPreview ? 'min(360px, 94vw)' : 'min(1000px, 94vw)'" append-to-body :before-close="preview.close" :close-on-click-modal="false">
-      <template #header="{ titleId, titleClass }"><DialogHeading class="reference-preview-heading" :title-id="titleId" :title-class="titleClass" :title="preview.candidate.value?.displayName || '参考素材预览'" /></template>
-      <p v-if="preview.loading.value" class="preview-loading" :class="{ 'reference-full-preview': !audioPreview }" role="status">正在读取预览…</p>
-      <p v-if="preview.error.value" class="project-error" role="alert">{{ preview.error.value }}</p>
-      <audio v-if="preview.url.value && audioPreview" class="reference-audio-player" :src="preview.url.value" controls />
-      <video v-else-if="preview.url.value && preview.candidate.value?.allowedMediaRoles.includes('reference_video')" :src="preview.url.value" controls class="reference-full-preview" />
-      <img v-else-if="preview.url.value" :src="preview.url.value" :alt="preview.candidate.value?.displayName" class="reference-full-preview" />
-    </ElDialog>
+    <ElementImageLightbox v-if="preview.candidate.value" picker :url="preview.url.value" :error="preview.error.value"
+      :download-disabled="!canDownload || previewDownload.pending.value || previewDownload.resolving.value"
+      @download="downloadPreview" @close="preview.close" />
+    <ReferenceDetailDialog v-if="videoPreview.candidate.value" picker :can-download="canDownload"
+      :item="{ assetVersionId: videoPreview.candidate.value.assetVersionIds[0]!, elementRevisionId: null }"
+      :detail="videoPreview.detail.value" :url="videoPreview.url.value" :loading="videoPreview.loading.value"
+      :error="videoPreview.error.value" @close="videoPreview.close" @retry="videoPreview.show(videoPreview.candidate.value!)" />
+    <ElementDetailDialog v-if="elementPreview" nested :row="elementPreview" :initial-version="elementPreview.primaryAssetVersionId ?? undefined"
+      :actions="!elementMedia && !isSelected(elementPreview) && !blockedReasons.get(identity(elementPreview)) ? actions ?? [] : []"
+      @close="elementPreview = undefined" @use="usePreviewElement" @edit="editing = elementPreview; elementPreview = undefined" />
+    <Teleport to="body"><ElementEditor v-if="editing" visible :project-id="editing.projectId" :element-id="editing.id"
+      :actions="editing.projectId === projectId ? actions ?? [] : []"
+      @close="editing = undefined" @saved="editing = undefined; search(); emit('uploaded')" /></Teleport>
   </section>
 </template>
 <style>
@@ -646,22 +691,19 @@ defineExpose({ show, close })
 .reference-purpose label:hover, .reference-purpose label:focus-within { background: var(--surface-hover); }
 .reference-purpose input[type=radio] { accent-color: var(--primary); }
 .reference-purpose small { display: block; line-height: 1.5; }
-.reference-preview-heading :deep(h2) { font-size:13px; }
-.reference-audio-player { display:block; width:100%; }
 .reference-new-element { font-weight:600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 100%; aspect-ratio: 1; border: 1px dashed var(--border); border-radius: 12px; color: var(--foreground); background: var(--picker-tile); cursor: pointer; }
 .reference-new-element-icon { display:grid; place-items:center; width:44px; height:44px; border-radius:50%; border:1px solid var(--picker-muted); background:radial-gradient(circle at 50% 25%, var(--picker-muted), var(--picker-tile)); box-shadow:inset 0 0 5px #fff3; }
 .reference-scope-trigger { display:flex; align-items:center; gap:8px; max-width:70%; }
 .reference-scope-trigger span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.reference-scope-menu { display:grid; gap:4px; }
-.reference-scope-menu button { display:flex; align-items:center; gap:10px; padding:10px; border:0; border-radius:9px; text-align:left; color:var(--foreground); background:transparent; cursor:pointer; }
-.reference-scope-menu button:hover, .reference-scope-menu button[aria-pressed="true"] { background:var(--muted); }
+.reference-scope-menu { display:grid; gap:2px; }
+.reference-scope-menu button { display:flex; align-items:center; gap:8px; padding:6px 9px; min-height:32px; font-size:13px; border:0; border-radius:7px; text-align:left; color:var(--foreground); background:transparent; cursor:pointer; }
+.reference-scope-menu button:is(:hover,:focus-visible,[aria-pressed="true"]) { background:var(--studio-highlight); }
 .reference-candidate-alias { display:block; margin:4px 8px 0; font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .reference-no-image { color:var(--picker-muted); font-size:12px; }
-.reference-audio-label { display: grid; justify-items: center; gap: 6px; padding: 0 12px; color: var(--picker-muted); }
-.reference-audio-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-height: 2.8em; overflow: hidden; overflow-wrap: anywhere; text-wrap: balance; color: var(--foreground); font-size: 12px; line-height: 1.4; }
+.reference-audio-label { position:absolute; inset:10px 34px auto 9px; text-align:left; }
+.reference-candidate-media:has(.reference-audio-label) .reference-candidate-check { top:auto; bottom:10px; }
+.reference-audio-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--foreground); font-size:12px; }
 .empty-element .reference-candidate-name, .empty-element .reference-candidate-alias { opacity:.4; }
-p.preview-loading { display:grid; place-items:center; margin:0; min-height:54px; color:var(--muted-foreground); }
-.reference-full-preview { display: block; width: 100%; height: 65vh; object-fit: contain; }
 .reference-picker-panel { overflow: auto; overscroll-behavior: contain; height: min(598px, 70dvh); display: flex; flex-direction: column; font-size:12px; }
 .reference-picker-tabs { display: flex; align-items: center; gap: 4px; padding: 12px; flex-shrink: 0; }
 .reference-picker-tabs button { height:32px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent; color: var(--picker-muted); cursor: pointer; font-size:12px; font-weight: 600; }
@@ -703,7 +745,8 @@ p.preview-loading { display:grid; place-items:center; margin:0; min-height:54px;
 .reference-element-details { display:grid; gap:2px; max-width:min(260px, 80vw); overflow-wrap:anywhere; }
 .reference-candidate-name:focus-visible { outline:2px solid var(--primary); outline-offset:1px; border-radius:3px; }
 .reference-candidate-name { display: block; margin: 4px 6px 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
-.reference-video-mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: white; filter: drop-shadow(0 1px 3px #000); pointer-events: none; }
+.reference-video-mark { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); color:white; filter:drop-shadow(0 1px 3px #000); cursor:pointer; display:grid; place-items:center; width:38px; height:38px; border:0; border-radius:50%; background:transparent; }
+.reference-video-mark:is(:hover,:focus-visible) { background:#0006; }
 .reference-picker-content > .project-error { padding: 8px; margin: 0 0 8px; }
 .reference-picker-content.is-empty { display: flex; flex-direction: column; }
 .reference-picker-panel button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

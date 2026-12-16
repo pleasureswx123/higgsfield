@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { archiveFailureText } from '@/utils/archiveProgress'
+import { studioMessage } from '@/utils/studioMessage'
 import GenerationStepStatus from './GenerationStepStatus.vue'
 import { generationSteps } from '@/utils/generationSteps'
 import ReferenceThumbnail from './ReferenceThumbnail.vue'
@@ -6,7 +8,6 @@ import type { GenerationOutput, GenerationSnapshot } from '@/api/generations'
 import { formatProjectDate } from '@/utils/projects'
 import { computed } from 'vue'
 import { Button } from '@/components/ui/button'
-import { ElMessage } from 'element-plus'
 async function copyCurl(command: string) {
   try {
     if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(command)
@@ -22,9 +23,9 @@ async function copyCurl(command: string) {
         if (!document.execCommand('copy')) throw new Error()
       } finally { field.remove() }
     }
-    ElMessage.success('已复制 cURL')
+    studioMessage.success('已复制 cURL')
   } catch {
-    ElMessage.info('请选中下方命令并手动复制')
+    studioMessage.info('请选中下方命令并手动复制')
   }
 }
 const props = defineProps<{ detail: GenerationSnapshot; outputs: GenerationOutput[]; execution: NonNullable<GenerationSnapshot['execution']> }>()
@@ -46,13 +47,16 @@ function archiveText(output: GenerationOutput) {
   if (output.archiveState === 'archived') return '已归档'
   if (output.archiveState === 'source_expired') return '视频链接已过期，请联系管理员恢复下载地址。'
   if (output.archiveState === 'archive_failed') {
+    const failure = archiveFailureText(output)
+    if (failure) return failure
     const reason = ({ timeout: '下载超时', network: '下载网络异常', invalid_response: '视频响应异常', storage_or_state: '写入或校验失败' } as Record<string,string>)[output.archiveProgress?.errorCode || ''] || '保存失败'
     return reason + (output.archiveNextRetryAt ? '，下次重试 ' + time(output.archiveNextRetryAt) : '，请联系管理员检查存储并重试归档，无需重新生成。')
   }
   return output.archiveState === 'archiving' ? '正在下载并校验' : '等待保存'
 }
-function downloadCurl(request: NonNullable<GenerationOutput['downloadRequests']>[number]) {
-  return "curl --request GET '{{VIDEO_URL}}' --header 'Accept-Encoding: identity'" +
+function downloadCurl(request: NonNullable<GenerationOutput['downloadRequests']>[number], sourceUrl?: string) {
+  const url = (sourceUrl || '{{VIDEO_URL}}').replaceAll("'", "'\\''")
+  return "curl --request GET '" + url + "' --header 'Accept-Encoding: identity'" +
     (request.range ? " --header 'Range: " + request.range + "'" : '') +
     (request.conditional ? " --header 'If-Range: {{ETAG}}'" : '')
 }
@@ -83,14 +87,15 @@ function time(value: string | null) {
 </script>
 <template>
   <section class="execution-trace" aria-label="生成执行过程">
-    <details v-if="materials.length" class="fold">
+    <details v-if="materials.length" class="fold" :open="materials.some(item => item.rejection)">
       <summary>参考素材 <span>{{ materials.length }} 项<span v-if="reuseCount"> · 已复用 {{ reuseCount }} 项</span></span></summary>
       <div v-for="ref in materials" :key="ref.ordinal" class="material-row">
-        <div class="reference-name">
+        <div class="reference-name" :class="{ rejected: ref.rejection }">
           <ReferenceThumbnail v-if="ref.assetVersionId && ref.mediaType !== 'audio'" class="material-thumb" :version-id="ref.assetVersionId" :alt="ref.label" passive :allow-original="ref.mediaType === 'image'" />
-          <strong>{{ ref.label }}</strong>
+          <strong>{{ ref.label }}<span v-if="ref.rejection" class="trace-warning"><br />未通过</span></strong>
         </div>
-        <div><span v-if="!ref.transfers.length">暂无传输记录</span>
+        <div><p v-if="ref.rejection" class="trace-warning">{{ ref.rejection.name }} {{ ref.rejection.reason }}</p>
+          <span v-if="!ref.transfers.length">暂无传输记录</span>
           <p v-for="(item, index) in ref.transfers" :key="index">
             {{ item.mode === 'reuse' ? '已复用' : item.mode === 'inline' ? '随请求发送' : '单独上传' }}
             <template v-if="item.mode !== 'reuse'"> · {{ item.bytes == null ? '大小未确认' : item.bytes.toLocaleString() + ' 字节' }} · {{ item.mode === 'inline' ? '整个请求' : '上传' }} {{ item.durationMs == null ? '耗时未记录' : duration(item.durationMs) }}</template>
@@ -128,9 +133,9 @@ function time(value: string | null) {
           <p v-if="output.archiveProgress?.bytes" class="muted">已下载 {{ output.archiveProgress.bytes.toLocaleString() }} 字节</p>
           <details v-for="(request, n) in output.downloadRequests" :key="n">
             <summary>GET · {{ request.range || '下载视频' }} <span>{{ request.httpStatus || request.error || '等待响应' }}</span></summary>
-            <p>{{ time(request.startedAt) }} · 请在 Apifox 填入有效的视频地址{{ request.conditional ? '和原文件 ETag' : '' }}。</p>
-            <Button type="button" size="sm" variant="outline" @click="copyCurl(downloadCurl(request))">复制 cURL</Button>
-            <pre>{{ downloadCurl(request) }}</pre>
+            <p>{{ time(request.startedAt) }} · {{ output.sourceUrl ? '临时下载链接可能已过期。' : '请在 Apifox 填入有效的视频地址。' }}{{ request.conditional ? '请补充原文件 ETag。' : '' }}</p>
+            <Button type="button" size="sm" variant="outline" @click="copyCurl(downloadCurl(request, output.sourceUrl))">复制 cURL</Button>
+            <pre>{{ downloadCurl(request, output.sourceUrl) }}</pre>
             <pre>{{ JSON.stringify(request, null, 2) }}</pre>
           </details>
           <p v-if="!output.downloadRequests?.length" class="muted">暂无可查看的下载请求。写入 NAS 为本地操作。</p>
@@ -152,7 +157,7 @@ function time(value: string | null) {
       <p class="muted"><template v-if="['video_submit','image'].includes(call.operation)">{{ acceptance[call.acceptance] }} · </template>调用 {{ call.id }}</p>
       <p class="muted">开始：{{ time(call.startedAt) }}<br />结束：{{ time(call.finishedAt) }}</p>
       <p v-if="!call.exchanges.length" class="muted">未记录请求正文及响应正文，不能据此确认供应商已收到请求。</p>
-      <div v-for="(exchange, index) in call.exchanges" :key="index">
+      <div v-for="(exchange, exchangeIndex) in call.exchanges" :key="exchangeIndex">
         <p>{{ exchange.finishedAt ? transport[exchange.transport || ''] || '调用结束' : exchange.requestSentAt ? '请求已发送，等待响应' : '正在准备或发送请求' }}<span v-if="exchange.httpStatus"> · HTTP {{ exchange.httpStatus }}</span></p>
         <p v-if="exchange.uploadIssue === 'UPLOAD_REJECTED'" class="trace-warning">供应商拒绝上传。{{ exchange.uploadReason || '请检查文件格式、大小及供应商权限。' }}</p>
         <p v-else-if="exchange.uploadIssue === 'UPLOAD_ADDRESS_UNUSABLE'" class="trace-warning">供应商返回的文件信息或临时地址不可用。</p>
@@ -177,8 +182,8 @@ function time(value: string | null) {
           <pre>{{ exchange.curl }}</pre>
         </details>
         <details v-if="exchange.diagnostic"><summary>网络诊断 · 错误码与响应头</summary><pre>{{ JSON.stringify(exchange.diagnostic, null, 2) }}</pre></details>
-        <details><summary>Request · 实际请求（已脱敏）</summary><p v-if="exchange.requestBodyBytes != null">正文大小：{{ exchange.requestBodyBytes }} 字节</p><p v-if="exchange.requestBodySha256">正文 SHA-256：{{ exchange.requestBodySha256 }}</p><pre>{{ JSON.stringify({ method: exchange.method, url: exchange.endpoint, headers: exchange.headers, body: exchange.request }, null, 2) }}</pre></details>
-        <details><summary>Response · 实际响应（已脱敏）</summary><pre v-if="exchange.response != null">{{ JSON.stringify(exchange.response, null, 2) }}</pre><p v-else class="muted">尚未记录响应正文</p></details>
+        <details><summary>Request · 实际请求</summary><p class="muted">凭据已隐藏。临时媒体链接请勿外传。</p><p v-if="exchange.requestBodyBytes != null">正文大小：{{ exchange.requestBodyBytes }} 字节</p><p v-if="exchange.requestBodySha256">正文 SHA-256：{{ exchange.requestBodySha256 }}</p><pre>{{ JSON.stringify({ method: exchange.method, url: exchange.endpoint, headers: exchange.headers, body: exchange.request }, null, 2) }}</pre></details>
+        <details><summary>Response · 实际响应</summary><p class="muted">临时媒体链接可能已过期。无法还原或无权查看的地址仍隐藏。</p><pre v-if="exchange.response != null">{{ JSON.stringify(exchange.response, null, 2) }}</pre><p v-else class="muted">尚未记录响应正文</p></details>
       </div>
     </details>
     </details>
@@ -231,6 +236,8 @@ summary:focus-visible { outline:2px solid var(--el-color-primary); outline-offse
 .call-evidence details { border-top:1px solid var(--border); }
 .call-evidence details > summary { font-size:12px; min-height:32px; }
 .trace-warning { color:var(--el-color-warning); }
+.rejected .material-thumb { outline:2px solid var(--el-color-warning); }
+.material-row .trace-warning { overflow-wrap:anywhere; }
 .trace-timings { padding:6px 10px; background:var(--surface-raised); border-radius:6px; }
 .trace-timings > div { display:flex; justify-content:space-between; gap:12px; padding:3px 0; }
 .trace-timings dd { margin:0; }

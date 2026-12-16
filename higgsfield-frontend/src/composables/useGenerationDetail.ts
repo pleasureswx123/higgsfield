@@ -219,7 +219,7 @@ export function useGenerationDetail(identity: () => string | undefined) {
         const url = URL.createObjectURL(blob)
         const link = document.createElement('a')
         link.href = url
-        link.download = `output-${latest.id}`
+        link.download = `output-${latest.id}${blob.type === 'video/quicktime' ? '.mov' : ''}`
         link.click()
         setTimeout(() => URL.revokeObjectURL(url), 1000)
       } catch (cause) {

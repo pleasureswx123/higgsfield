@@ -1,7 +1,7 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessageBox, type FormInstance } from 'element-plus'
-import { copyElement, readElement, type ElementRecord } from '@/api/elements'
+import { moveElement, copyElement, readElement, type ElementRecord } from '@/api/elements'
 import { getProjects, type Project } from '@/api/projects'
 import { readBrief } from '@/api/projectWorkspace'
 import { ApiError } from '@/api/client'
@@ -11,6 +11,8 @@ type Payload = Parameters<typeof copyElement>[1]
 interface CopyRow {
   id: string
   projectId: string
+  revision: string
+  folderId: string | null
   sourceRevisionId: string
   hasMedia: boolean
   name: string
@@ -26,7 +28,9 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
     active = ref(visible()),
     opened = ref(false)
   const form = ref<FormInstance>(),
-    fields = reactive({ targetProjectId: '', items: [] as CopyRow[] })
+    fields = reactive({ targetFolderId: null as string | null, targetProjectId: '', items: [] as CopyRow[] })
+  const moving = ref(false)
+  const localMove = computed(() => moving.value && fields.items[0]?.projectId === fields.targetProjectId)
   const projects = ref<Project[]>([]),
     search = ref(''),
     page = ref(1),
@@ -40,16 +44,12 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
   const uncertain = computed(() => fields.items.some((item) => item.intent))
   const locked = computed(() => saving.value || uncertain.value)
   const remaining = computed(() => fields.items.filter((item) => !item.result))
-  let initialTarget = '',
-    initialRows: Record<string, string> = {}
+  let initialRows: Record<string, string> = {}
   const dirty = computed(
     () =>
       opened.value &&
       remaining.value.length > 0 &&
-      (fields.targetProjectId !== initialTarget ||
-        remaining.value.some(
-          (item) => JSON.stringify([item.name, item.alias]) !== initialRows[item.id],
-        )),
+      remaining.value.some(item => JSON.stringify([item.name, item.alias]) !== initialRows[item.id]),
   )
   const eligible = computed(
     () =>
@@ -59,7 +59,10 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
       allowed() &&
       !loading.value &&
       !checking.value &&
-      targetAllowed.value.includes('element:create') &&
+      !!fields.targetProjectId &&
+      (localMove.value ? targetAllowed.value.includes('element:edit') &&
+        remaining.value.some(item => item.folderId !== fields.targetFolderId) :
+        targetAllowed.value.includes('element:create')) &&
       remaining.value.length > 0 &&
       remaining.value.every(
         (item) =>
@@ -96,7 +99,6 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
     total.value = 0
     error.value = ''
     deferred = []
-    initialTarget = ''
     initialRows = {}
   }
   async function loadProjects() {
@@ -143,7 +145,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
       if (!controller.signal.aborted) checking.value = false
     }
   }
-  async function open(items: ElementRecord[]) {
+  async function open(items: ElementRecord[], move = false) {
     if (!alive || !active.value || !auth.token || !allowed() || locked.value) return
     const previous = epoch
     if (
@@ -155,6 +157,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
     )
       return
     clear()
+    moving.value = move
     const sources = JSON.parse(
       JSON.stringify([
         ...new Map(
@@ -178,6 +181,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
         if (!valid(ticket) || controller.signal.aborted) return
         if (
           data.element.projectId !== source.projectId ||
+          (move && data.element.revision !== source.revision) ||
           data.currentRevision.id !== source.currentRevisionId
         )
           throw new Error('所选元素已变化，请关闭并刷新列表后重新选择。')
@@ -186,15 +190,16 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
         loaded.push({
           id: source.id,
           projectId: source.projectId,
+          revision: data.element.revision,
+          folderId: data.element.folderId,
           sourceRevisionId: data.currentRevision.id,
           hasMedia: data.currentRevision.media.length > 0,
-          name: `Copy of ${data.element.name}`.slice(0, 200),
-          alias: '',
+          name: data.element.name,
+          alias: data.element.alias,
           error: '',
         })
       }
       fields.items = loaded
-      initialTarget = fields.targetProjectId
       initialRows = Object.fromEntries(
         loaded.map((item) => [item.id, JSON.stringify([item.name, item.alias])]),
       )
@@ -224,11 +229,17 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
       error.value = '待复制元素的别名不能重复。'
       return
     }
+    if (localMove.value) {
+      fields.items = fields.items.filter(item => item.result || item.folderId !== fields.targetFolderId)
+    }
     // 未成功项各自保留固定意图；未知结果绝不更换键或内容。
     for (const item of remaining.value)
       item.intent ||= {
         payload: {
           targetProjectId: fields.targetProjectId,
+          targetFolderId: fields.targetFolderId,
+          autoAlias: true,
+          moveRevision: moving.value ? item.revision : undefined,
           sourceRevisionId: item.sourceRevisionId,
           name: item.name.trim(),
           alias: item.alias.trim(),
@@ -245,7 +256,9 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
         const intent = item.intent!
         item.error = ''
         try {
-          const response = await copyElement(item.id, intent.payload, intent.key)
+          const response = localMove.value
+            ? await moveElement(item.id, { folderId: intent.payload.targetFolderId ?? null, revision: item.revision }, intent.key)
+            : await copyElement(item.id, intent.payload, intent.key)
           if (!valid(ticket)) return
           item.result = response.data
           item.intent = undefined
@@ -258,7 +271,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
               (cause.code >= 400 && cause.code < 500 && cause.code !== 408))
           if (definitive) item.intent = undefined
           item.error =
-            (cause instanceof Error ? cause.message : '复制失败') +
+            (cause instanceof Error ? cause.message : '操作失败') +
             (definitive ? '；可修改后重试。' : '；结果未知，重试将使用原请求。')
         }
       }
@@ -297,7 +310,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
   }
   watch(
     () => fields.targetProjectId,
-    () => void checkTarget(),
+    () => { fields.targetFolderId = null; void checkTarget() },
     { flush: 'sync' },
   )
   watch(page, () => void loadProjects())
@@ -373,7 +386,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
     dirty,
     confirmClose,
     uncertain,
-    remaining,
+    remaining, moving, localMove,
     open,
     close,
     filter,

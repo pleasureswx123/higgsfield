@@ -232,7 +232,7 @@ export async function request<T extends Envelope>(
             ? '请求过于频繁，请稍后重试'
             : status === 401
               ? '登录已过期，请重新登录'
-              : '暂时无法连接服务，请检查后端并重试'),
+              : '暂时无法连接服务，请稍后重试。'),
         status,
       )
     }

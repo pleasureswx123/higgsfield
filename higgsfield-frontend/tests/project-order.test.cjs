@@ -13,7 +13,7 @@ function setup(write) {
       if (id === 'vue') return { ...vue, onBeforeUnmount: fn => { hooks.unmount = fn } }
       if (id === '@/stores/auth') return { useAuthStore: () => auth }
       if (id === '@/stores/projectUpdates') return { useProjectUpdatesStore: () => updates }
-      if (id === 'element-plus') return { ElMessage: { error() {}, info() {} } }
+      if (id === 'element-plus' || id === '@/utils/studioMessage') return { studioMessage: { error() {}, info() {} } }
       if (id === '@/api/client') return { ApiError: class extends Error {} }
       return { putProjectOrder: write }
     },

@@ -53,7 +53,7 @@ export function referenceFileIssue(file: ReferenceFile, model?: ModelCapability 
     const video = kind === 'video'
     const label = video ? '视频' : '图片'
     if (video && !['video/mp4', 'video/quicktime'].includes(file.mimeType)) return '参考视频请选择 MP4 或 MOV'
-    if (video && Number(file.byteSize) > 200_000_000) return '每段参考视频最大为 200 MB，请压缩或更换视频'
+    if (video && Number(file.byteSize) > 500_000_000) return '每段参考视频最大为 500 MB，请压缩或更换视频'
     if (!video && !['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/tiff', 'image/gif', 'image/heic', 'image/heif'].includes(file.mimeType))
       return '参考图格式不支持，请转为 JPEG 或 PNG 后再添加'
     if (!video && Number(file.byteSize) >= 30_000_000) return '每张参考图片须小于 30 MB，请压缩或更换图片'
@@ -80,18 +80,17 @@ export function referenceFileIssue(file: ReferenceFile, model?: ModelCapability 
         ? `该片段仅 ${file.seconds} 秒，请换成至少 ${min} 秒的片段`
         : `该片段长 ${file.seconds} 秒，请截取 ${min}～${max} 秒后再添加`
   }
-  if (kind === 'video' && !beforeUpload) {
-    const minFps = h3 ? 23.976 : 24
+  // Seedance 由后端探测原片，必要时转换编码、帧率和音轨。H3 直接提交原片。
+  if (kind === 'video' && !beforeUpload && h3) {
+    const minFps = 23.976
     if (!file.videoCodec && file.frameRate == null)
       return '无法读取视频编码和帧率，请重新导出为 H.264 视频后上传，或更换素材'
     if (!file.videoCodec || !['h264', 'hevc'].includes(file.videoCodec))
       return '请将视频重新导出为 H.264 或 H.265 编码后上传'
     if (!Number.isFinite(file.frameRate) || Number(file.frameRate) < minFps || Number(file.frameRate) > 60)
       return `请将视频帧率设为 ${minFps}～60 FPS 后重新导出并上传`
-    const pcm = !h3 && file.mimeType === 'video/quicktime'
-    if (!Array.isArray(file.audioCodecs) || file.audioCodecs.some(codec =>
-      !['aac', 'mp3'].includes(codec) && !(pcm && codec.startsWith('pcm_'))))
-      return `请将视频音轨转为 AAC、MP3${pcm ? ' 或 PCM' : ''}，或移除音轨后重新上传`
+    if (!Array.isArray(file.audioCodecs) || file.audioCodecs.some(codec => !['aac', 'mp3'].includes(codec)))
+      return '请将视频音轨转为 AAC、MP3，或移除音轨后重新上传'
   }
   return ''
 }
@@ -211,9 +210,9 @@ export function appendCandidate(
     const mode = model.videoReferenceMode
     if (mode?.adaptiveFrameRatio && role === 'last_frame' && !roles.includes('first_frame'))
       throw new Error('请先选择首帧，再添加尾帧')
-    if (mode?.adaptiveFrameRatio && roles.some(r => r === 'first_frame' || r === 'last_frame') &&
+    if (model.inputMethod !== 'free' && mode?.adaptiveFrameRatio && roles.some(r => r === 'first_frame' || r === 'last_frame') &&
         roles.some(r => r !== 'first_frame' && r !== 'last_frame'))
-      throw new Error('首尾帧与普通参考素材不能混用，请移除其他参考素材后设置首尾帧，或切到自由创作使用参考素材')
+      throw new Error('当前模型不支持混合生成，请调整图片用途')
     const addedCount = byRole.size - beforeTotal
     const checkCount = (label: string, unit: string, after: number, limit: number) => {
       if (after > limit)

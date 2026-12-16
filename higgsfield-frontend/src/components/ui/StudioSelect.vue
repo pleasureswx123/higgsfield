@@ -15,6 +15,6 @@ function update(value: unknown) {
 <template>
   <Select :model-value="model || empty" :disabled="disabled" @update:model-value="update">
     <SelectTrigger v-bind="$attrs" class="studio-select"><SelectValue :placeholder="placeholder" /></SelectTrigger>
-    <SelectContent class="studio-select-content"><SelectItem v-for="option in options" :key="option.value" :value="option.value || empty">{{ option.label }}</SelectItem></SelectContent>
+    <SelectContent><SelectItem v-for="option in options" :key="option.value" :value="option.value || empty">{{ option.label }}</SelectItem></SelectContent>
   </Select>
 </template>

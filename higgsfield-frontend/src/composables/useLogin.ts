@@ -1,5 +1,5 @@
+import { studioMessage } from '@/utils/studioMessage'
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { getCaptcha } from '@/api/auth'
@@ -17,10 +17,10 @@ export function useLogin() {
     remember.value = checked === true
     if (!remember.value) {
       savedIdentity = undefined
-      try { forgetLogin() } catch { ElMessage.warning('浏览器限制存储，请在浏览器设置中清除本网站数据。') }
+      try { forgetLogin() } catch { studioMessage.warning('浏览器限制存储，请在浏览器设置中清除本网站数据。') }
     }
     try { saveRememberPreference(remember.value) }
-    catch { ElMessage.warning('浏览器未能保存此选择，下次打开时请重新确认。') }
+    catch { studioMessage.warning('浏览器未能保存此选择，下次打开时请重新确认。') }
   }
   async function restoreCredentials() {
     if (!remember.value) return
@@ -104,7 +104,7 @@ export function useLogin() {
         }
         else forgetLogin()
       } catch {
-        ElMessage.warning('已登录，但浏览器未能保存本次记住密码设置。')
+        studioMessage.warning('已登录，但浏览器未能保存本次记住密码设置。')
       }
       values.password = ''
       const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/home'

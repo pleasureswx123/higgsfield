@@ -128,6 +128,39 @@ class OutputArchiveTests(unittest.IsolatedAsyncioTestCase):
         )
         return OutputArchiveWorker(self.sessions, 'archive-worker', downloader, crypto), downloader
 
+    async def test_invalid_media_stops_but_probe_outage_retries(self):
+        worker, downloader = await self.archive_worker()
+        downloader.download.side_effect = ServiceWarning(data={'errorCode': 'MEDIA_VALIDATOR_UNAVAILABLE'})
+        self.assertEqual((await worker.process(self.identity, 1))['status'], 'failed')
+        async with self.sessions() as db:
+            output = await GeneratedOutputDao.get(db, self.identity)
+            self.assertIsNotNone(output.next_retry_time)
+            self.assertFalse(output.actual_metadata['archiveRecovery']['paused'])
+            revision = output.revision
+            await db.execute(text("UPDATE hf_generated_output SET next_retry_time=clock_timestamp()-interval '1 second'"))
+            await db.commit()
+        downloader.download.side_effect = ServiceWarning(data={'errorCode': 'MEDIA_INVALID'})
+        self.assertEqual((await worker.process(self.identity, revision))['status'], 'failed')
+        async with self.sessions() as db:
+            output = await GeneratedOutputDao.get(db, self.identity)
+            self.assertIsNone(output.next_retry_time)
+            self.assertEqual(output.actual_metadata['archiveRecovery']['reason'], 'invalid_metadata')
+        self.assertEqual(await worker.run_once(), [])
+
+    async def test_invalid_format_pauses_after_one_download(self):
+        worker, downloader = await self.archive_worker()
+        downloader.download.return_value['mime_type'] = 'image/unknown'
+        result = await worker.process(self.identity, 1)
+        self.assertEqual(result['status'], 'failed')
+        async with self.sessions() as db:
+            output = await GeneratedOutputDao.get(db, self.identity)
+            self.assertEqual(output.archive_state, '3')
+            self.assertIsNone(output.next_retry_time)
+            self.assertEqual(output.actual_metadata['archiveRecovery'],
+                             {'paused': True, 'attempts': 1, 'reason': 'unsupported_format'})
+        self.assertEqual(await worker.run_once(), [])
+        self.assertEqual(downloader.download.await_count, 1)
+
     async def test_worker_competition_downloads_once(self):
         worker, downloader = await self.archive_worker()
         results = await asyncio.gather(worker.process(self.identity, 1), worker.process(self.identity, 1))
@@ -160,7 +193,7 @@ class OutputArchiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(kind, 'video')
             job_id = int(url.rsplit('/', 1)[1])
             return dict(storage_key=f'media/{job_id:032x}', sha256='d' * 64, byte_size=72,
-                        mime_type='video/mp4', width=16, height=8, seconds=5)
+                        mime_type='video/quicktime' if job_id % 2 else 'video/mp4', width=16, height=8, seconds=5)
 
         downloader.download.side_effect = download
         competitors = [OutputArchiveWorker(self.sessions, f'archive-{i}', downloader, worker.crypto)

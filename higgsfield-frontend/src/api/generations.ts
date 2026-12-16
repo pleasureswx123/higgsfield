@@ -36,6 +36,19 @@ export interface GenerationSubmission {
   estimateToken?: string
 }
 export type VideoReferenceInput = Pick<GenerationSubmission, 'projectId' | 'modelVersionId' | 'references'> & { taskType?: 'edit' | 'extend'; extendDirection?: 'before' | 'after' }
+export interface PreparedReference {
+  ordinal: number
+  compiledOrdinal: number
+  assetVersionId: string
+  state: 'ready' | 'pending' | 'unregistered' | 'registering' | 'processing' | 'failed' | 'expired' | 'unknown'
+  url?: string
+  validUntil?: string
+  reason?: string
+}
+export const previewReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
+  request<{ code: number; data: PreparedReference[] }>({
+    url: '/api/v1/generations/preview-references', method: 'post', data, signal, timeout: 60000,
+  })
 export const prepareReferences = (data: VideoReferenceInput, signal: AbortSignal) =>
   request<{ code: number }>({
     url: '/api/v1/generations/prepare-references', method: 'post', data, signal, timeout: 300000,
@@ -100,6 +113,7 @@ export async function subscribeProjectActivity(projectId: string, signal: AbortS
 }
 
 export interface GenerationOutput {
+  archiveFailure?: 'unsupported_format' | 'invalid_metadata' | null
   archivePaused?: boolean
   archiveNextRetryAt?: string | null
   destinationIssue?: string | null
@@ -115,6 +129,7 @@ export interface GenerationOutput {
     format?: string
     revisedPrompt?: string
   }
+  sourceUrl?: string
   downloadRequests?: { startedAt: string; range?: string; conditional: boolean; httpStatus?: number; error?: string }[]
   archiveProgress?: { errorCode?: string; requests?: number; stage?: 'downloading' | 'verifying' | 'complete' | 'failed'; bytes?: number; totalBytes?: number | null; elapsedSeconds?: number
     bytesPerSecond?: number; networkSeconds?: number; writeSeconds?: number; verifySeconds?: number
@@ -160,7 +175,8 @@ export interface GenerationSnapshot extends GenerationSummary {
   sampleFinals?: SampleFinalSource['sampleFinals']
   execution?: {
     pollSummary?: { firstQueryAt?: string | null; resultAt?: string | null; resultWaitMs?: number | null; count: number; finishedCount: number; requestMs: number | null }
-    references?: { portrait?: boolean; assetVersionId?: string; ordinal: number; mediaType: string; transfers: {
+    references?: { portrait?: boolean; assetVersionId?: string; ordinal: number; mediaType: string;
+      rejection?: { name: string | null; reason: string; copyright: boolean }; transfers: {
       mode: 'upload' | 'inline' | 'reuse'; bytes: number | null; durationMs: number | null
     }[] }[]
     supplierWaits?: { operation: string; sent: boolean; finished: boolean; videoResultMs?: number | null; headersMs: number | null; bodyMs: number | null; elapsedMs: number | null }[]

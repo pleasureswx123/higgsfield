@@ -6,7 +6,7 @@ function setup(){
  const project=vue.ref('3'),disabled=vue.ref(false)
  runInNewContext(ts.transpileModule(readFileSync(join(__dirname,'../src/composables/useReferencePicker.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,Error,AbortController,require(id){
   if(id==='vue')return {...vue,onActivated:fn=>hooks.activate=fn,onDeactivated:fn=>hooks.deactivate=fn,onBeforeUnmount:fn=>hooks.close=fn}
-  if(id.includes('api/elements'))return {listElements:(...args)=>new Promise((resolve,reject)=>calls.push({args,resolve,reject})),readElement:async id=>({data:{currentRevision:{id:'20',media:[{assetVersionId:'11',isPrimary:true}]}}})}
+  if(id.includes('api/elements'))return {listElements:(...args)=>new Promise((resolve,reject)=>calls.push({args,resolve,reject})),readElement:async ()=>({data:{currentRevision:{id:'20',media:[{assetVersionId:'11',isPrimary:true}]}}})}
   if(id.includes('stores/auth'))return {useAuthStore:()=>auth}
   return {searchReferences:(...args)=>new Promise((resolve,reject)=>calls.push({args,resolve,reject}))}
  }})

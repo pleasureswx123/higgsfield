@@ -59,11 +59,14 @@ async def document_text(request: Request, version_id: ProjectId, db: Db, user: U
                                 headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 
+ElementRevisionQuery = Annotated[int | None, Query(alias='elementRevisionId', gt=0)]
+
+
 @asset_controller.get('/asset-versions/{version_id}/thumbnail', summary='授权读取素材图片缩略图')
 @asset_controller.head('/asset-versions/{version_id}/thumbnail', summary='授权读取素材缩略图元数据')
-async def thumbnail(request: Request, version_id: ProjectId, db: Db, user: User):
+async def thumbnail(request: Request, version_id: ProjectId, db: Db, user: User, element_revision_id: ElementRevisionQuery = None):
     stream, headers, mime, status = await AssetService.media(
-        db, user, version_id, request.headers.get('range'), head=request.method == 'HEAD', thumbnail=True
+        db, user, version_id, request.headers.get('range'), head=request.method == 'HEAD', thumbnail=True, element_revision_id=element_revision_id
     )
     if request.method == 'HEAD':
         return Response(headers=headers, media_type=mime, status_code=status)
@@ -73,10 +76,11 @@ async def thumbnail(request: Request, version_id: ProjectId, db: Db, user: User)
 @asset_controller.get('/asset-versions/{version_id}/preview', summary='授权媒体预览')
 @asset_controller.head('/asset-versions/{version_id}/preview', summary='授权预览元数据')
 async def preview(request: Request, version_id: ProjectId, db: Db, user: User,
+                  element_revision_id: ElementRevisionQuery = None,
                   video_model_version: Annotated[int | None, Query(alias='videoModelVersion', gt=0)] = None):
     stream, headers, mime, status = await AssetService.media(
         db, user, version_id, request.headers.get('range'), head=request.method == 'HEAD',
-        video_model_version=video_model_version,
+        video_model_version=video_model_version, element_revision_id=element_revision_id,
     )
     if request.method == 'HEAD':
         return Response(headers=headers, media_type=mime, status_code=status)
@@ -85,9 +89,9 @@ async def preview(request: Request, version_id: ProjectId, db: Db, user: User,
 
 @asset_controller.get('/asset-versions/{version_id}/download', summary='授权媒体下载')
 @asset_controller.head('/asset-versions/{version_id}/download', summary='授权下载元数据')
-async def download(request: Request, version_id: ProjectId, db: Db, user: User):
+async def download(request: Request, version_id: ProjectId, db: Db, user: User, element_revision_id: ElementRevisionQuery = None):
     stream, headers, mime, status = await AssetService.media(
-        db, user, version_id, request.headers.get('range'), download=True, head=request.method == 'HEAD'
+        db, user, version_id, request.headers.get('range'), download=True, element_revision_id=element_revision_id, head=request.method == 'HEAD'
     )
     if request.method == 'HEAD':
         return Response(headers=headers, media_type=mime, status_code=status)
@@ -159,8 +163,8 @@ async def add_version(request: Request, asset_id: ProjectId, payload: AssetVersi
 
 
 @asset_controller.get('/asset-versions/{version_id}', summary='读取授权素材固定版本详情')
-async def asset_version_detail(request: Request, version_id: ProjectId, db: Db, user: User):
-    return ResponseUtil.success(data=await AssetService.get_version(db, user, version_id))
+async def asset_version_detail(request: Request, version_id: ProjectId, db: Db, user: User, element_revision_id: ElementRevisionQuery = None):
+    return ResponseUtil.success(data=await AssetService.get_version(db, user, version_id, element_revision_id))
 
 
 @asset_controller.get('/assets/{asset_id}', summary='读取授权素材详情')

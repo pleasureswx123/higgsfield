@@ -7,7 +7,10 @@ DOCUMENT_MIME_TYPES = {
     'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 }
-MEDIA_MIME_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif', 'video/mp4', 'video/webm', 'video/quicktime', 'audio/mpeg', 'audio/wav'}
+ARCHIVE_VIDEO_TYPES = frozenset({'video/mp4', 'video/webm', 'video/quicktime'})
+ARCHIVE_IMAGE_TYPES = frozenset({'image/png', 'image/jpeg', 'image/webp'})
+ARCHIVE_MEDIA_TYPES = ARCHIVE_IMAGE_TYPES | ARCHIVE_VIDEO_TYPES
+MEDIA_MIME_TYPES = ARCHIVE_MEDIA_TYPES | {'image/heic', 'image/heif', 'audio/mpeg', 'audio/wav'}
 
 
 def asset_media_type(mime):

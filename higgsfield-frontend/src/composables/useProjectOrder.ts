@@ -1,5 +1,5 @@
+import { studioMessage } from '@/utils/studioMessage'
 import { ref, watch, onBeforeUnmount, type Ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import type { Project } from '@/api/projects'
 import { putProjectOrder } from '@/api/projectPreferences'
 import { ApiError } from '@/api/client'
@@ -27,7 +27,7 @@ export function useProjectOrder(projects: Ref<Project[]>) {
       if (cause instanceof ApiError && ((cause.code === 601 && cause.errorCode !== 'IDEMPOTENCY_IN_PROGRESS') || (cause.code >= 400 && cause.code < 500))) {
         intent = undefined; updates.orderLocked = false; updates.notify()
       }
-      ElMessage.error(error.value)
+      studioMessage.error(error.value)
     } finally { if (!signal.aborted) saving.value = false }
   }
   function move(source: string, target: string, after = false) {
@@ -36,7 +36,7 @@ export function useProjectOrder(projects: Ref<Project[]>) {
     const from = rows.findIndex(row => row.id === source), to = rows.findIndex(row => row.id === target)
     if (from < 0 || to < 0) return
     if (Boolean(rows[from].preference?.isPinned) !== Boolean(rows[to].preference?.isPinned)) {
-      ElMessage.info('置顶项目保持在前方，请在相同置顶状态的项目之间排序。'); return
+      studioMessage.info('置顶项目保持在前方，请在相同置顶状态的项目之间排序。'); return
     }
     const [item] = rows.splice(from, 1)
     rows.splice(rows.findIndex(row => row.id === target) + (after ? 1 : 0), 0, item)

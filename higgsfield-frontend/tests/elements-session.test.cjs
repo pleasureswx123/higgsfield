@@ -5,6 +5,7 @@ test('元素读取取消与账号切换隔离，确认后的恢复不跨账号�
  const exports={},auth=vue.reactive({token:'one',user:{permissions:[]}}),reads=[],writes=[];let confirm,close,activate,deactivate,confirmCount=0
  runInNewContext(ts.transpileModule(readFileSync(join(__dirname,'../src/composables/useElements.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{
   exports,AbortController,crypto:{randomUUID:()=> 'key'},require(id){
+      if (id === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
    if(id==='vue')return {...vue,onBeforeUnmount:fn=>{close=fn},onActivated:fn=>{activate=fn},onDeactivated:fn=>{deactivate=fn}}
    if(id==='element-plus')return {ElMessageBox:{confirm:()=>new Promise(resolve=>{confirmCount++;confirm=resolve})}}
    if(id.includes('stores/auth'))return {useAuthStore:()=>auth}

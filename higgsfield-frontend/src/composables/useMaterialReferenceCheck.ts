@@ -11,14 +11,15 @@ export function useMaterialReferenceCheck(model: () => ModelCapability | null, r
   const checking = ref(false), issue = ref(''), retryable = ref(false), revision = ref(0)
   const imageSizes = ref<Record<string, {width: number; height: number}>>({})
   const seconds = ref<Record<string, number>>({})
-  const selection = computed(() => (isGptImage2(model()) || model()?.kind === 'video') ? JSON.stringify(references().map(item =>
-    [item.assetVersionId, item.mediaRole])) : '')
+  const selection = computed(() => (isGptImage2(model()) || model()?.kind === 'video' || references().some(item => item.elementRevisionId)) ? JSON.stringify(references().map(item =>
+    [item.assetVersionId, item.mediaRole, item.elementRevisionId])) : '')
   watch([selection, () => model()?.versionId, () => model()?.inputMethod, revision], async (_, __, cleanup) => {
     const current = model()
     const controller = new AbortController()
     cleanup(() => controller.abort())
     issue.value = ''; checking.value = false; retryable.value = false
     if (!current || !selection.value) return
+    files.clear()
     const refs = references()
     if (isGptImage2(current) && refs.some(item => !current.referenceRules.roles[item.mediaRole]?.mediaTypes.includes('image'))) {
       issue.value = '当前模型只支持图片参考，请从创作栏移除不兼容的素材'
@@ -38,8 +39,10 @@ export function useMaterialReferenceCheck(model: () => ModelCapability | null, r
     if (!versions.length) return
     checking.value = true
     try {
-      await Promise.all(versions.filter(id => !files.has(id)).map(async id => {
-        const { data } = await readAssetVersion(id, controller.signal)
+      const contexts = new Map(refs.map(item => [item.assetVersionId + ':' + (item.elementRevisionId || ''), item]))
+      await Promise.all([...contexts.values()].map(async item => {
+        const id = item.assetVersionId
+        const { data } = await readAssetVersion(id, controller.signal, item.elementRevisionId)
         if (!controller.signal.aborted) {
           files.set(id, data.file)
           if (data.file.width && data.file.height)
@@ -58,8 +61,13 @@ export function useMaterialReferenceCheck(model: () => ModelCapability | null, r
           break
         }
       }
-    } catch {
-      if (!controller.signal.aborted) { issue.value = '无法检查已选素材，请重新检查'; retryable.value = true }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        const code = (cause as { errorCode?: string })?.errorCode
+        issue.value = code === 'REFERENCE_UNAVAILABLE' || code === 'REFERENCE_REVISION_MISMATCH'
+          ? '引用的元素已删除或不可用，请恢复元素或重新选择。' : '无法检查已选素材，请重新检查'
+        retryable.value = true
+      }
     } finally {
       if (!controller.signal.aborted) checking.value = false
     }

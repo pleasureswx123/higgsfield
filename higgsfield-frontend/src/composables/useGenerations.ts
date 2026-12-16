@@ -1,5 +1,6 @@
 import { onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { canRetainList } from '@/utils/listFeedback'
 import { libraryWindow } from '@/utils/libraryWindow'
 import {
   listGenerations,
@@ -12,7 +13,8 @@ export function useGenerations(projectId: () => string | undefined, active: () =
   const auth = useAuthStore()
   const rows = ref<GenerationSummary[]>([]),
     total = ref(0),
-    page = ref(1)
+    page = ref(1),
+    pageSize = ref(20)
   const creatorId = ref('')
   const creators = ref<Record<string, string>>({})
   watch([projectId, () => auth.token], () => {
@@ -26,6 +28,8 @@ export function useGenerations(projectId: () => string | undefined, active: () =
   const loading = ref(false),
     error = ref('')
   let controller: AbortController | undefined
+  let loadedPage = 0
+  let loadedPageSize = 0
   let deactivated = false
   let alive = true
   function clear() {
@@ -36,21 +40,19 @@ export function useGenerations(projectId: () => string | undefined, active: () =
     error.value = ''
   }
   async function refresh() {
-    clear()
+    controller?.abort()
     if (!alive || !active() || deactivated || !auth.token) return
     const current = new AbortController()
     controller = current
     loading.value = true
     error.value = ''
-    rows.value = []
-    total.value = 0
     try {
       const result = await listGenerations(
         {
           scope: projectId() ? 'project' : 'mine',
           projectId: projectId() || projectFilter(),
           pageNum: page.value,
-          pageSize: 20,
+          pageSize: pageSize.value,
           creatorId: projectId() && creatorId.value || undefined,
           kind: kind.value || undefined,
           state: state.value || undefined,
@@ -63,19 +65,29 @@ export function useGenerations(projectId: () => string | undefined, active: () =
         creators.value = result.creators ?? {}
         rows.value = result.rows
         total.value = result.total
+        loadedPage = page.value
+        loadedPageSize = pageSize.value
       }
     } catch (cause) {
-      if (!current.signal.aborted)
+      if (!current.signal.aborted) {
+        if (loadedPage !== page.value || loadedPageSize !== pageSize.value || !canRetainList(cause)) {
+          rows.value = []
+          total.value = 0
+        }
         error.value = cause instanceof Error ? cause.message : '生成记录加载失败'
+      }
     } finally {
       if (!current.signal.aborted) loading.value = false
     }
   }
   watch([projectId, projectFilter, creatorId, kind, state, category, dates], () => {
+    clear()
     page.value = 1
   })
+  // 翻页期间保留表格高度，避免先清空列表导致浏览器将滚动位置重置到顶部。
+  watch(pageSize, () => { page.value = 1 })
   watch(
-    [projectId, projectFilter, active, page, creatorId, kind, state, category, dates],
+    [projectId, projectFilter, active, page, pageSize, creatorId, kind, state, category, dates],
     () => {
       void refresh()
     },
@@ -102,5 +114,5 @@ export function useGenerations(projectId: () => string | undefined, active: () =
     }
   })
   onBeforeUnmount(() => { alive = false; clear() })
-  return { rows, total, page, creatorId, creators, kind, state, category, dates, loading, error, refresh }
+  return { rows, total, page, pageSize, creatorId, creators, kind, state, category, dates, loading, error, refresh }
 }

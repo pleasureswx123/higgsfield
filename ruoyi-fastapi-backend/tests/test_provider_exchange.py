@@ -13,6 +13,27 @@ from module_higgsfield.service.provider_http_service import ProviderHttpResult
 
 
 class ExchangeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_query_url_encrypted_and_bound_to_exchange(self):
+        from unittest.mock import patch
+        from module_higgsfield.service.credential_crypto_service import CredentialKeyring
+        from module_higgsfield.service.generation_trace_service import GenerationTraceService
+        ring = CredentialKeyring('test', {'test': b'x' * 32}, b'y' * 32)
+        saved = {}
+        async def save(identity, facts):
+            saved.update(facts)
+        link = 'https://media.example/test.mp4?signature=test'
+        action = AsyncMock(return_value=ProviderHttpResult('response', 200, {'Id': 'asset-1', 'URL': link}))
+        with patch.object(CredentialKeyring, 'from_environment', return_value=ring):
+            await Evidence.capture(self.transport(save), 'POST', 'v1/assets/get', b'{"Id":"asset-1"}',
+                                   'application/json', action)
+            self.assertNotIn(link, str(saved))
+            data = saved['response'].copy()
+            GenerationTraceService.restore_response('asset_get', saved, data, None, {})
+            self.assertEqual(data['URL'], link)
+            data = saved['response'].copy()
+            GenerationTraceService.restore_response('asset_get', saved | {'id': 'other'}, data, None, {})
+            self.assertNotIn(link, str(data))
+
     async def test_local_cancellation_records_evidence_and_propagates_without_retry(self):
         import asyncio
         records = []

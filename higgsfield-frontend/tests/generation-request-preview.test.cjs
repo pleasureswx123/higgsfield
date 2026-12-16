@@ -14,6 +14,48 @@ function load(name) {
   return result
 }
 const { generationRequestPreview } = load('generationRequestPreview')
+test('切换 Eva 和 Nova 丢弃迟到响应，关闭预览清空链接', async () => {
+  const vue = require('vue')
+  const source = fs.readFileSync(path.join(__dirname, '../src/composables/usePreparedReferencePreview.ts'), 'utf8')
+  const result = {}, calls = [], timers = []
+  const modules = {
+    vue,
+    '@/stores/auth': { useAuthStore: () => ({ token: 'test' }) },
+    '@/api/generations': { previewReferences: (payload, signal) => new Promise(resolve => calls.push({ payload, signal, resolve })) },
+  }
+  vm.runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: result, require: name => modules[name], AbortController,
+    setTimeout: fn => timers.push(fn), clearTimeout: () => {} })
+  const input = vue.ref({ modelVersionId: 'eva' })
+  const scope = vue.effectScope()
+  const state = scope.run(() => result.usePreparedReferencePreview(() => input.value, () => false))
+  const first = timers.shift()()
+  input.value = { modelVersionId: 'nova' }
+  const second = timers.shift()()
+  assert.ok(calls[0].signal.aborted)
+  calls[1].resolve({ data: [{ state: 'ready', url: 'asset://asset-nova' }] })
+  await second
+  calls[0].resolve({ data: [{ state: 'ready', url: 'asset://asset-eva' }] })
+  await first
+  assert.equal(state.rows.value[0].url, 'asset://asset-nova')
+  input.value = undefined
+  assert.equal(state.rows.value.length, 0)
+  scope.stop()
+})
+test('视频、图片与音频按素材版本展示链接，保留提示词的媒体序号', () => {
+  const refs = ['reference_video', 'reference_image', 'reference_audio'].map((mediaRole, ordinal) => ({
+    mediaRole, ordinal, assetVersionId: String(100 + ordinal), referenceKey: 'ref' + ordinal,
+  }))
+  const result = generationRequestPreview({ kind: 'video', requestPreview: { model: 'mm-nova-sd-2.5', native: true } },
+    { parameters: {}, prompt: { content: [{ content: [{ type: 'mention', referenceKey: 'ref0' }] }] } },
+    refs, false, refs.map(ref => ({ ...ref, compiledOrdinal: ref.ordinal, state: 'ready',
+      url: ref.ordinal === 0 ? 'asset://asset-registered' : 'https://provider.example/media/' + ref.assetVersionId })))
+  assert.equal(result.content[0].text, '视频 1')
+  for (const [i, part] of result.content.slice(1).entries()) {
+    assert.equal(part[part.type].url, i === 0 ? 'asset://asset-registered' : 'https://provider.example/media/' + (100 + i))
+  }
+})
 function preview(model, parameters, roles, sample = false, text = '转头') {
   const references = roles.map((mediaRole, ordinal) => ({ mediaRole, ordinal, assetVersionId: String(ordinal), referenceKey: 'ref' + ordinal }))
   return generationRequestPreview({ kind: model === 'mm-imagen2' ? 'image' : 'video', requestPreview: { model, native: true } },
@@ -31,6 +73,27 @@ test('透明背景在文生图与图片编辑预览中保留，旧版不补传',
   }
 })
 for (const model of ['mm-eva-sd-2.5', 'mm-nova-sd-2.5']) {
+  test(model + ' 混合参考按图片序号引导，纯首尾帧仍走原生用途', () => {
+    const result = preview(model, { ratio: '16:9' }, ['reference_video', 'reference_image', 'last_frame', 'reference_audio', 'first_frame'])
+    assert.equal(result.ratio, '16:9')
+    assert.equal(result.content[0].text, '视频以图片 3作为开始画面，以图片 2作为结束画面。尽量保持对应画面的构图和主体外观一致。\n转头')
+    assert.deepEqual(Array.from(result.content.slice(1), item => item.role), ['reference_video', 'reference_image', 'reference_image', 'reference_audio', 'reference_image'])
+    const tail = preview(model, {}, ['last_frame'], false, '')
+    assert.match(tail.content[0].text, /图片 1作为结束画面/)
+    assert.equal(tail.content[1].role, 'reference_image')
+    const native = preview(model, {}, ['first_frame', 'last_frame'], false, '')
+    assert.equal(native.ratio, 'adaptive')
+    assert.deepEqual(Array.from(native.content, item => item.role), ['first_frame', 'last_frame'])
+  })
+  test(model + ' 编辑与双向延长保留原片和额外图片、视频、音频', () => {
+    const roles = ['reference_video', 'reference_image', 'reference_video', 'reference_audio']
+    for (const [task, direction, prefix] of [['edit', undefined, '编辑'], ['extend', 'before', '向前延长'], ['extend', 'after', '向后延长']]) {
+      const result = preview(model, { omni_reference_task_type: task, extend_direction: direction }, roles)
+      assert.equal(result.omni_reference_task_type, task)
+      assert.equal(result.content[0].text, prefix + '视频 1。转头')
+      assert.deepEqual(Array.from(result.content.slice(1), item => item.role), roles)
+    }
+  })
   test(model + ' 延长方向与样片', () => {
     for (const [direction, prefix] of [['before', '向前'], ['after', '向后']]) {
       const result = preview(model, { omni_reference_task_type: 'extend', extend_direction: direction, bitrate_mode: 'high' }, ['reference_video'], true)
@@ -51,10 +114,10 @@ test('H3 首尾帧随图像画幅，声音和时长保留', () => {
   assert.equal(result.duration, 4)
   assert.equal(result.content[1].role, 'last_frame')
 })
-test('图片编辑尺寸、脱敏引用和 PNG 压缩', () => {
+test('图片编辑尺寸、素材版本链接和 PNG 压缩', () => {
   const result = preview('mm-imagen2', { aspect_ratio: '1:1', resolution: '2K', output_compression: 80 }, ['reference_image', 'reference_image'])
   assert.equal(result.size, '2048x2048')
   assert.equal(result.images.length, 2)
-  assert.equal(result.images[0], '[图片 1地址已脱敏]')
+  assert.equal(result.images[0], '[待核对]')
   assert.equal(result.output_compression, undefined)
 })

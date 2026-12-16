@@ -229,6 +229,49 @@ class VideoPlusRequestTests(unittest.TestCase):
             result = VideoPlusRequestService.video('mm-eva-sd-2.5', cap, snapshot, urls)
             self.assertEqual(result['ratio'], expected)
 
+    def test_seedance_guided_frames(self):
+        from copy import deepcopy
+        from module_higgsfield.entity.vo.model_capability_vo import MediaRoleRule
+
+        cap = capability()
+        rules = cap.reference_rules
+        rules.max_total = 6
+        rules.roles['first_frame'].min_count = 0
+        rules.roles['last_frame'] = rules.roles['first_frame'].model_copy()
+        rules.roles['reference_image'].max_count = 3
+        for kind in ('video', 'audio'):
+            rules.roles['reference_' + kind] = MediaRoleRule(mediaTypes=[kind], maxCount=1)
+
+        def build(alias, roles, paragraphs, native=True):
+            media = [dict(ordinal=i, mediaRole=role, mediaType=role.split('_')[1] if role in (
+                'reference_video', 'reference_audio') else 'image', seconds='5', mimeType='audio/wav', byteSize=100)
+                for i, role in enumerate(roles)]
+            snapshot = {'parameters': {'duration': 6}, 'compiled': {
+                'compilerVersion': 1, 'videoAdaptation': 1, 'media': media, 'promptParagraphs': paragraphs}}
+            original = deepcopy(snapshot)
+            urls = {i: SecretStr(f'https://example.com/{i}') for i in range(len(media))}
+            result = VideoPlusRequestService.video(alias, cap, snapshot, urls, native=native)
+            self.assertEqual(snapshot, original)
+            return result
+
+        mixed = ['reference_video', 'reference_image', 'last_frame', 'reference_audio', 'first_frame']
+        for alias in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5'):
+            result = build(alias, mixed, [[{'type': 'text', 'text': '参考'}, {'type': 'reference', 'ordinals': [1]}]])
+            self.assertEqual(result['content'][0]['text'],
+                             '视频以图片 3作为开始画面，以图片 2作为结束画面。尽量保持对应画面的构图和主体外观一致。\n参考图片 1')
+            self.assertEqual([row['role'] for row in result['content'][1:]], [
+                'reference_video', 'reference_image', 'reference_image', 'reference_audio', 'reference_image'])
+            self.assertNotIn('ratio', result)
+            tail = build(alias, ['last_frame'], [])['content']
+            self.assertIn('图片 1作为结束画面', tail[0]['text'])
+            self.assertEqual(tail[1]['role'], 'reference_image')
+        legacy = build('mm-eva-sd-2.5', ['first_frame', 'reference_image'], [], native=False)
+        self.assertEqual(legacy['omni_reference_task_type'], 'reference')
+        self.assertEqual(legacy['messages'][0]['content'][1]['role'], 'reference_image')
+        rules.roles['reference_image'].max_count = 2
+        with self.assertRaisesRegex(ValueError, '合计最多'):
+            build('mm-nova-sd-2.5', mixed, [])
+
     def test_seedance_frame_prompt_is_optional(self):
         cap = capability()
         cap.reference_rules.roles['last_frame'] = cap.reference_rules.roles['first_frame'].model_copy(update={'min_count': 0})

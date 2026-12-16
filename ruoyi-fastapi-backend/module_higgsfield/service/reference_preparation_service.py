@@ -25,13 +25,14 @@ from module_higgsfield.service.provider_http_service import ProviderHttpService
 from module_higgsfield.service.provider_upload_crypto_service import ProviderUploadCryptoService
 from module_higgsfield.service.provider_upload_service import ProviderUploadService
 from module_higgsfield.service.provider_upload_stream import ProviderUploadStream
+from module_higgsfield.service.project_workspace_service import WorkspaceService
 from module_higgsfield.service.reference_compile_service import ReferenceCompileService
 from module_higgsfield.service.reference_png_cache import upload_copy
 from module_higgsfield.service.storage_io_service import open_source
 from module_higgsfield.service.storage_service import StorageService
 from module_higgsfield.service.video_reference_adaptation import check_selected_visuals, selected_video_lengths
 from module_higgsfield.service.video_reference_padding import (
-    SEEDANCE_25, check_audio_inputs, check_image_roles,
+    SEEDANCE_25, seedance_frame_input, check_audio_inputs, check_image_roles,
     requires_copy,
     upload_policy,
 )
@@ -70,11 +71,13 @@ class ReferencePreparationService:
             stopped.set()
 
     @classmethod
-    async def prepare(cls, db, user, payload, disconnected):
+    async def prepare(cls, db, user, payload, disconnected, *, preview=False):
         project, model_id = int(payload.project_id), int(payload.model_version_id)
         async with cls.slots:
             if await disconnected():
                 return
+            if preview:
+                await WorkspaceService.authorize(db, user, project, 'asset:download')
             route = await GenerationRouteService.select(db, user, project, model_id, allow_queue=True)
             config = await ProviderDao.version(db, int(route['connectionVersionId']))
             row = await ModelCatalogDao.version(db, project, model_id)
@@ -100,8 +103,9 @@ class ReferencePreparationService:
             if image:
                 validate_image_references(media, temporary_upload=True)
             else:
-                check_audio_inputs(media, payload.task_type)
-                check_image_roles(alias, media, cap.reference_rules)
+                effective, _ = seedance_frame_input(alias, media, cap.reference_rules, payload.task_type)
+                check_audio_inputs(effective, payload.task_type)
+                check_image_roles(alias, effective, cap.reference_rules)
                 if alias == 'mm-eva-sd-2.5' or (
                     alias == 'mm-nova-sd-2.5' and 'last_frame' in cap.reference_rules.roles
                 ):
@@ -123,6 +127,8 @@ class ReferencePreparationService:
             )
             await db.commit()
             storage = StorageService()
+            rows = []
+            upload_crypto = ProviderUploadCryptoService(crypto.keyring)
             for item in media:
                 if await disconnected():
                     return
@@ -146,11 +152,20 @@ class ReferencePreparationService:
                 if await disconnected():
                     return
                 portrait = alias in SEEDANCE_25 and (item['mediaRole'] == 'reference_person' or item.get('virtualPortrait'))
+                if preview:
+                    result = await cls.preview_item(db, owner, transport, upload_crypto, item,
+                                                    padded.digest if padded else None, policy.required_seconds,
+                                                    site if portrait else None)
+                    # 编译时角色可能被归一化或合并，按原始引用序号回传。
+                    rows.extend({'ordinal': source['ordinal'], 'assetVersionId': str(item['assetVersionId']),
+                                 'compiledOrdinal': item['ordinal'], **result}
+                                for source in compiled['sources'] if source['compiledOrdinal'] == item['ordinal'])
+                    continue
                 await cls.prepare_item(
                     db,
                     owner,
                     transport,
-                    ProviderUploadCryptoService(crypto.keyring),
+                    upload_crypto,
                     storage,
                     key,
                     item,
@@ -159,6 +174,47 @@ class ReferencePreparationService:
                     policy.mime_limits[padded.mime if padded else item['mimeType']],
                     site if portrait else None,
                 )
+            if preview:
+                return rows
+
+    @staticmethod
+    async def preview_item(db, owner, transport, crypto, item, rendition, seconds, site):
+        """沿用正式上传的复用范围，不发起上传、注册、重试或生成。"""
+        scope = (int(item['assetVersionId']), owner['account_id'], owner['credential_version_id'])
+        if not site:
+            deadline = await JobLeaseDao.now(db) + timedelta(seconds=seconds)
+            upload = await ProviderUploadDao.reusable(db, *scope, deadline, rendition=rendition)
+            if not upload or not upload.url_ciphertext:
+                return {'state': 'pending'}
+            url = crypto.decrypt(upload.url_ciphertext, upload.provider_upload_id, upload.credential_version_id)
+            return {'state': 'ready', 'url': url, 'validUntil': (upload.expires_time - timedelta(seconds=seconds)).isoformat()}
+
+        upload = await ProviderUploadDao.registration(db, *scope, site, rendition=rendition)
+        if not upload:
+            return {'state': 'unregistered'}
+        call = await ProviderCallDao.get(db, upload.provider_call_id)
+        entry = call.response_metadata['assetRegistrations'][site]
+        if entry.get('state') != 'registered':
+            return {'state': 'registering' if entry.get('state') == 'registering' else 'unregistered'}
+        identity = entry.get('id')
+        # 查询期间释放数据库事务，下载签名地址不能替代人物素材 ID。
+        await db.commit()
+        try:
+            async with asyncio.timeout(6):
+                response = await transport.get_asset(identity)
+            body = response.body
+            state = VideoPlusAssetResponseService.status(
+                response.http_status or 0, body, expected_id=identity, expected_type=item['mediaType'].capitalize())
+            if body.get('ProjectName') and body['ProjectName'] != site:
+                return {'state': 'unknown'}
+        except (TimeoutError, ValueError):
+            return {'state': 'unknown'}
+        if state == 'Active':
+            return {'state': 'ready', 'url': 'asset://' + identity}
+        if state == 'Failed':
+            reason = VideoPlusAssetResponseService.rejection_reason(body)
+            return {'state': 'failed', 'reason': reason or '供应商未提供可展示的具体原因'}
+        return {'state': 'processing' if state == 'Processing' else 'expired'}
 
     @staticmethod
     async def intent(db, owner, operation, metadata, now):

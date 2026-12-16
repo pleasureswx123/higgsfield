@@ -24,7 +24,7 @@ function setup(overrides = {}) {
       if (id === '@/stores/projectUpdates') return { useProjectUpdatesStore: () => ({ notify: () => notifications.push('刷新') }) }
       if (id === 'vue-router') return { useRouter: () => router, onBeforeRouteLeave: fn => { hooks.leave = fn }, onBeforeRouteUpdate: fn => { hooks.update = fn } }
       if (id === '@/api/client') return { ApiError }
-      if (id === 'element-plus') return { ElMessage: { success: msg => messages.push(msg) }, ElMessageBox: { confirm: overrides.confirm || (async () => {}) } }
+      if (id === 'element-plus' || id === '@/utils/studioMessage') return { studioMessage: { success: msg => messages.push(msg) }, ElMessageBox: { confirm: overrides.confirm || (async () => {}) } }
       return api
     },
   })

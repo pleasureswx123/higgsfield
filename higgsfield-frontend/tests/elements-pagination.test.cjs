@@ -10,12 +10,13 @@ function setup(initiallyVisible = true) {
   const exports = {}, reads = [], auth = vue.reactive({ token: 'one', user: { permissions: [] } })
   let close
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useElements.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
-    exports, AbortController, require(id) {
+    exports, AbortController, Error, require(id) {
+      if (id === '@/utils/listFeedback') return require('./list-feedback-helper.cjs')
       if (id === 'vue') return { ...vue, onBeforeUnmount: fn => { close = fn }, onActivated() {}, onDeactivated() {} }
       if (id.includes('stores/auth')) return { useAuthStore: () => auth }
       if (id === 'element-plus') return { ElMessageBox: {} }
       return {
-        listElements: (project, params, signal) => new Promise(resolve => reads.push({ kind: 'elements', project, params, signal, resolve })),
+        listElements: (project, params, signal) => new Promise((resolve, reject) => reads.push({ kind: 'elements', project, params, signal, resolve, reject })),
         listElementTrash: (project, pageNum, signal) => new Promise(resolve => reads.push({ kind: 'trash', project, params: { pageNum }, signal, resolve })),
       }
     },
@@ -23,6 +24,30 @@ function setup(initiallyVisible = true) {
   const scope = vue.effectScope(), state = scope.run(() => exports.useElements('9007199254740993', () => visible.value))
   return { state, reads, auth, visible, close() { close(); scope.stop() } }
 }
+
+test('首次加载可重试，同条件刷新断网保留元素，筛选切换及撤权失败清空旧内容', async () => {
+  const h = setup()
+  h.reads[0].reject(new Error('断网')); await tick()
+  assert.equal(h.state.error.value, '断网')
+  const run = async (fault) => {
+    const pending = h.state.refresh()
+    if (fault) h.reads.at(-1).reject(fault)
+    else h.reads.at(-1).resolve({ rows: [{ id: 'hero' }], total: 1 })
+    await pending
+  }
+  await run()
+  assert.equal(h.state.error.value, '')
+  await run(new Error('断网'))
+  assert.equal(h.state.rows.value[0].id, 'hero')
+  assert.equal(h.state.total.value, 1)
+  h.state.search.value = '变化'
+  await run(new Error('断网'))
+  assert.equal(h.state.rows.value.length, 0)
+  await run()
+  await run(Object.assign(new Error('权限已变更'), { code: 403 }))
+  assert.equal(h.state.rows.value.length, 0)
+  h.close()
+})
 
 test('元素末页删除后回退有效页，刷新等待回退结果且不重复查询、不丢筛选', async () => {
   const h = setup()

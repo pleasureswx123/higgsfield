@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import LoadFailure from '@/components/shared/LoadFailure.vue'
 import { IconArrowLeft, IconFolder } from '@tabler/icons-vue'
 import { useProjectDetail } from '@/composables/useProjects'
 import { formatProjectDate, projectStatusLabels } from '@/utils/projects'
-import Button from '@/components/ui/Button.vue'
 import ProjectWorkspace from '@/components/projects/ProjectWorkspace.vue'
 const { project, loading, error, load, acceptProject } = useProjectDetail()
 </script>
@@ -12,10 +12,7 @@ const { project, loading, error, load, acceptProject } = useProjectDetail()
       ><IconArrowLeft :size="18" />我参与的项目</RouterLink
     >
     <p v-if="loading" class="project-loading" role="status">正在加载项目…</p>
-    <div v-else-if="error" class="project-error" role="alert">
-      <p>{{ error }}</p>
-      <Button variant="outline" @click="load">重新加载</Button>
-    </div>
+    <LoadFailure v-else-if="error" title="项目加载失败" :message="error" @retry="load" />
     <template v-else-if="project"
       ><header class="project-detail-header">
         <div class="project-detail-symbol"><IconFolder :size="38" /></div>

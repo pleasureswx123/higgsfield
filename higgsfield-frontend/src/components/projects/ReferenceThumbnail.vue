@@ -2,9 +2,9 @@
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { IconLoader2 } from '@tabler/icons-vue'
 import { useReferenceThumbnail } from '@/composables/useReferenceThumbnail'
-const props = defineProps<{ versionId: string; fill?: boolean; passive?: boolean; alt?: string; allowOriginal?: boolean }>()
+const props = defineProps<{ versionId: string; elementRevisionId?: string | null; fill?: boolean; passive?: boolean; alt?: string; allowOriginal?: boolean }>()
 const host = ref<HTMLElement>(), visible = ref(false)
-const { url, loading, error, load, mediaFailed } = useReferenceThumbnail(() => props.versionId, () => visible.value, () => Boolean(props.allowOriginal))
+const { url, loading, error, load, mediaFailed } = useReferenceThumbnail(() => props.versionId, () => visible.value, () => Boolean(props.allowOriginal), undefined, () => props.elementRevisionId)
 const displayedUrl = ref('')
 function onMediaLoad(event: Event) {
   displayedUrl.value = (event.currentTarget as HTMLImageElement).src

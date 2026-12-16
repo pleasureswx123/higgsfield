@@ -43,17 +43,19 @@ const emit = defineEmits<{ close: []; search: []; load: []; choose: [project: Pr
       />
       <Button variant="ghost" :disabled="saving || loading" @click="emit('search')">搜索</Button>
     </div>
-    <p v-if="loading" role="status">正在加载项目…</p>
-    <div v-else class="home-creation-projects">
-      <Button
-        v-for="project in projects"
-        :key="project.id"
-        variant="outline"
-        :disabled="saving"
-        @click="emit('choose', project)"
-        >{{ project.name }}</Button
-      >
-      <EmptyState v-if="!projects.length" compact>没有可选择的项目，请先创建项目或加入项目。</EmptyState>
+    <div class="project-picker-results">
+      <p v-if="loading" role="status">正在加载项目…</p>
+      <template v-else>
+        <Button
+          v-for="project in projects"
+          :key="project.id"
+          variant="outline"
+          :disabled="saving"
+          @click="emit('choose', project)"
+          >{{ project.name }}</Button
+        >
+        <EmptyState v-if="!projects.length" compact>没有可选择的项目，请先创建项目或加入项目。</EmptyState>
+      </template>
     </div>
     <ElPagination
       v-if="total > 10"
@@ -72,10 +74,3 @@ const emit = defineEmits<{ close: []; search: []; load: []; choose: [project: Pr
     >
   </ElDialog>
 </template>
-<style scoped>
-.home-creation-projects {
-  display: grid;
-  gap: 10px;
-  margin: 16px 0;
-}
-</style>
