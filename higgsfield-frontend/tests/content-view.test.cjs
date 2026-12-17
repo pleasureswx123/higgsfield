@@ -33,7 +33,7 @@ test('卡片尺寸有界递增且默认值保留原200像素基线', () => {
 })
 
 
-test('宽度连续变化时，素材和回收站每一行都铺满，图片保持同行等高', () => {
+test('宽度连续变化时，完整行铺满，尾行可留白，同行等高且最多放大 15%', () => {
   const wide = 16 / 9
   const groups = [
     [wide, wide, 1, wide, wide, wide, wide, wide, wide, 0.8, 2.35, 0.8, wide],
@@ -48,13 +48,14 @@ test('宽度连续变化时，素材和回收站每一行都铺满，图片保�
         assert.equal(widths.length, ratios.length)
         let used = 0, height = 0
         widths.forEach((value, index) => {
-          if (!used) height = (value - 2) / ratios[index]
-          assert.ok(Math.abs((value - 2) / ratios[index] - height) < 0.001)
+          if (!used) height = value / ratios[index]
+          assert.ok(Math.abs(value / ratios[index] - height) < 0.001)
+          assert.ok(height <= target * 1.15 + 0.001)
           used += (used ? 6 : 0) + value
           assert.ok(used <= width + 0.001)
           if (Math.abs(used - width) < 0.001) used = 0
         })
-        assert.equal(used, 0)
+        if (used) assert.ok(Math.abs(height - target) < 0.001)
       }
     }
   }
@@ -66,4 +67,23 @@ test('截图中的连续横屏素材自动分行，避免最后一行孤立放�
   assert.deepEqual(Array.from(widths), Array(6).fill(368))
   assert.equal(output.galleryCardWidths([1], 0, 240).length, 0)
   assert.ok(output.galleryCardWidths([0, NaN, Infinity], 900, 240).every(Number.isFinite))
+})
+
+
+test('全部素材与 S0040 往返时三张竖图保持当前档位，单张素材也不拉伸', () => {
+  const mixed = [16 / 9, 16 / 9, 1, 1, 1, 1, 1, 1, 1]
+  for (let size = 1; size <= 8; size++) {
+    const target = output.contentCardWidth(size) + 60
+    const before = output.galleryCardWidths(mixed, 1270, target)
+    for (const count of [1, 3]) {
+      const widths = output.galleryCardWidths(Array(count).fill(0.75), 1270, target)
+      assert.deepEqual(Array.from(widths), Array(count).fill(target * 0.75))
+    }
+    assert.deepEqual(output.galleryCardWidths(mixed, 1270, target), before)
+  }
+})
+
+test('等高画廊在放大上限内铺满，超限后按原尺寸左对齐', () => {
+  assert.deepEqual(Array.from(output.galleryCardWidths([1, 1], 558, 240)), [276, 276])
+  assert.deepEqual(Array.from(output.galleryCardWidths([1, 1], 559, 240)), [240, 240])
 })

@@ -33,7 +33,7 @@ const emit = defineEmits<{
   <Collapsible as="li" :open="expanded.has(folder.id)" @update:open="emit('toggle', folder)">
     <div class="folder-tree-row" :class="{ active: currentId === folder.id }" :style="{ '--folder-depth': path.length }">
       <span class="folder-leading-icon" :class="{ 'can-expand': folder.hasChildren || children[folder.id]?.length }">
-        <FolderIcon class="folder-default-icon" :size="24" :class="'folder-color-' + folder.color" />
+        <FolderIcon class="folder-default-icon" :size="21" :open="currentId === folder.id" :class="'folder-color-' + folder.color" />
         <CollapsibleTrigger v-if="folder.hasChildren || children[folder.id]?.length" as-child>
           <button
             class="folder-icon-button folder-expand-button"
@@ -101,10 +101,17 @@ const emit = defineEmits<{
 
 <style scoped>
 /* 图标与展开按钮共用位置，切换交互状态时名称不跳动。 */
-.folder-leading-icon { position:relative; display:grid; place-items:center; flex:0 0 28px; width:28px; height:28px; }
-.folder-expand-button { position:absolute; inset:0; width:28px; height:28px; border-radius:9px; opacity:0; color:var(--muted-foreground); }
-.folder-tree-row:is(:hover, :focus-within, :has(> .folder-hover-action[data-state="open"])) > .can-expand .folder-default-icon { opacity:0; }
-.folder-tree-row:is(:hover, :focus-within, :has(> .folder-hover-action[data-state="open"])) > .can-expand .folder-expand-button { opacity:1; background:var(--surface-hover); }
-.folder-tree-row:is(:hover, :focus-within, :has(> .folder-hover-action[data-state="open"])) > .folder-asset-count { display:none; }
-.folder-expand-button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+.folder-tree-row { transition:background-color .15s; }
+.folder-tree-row:not(.active):hover { background:color-mix(in srgb, var(--surface-hover) 52%, transparent); }
+.folder-leading-icon { position:relative; display:grid; place-items:center; flex:0 0 24px; width:24px; height:24px; }
+.folder-default-icon, .folder-expand-button { transition:opacity .15s; }
+.folder-expand-button { position:absolute; inset:0; width:24px; height:24px; border-radius:8px; opacity:0; color:var(--muted-foreground); background:color-mix(in srgb, var(--foreground) 5%, transparent); }
+.folder-expand-button svg { transition:transform .16s; }
+.folder-tree-row:is(:hover, :has(.folder-expand-button:focus-visible)) > .can-expand .folder-default-icon { opacity:0; }
+.folder-tree-row:is(:hover, :has(.folder-expand-button:focus-visible)) > .can-expand .folder-expand-button { opacity:1; }
+.folder-tree-row:is(.active, :hover, :focus-within, :has(> .folder-hover-action[data-state="open"])) > .folder-asset-count { display:none; }
+.folder-expand-button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+@media (prefers-reduced-motion: reduce) {
+  .folder-tree-row,.folder-default-icon,.folder-expand-button,.folder-expand-button svg { transition:none; }
+}
 </style>

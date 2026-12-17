@@ -27,7 +27,7 @@ import {
   type RecycleFolder,
 } from '@/api/folders'
 
-export function useFolders(projectId: string, visible: () => boolean = () => true) {
+export function useFolders(projectId: string, visible: () => boolean = () => true, initialSort: FolderSort = 'nameAsc') {
   const route = useRoute(),
     router = useRouter()
   const auth = useAuthStore()
@@ -60,7 +60,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
     pending = ref(false),
     error = ref(''),
     search = ref('')
-  const sort = ref<FolderSort>('nameAsc'),
+  const sort = ref<FolderSort>(initialSort),
     page = ref(1),
     total = ref(0),
     trash = ref(false)

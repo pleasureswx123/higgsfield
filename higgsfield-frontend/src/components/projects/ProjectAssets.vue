@@ -7,6 +7,9 @@ import PortraitBadge from './PortraitBadge.vue'
 import LoadingState from '@/components/shared/LoadingState.vue'
 import { useAssetQuickActions } from '@/composables/useAssetQuickActions'
 import { IconMusic, IconClipboard, IconLink, IconPlayerSkipBack, IconPlayerSkipForward } from '@tabler/icons-vue'
+import type { GenerationSummary } from '@/api/generations'
+import { galleryGenerations } from '@/utils/generationFeedback'
+import GalleryGenerationCard from './GalleryGenerationCard.vue'
 import GenerationDetail from './GenerationDetail.vue'
 import SampleFinalControls from './SampleFinalControls.vue'
 import AssetGenerationInfo from './AssetGenerationInfo.vue'
@@ -159,6 +162,7 @@ const props = defineProps<{
   canGenerate?: boolean
   useAsset?: UsePreviewAsset
   refreshKey: number
+  generations: GenerationSummary[]
   folderSettings: FolderViewSettings
 }>()
 const emit = defineEmits<{ useElements: [items: ElementRecord[], completed: () => void]; restoreFolders: [settings: FolderViewSettings]; create: []; selectionChange: [count: number]; contentsChanged: []; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
@@ -400,7 +404,8 @@ function applyFilters(value: AssetFilterValues) {
   dates.value = value.dates; includeDescendants.value = value.includeDescendants
   filter()
 }
-const layout = ref<'square' | 'masonry'>('square'), splitByDate = ref(false)
+const layout = defineModel<LibraryViewSettings['layout']>('layout', { required: true })
+const splitByDate = ref(false)
 const cardSize = defineModel<number>('cardSize', { required: true })
 const viewSettings = computed<LibraryViewSettings>(() => ({ ...props.folderSettings, layout: layout.value, cardSize: cardSize.value, splitByDate: splitByDate.value, fileType: fileType.value || null, activity: activity.value || null, dates: dates.value?.length ? [...dates.value] : null, includeDescendants: includeDescendants.value }))
 const galleryHost = ref<HTMLElement>()
@@ -410,10 +415,6 @@ useResizeObserver(galleryHost, entries => {
   // 标签页隐藏时保留最后一次有效宽度，重新显示时直接沿用原来的分行。
   if (width) galleryWidth.value = width
 })
-const dateGroups = computed(() => groupContentByDate(rows.value, splitByDate.value).map(group => ({
-  ...group,
-  widths: galleryCardWidths(group.rows.map(entry => entry.asset.file.width && entry.asset.file.height ? entry.asset.file.width / entry.asset.file.height : 0.8), galleryWidth.value, contentCardWidth(cardSize.value) + 60),
-})))
 const activeFilters = computed(() => {
   const values: { key: 'creatorId' | 'search' | 'fileType' | 'activity' | 'dates' | 'includeDescendants'; label: string }[] = []
   if (creatorId.value) values.push({ key: 'creatorId', label: `创建人：${creators.value[creatorId.value] || '已删除用户'}` })
@@ -426,13 +427,37 @@ const activeFilters = computed(() => {
   return values
 })
 // 后台刷新时维持已确认的空布局，切换目录和请求失败时不沿用旧结论。
+const galleryTasks = computed(() => {
+  if (!props.compact || !props.visible || error.value || (loading.value && !rows.value.length)
+    || creatorId.value || dates.value?.length || (activity.value && activity.value !== 'generated')) return []
+  const query = search.value.trim().toLowerCase()
+  return galleryGenerations(props.generations, props.projectId, props.folderId).filter(row =>
+    (!fileType.value || row.kind === fileType.value) && (!query || row.promptExcerpt?.toLowerCase().includes(query)))
+})
+const galleryTaskIds = computed(() => galleryTasks.value.map(row => row.id))
+// 占位卡只参与画廊分行，不进入素材选择、批量操作和分页计数。
+const dateGroups = computed(() => {
+  const groups = groupContentByDate(rows.value, splitByDate.value)
+  const tasks = groupContentByDate(galleryTasks.value, splitByDate.value)
+  const byDate = new Map(tasks.map(group => [group.key, group.rows]))
+  for (const group of tasks) {
+    if (!groups.some(item => item.key === group.key)) groups.push({ ...group, rows: [] })
+  }
+  if (tasks.length && splitByDate.value) groups.sort((a, b) => b.key.localeCompare(a.key))
+  return groups.map(group => {
+    const pending = byDate.get(group.key) ?? []
+    const ratios = group.rows.map(({ asset: { file } }) => file.width && file.height ? file.width / file.height : 0.8)
+    const widths = galleryCardWidths([...pending.map(() => 4 / 3), ...ratios], galleryWidth.value, contentCardWidth(cardSize.value) + 60)
+    return { ...group, pending, taskWidths: widths.slice(0, pending.length), widths: widths.slice(pending.length) }
+  })
+})
 const loadedFolder = ref<string | null | undefined>(undefined)
 watch([loading, error, () => props.folderId], ([busy, failure, folderId]) => {
   if (failure) loadedFolder.value = undefined
   else if (!busy) loadedFolder.value = folderId
 })
 const menuAction = computed(() => props.compact ? 'select' : 'click')
-const emptyForCreation = computed(() => Boolean(props.compact && props.canGenerate && loadedFolder.value === props.folderId && !error.value && total.value === 0 && !rows.value.length && !activeFilters.value.length))
+const emptyForCreation = computed(() => Boolean(props.compact && props.canGenerate && loadedFolder.value === props.folderId && !error.value && !galleryTasks.value.length && total.value === 0 && !rows.value.length && !activeFilters.value.length))
 watch([emptyForCreation, () => props.folderId], ([empty, folderId]) => emit('emptyChange', { folderId, empty }), { immediate: true })
 function restoreView(value: LibraryViewSettings) {
   layout.value = value.layout; cardSize.value = value.cardSize; splitByDate.value = value.splitByDate
@@ -579,7 +604,7 @@ watch(
     if (!allowed) pause()
   },
 )
-defineExpose({ includeDescendants })
+defineExpose({ includeDescendants, galleryTaskIds })
 </script>
 <template>
   <section class="asset-library" :class="{ 'asset-workspace': compact }" aria-label="项目素材">
@@ -615,7 +640,7 @@ defineExpose({ includeDescendants })
       <AssetLibraryControls
         v-model:layout="layout" v-model:card-size="cardSize" v-model:split-by-date="splitByDate"
         :creators="creators" :filters="{ search, creatorId, fileType, activity, dates, includeDescendants }" :conditions="activeFilters.map(condition => condition.label)"
-        :folder="Boolean(folderId)" :compact="compact" :loading="loading" :item-count="rows.length"
+        :folder="Boolean(folderId)" :loading="loading" :item-count="rows.length"
         @apply="applyFilters" @refresh="refresh" @select-all="selection.selectAll(true)"
       ><template #preference><LibraryViewPreference :key="projectId" :project-id="projectId" :settings="viewSettings" @restore="restoreView" /></template></AssetLibraryControls>
       <button v-if="items.length" type="button" class="folder-text-button" @click="uploadsOpen = !uploadsOpen">上传记录（{{ items.length }}）</button>
@@ -655,8 +680,13 @@ defineExpose({ includeDescendants })
     <LoadingState v-else-if="loading && !rows.length">正在加载素材…</LoadingState>
     <div v-else ref="galleryHost" :style="{ '--asset-card-width': `${contentCardWidth(cardSize)}px`, '--asset-row-height': `${contentCardWidth(cardSize) + 60}px` }">
     <section v-for="dateGroup in dateGroups" :key="dateGroup.key" class="asset-date-group">
-      <h4 v-if="splitByDate">{{ dateGroup.label }} · {{ dateGroup.rows.length }} 项</h4>
+      <h4 v-if="splitByDate">{{ dateGroup.label }} · {{ dateGroup.rows.length + dateGroup.pending.length }} 项</h4>
       <TransitionGroup tag="div" name="gallery-change" @before-leave="pinLeavingCard" :class="layout === 'masonry' ? 'asset-masonry' : compact ? 'asset-filmstrip' : 'asset-grid'">
+      <GalleryGenerationCard
+        v-for="(task, index) in dateGroup.pending" :key="'task-' + task.id" :row="task"
+        :width="layout === 'square' ? dateGroup.taskWidths[index] : undefined"
+        @detail="progressJob = task.id"
+      />
       <article v-for="(entry, entryIndex) in dateGroup.rows" :key="entry.id" class="asset-card"
         @contextmenu="cardMenus.get(entry.id)?.openAt($event)"
         :class="{ 'is-selected': selection.selected.value.includes(entry.asset.id), 'is-new-result': arrivals.highlighted.value.includes(entry.asset.id) }" :inert="batchBusy" :style="compact && layout === 'square' ? { width: dateGroup.widths[entryIndex] ? `${dateGroup.widths[entryIndex] - 0.05}px` : undefined, '--media-ratio': entry.asset.file.width && entry.asset.file.height ? entry.asset.file.width / entry.asset.file.height : 0.8 } : undefined">
@@ -690,9 +720,12 @@ defineExpose({ includeDescendants })
           </button>
           <button type="button" class="asset-round-action" aria-label="下载素材" :disabled="!canDownload || mediaLoading || batchBusy" :data-studio-hint="batchDownload.pending.value && batchDownload.currentId.value === entry.asset.id ? '下载中…' : canDownload ? '下载' : '暂无下载权限'" @click="canDownload && batchDownload.downloadOne(entry.asset)"><IconLoader2 v-if="batchDownload.pending.value && batchDownload.currentId.value === entry.asset.id" :size="19" class="animate-spin" /><IconDownload v-else :size="19" /></button>
         </div>
-        <span v-if="entry.asset.generated" class="asset-origin" role="img" data-studio-hint="AI 生成" aria-label="AI 生成"><IconSparkles :size="15" /></span>
-        <span v-else-if="entry.asset.uploaded" class="asset-origin" role="img" data-studio-hint="上传来源" aria-label="上传来源"><IconCloud :size="15" /></span>
-        <strong class="asset-name" :data-studio-hint="entry.name"><span v-if="stageLabel(entry.asset.videoOrigin)" class="asset-stage">{{ stageLabel(entry.asset.videoOrigin) }}</span><span class="asset-file-label">{{ entry.name }}</span><span v-if="entry.asset.author" class="asset-creator" :data-studio-hint="'创建人 ' + entry.asset.author.displayName"><span class="sr-only">创建人</span>{{ entry.asset.author.displayName }}</span></strong>
+        <button type="button" class="asset-name" tabindex="-1" @click="openMedia(entry.asset)" :data-studio-hint="entry.asset.generated ? undefined : entry.name">
+          <span v-if="stageLabel(entry.asset.videoOrigin)" class="asset-stage">{{ stageLabel(entry.asset.videoOrigin) }}</span>
+          <span v-if="!entry.asset.generated" class="asset-file-label">{{ entry.name }}</span>
+          <span v-if="entry.asset.generated" class="asset-origin" role="img" data-studio-hint="AI 生成" aria-label="AI 生成"><IconSparkles :size="15" /></span>
+          <span v-else-if="entry.asset.uploaded" class="asset-origin" role="img" data-studio-hint="上传来源" aria-label="上传来源"><IconCloud :size="15" /></span>
+        </button>
         <AssetCardMenu
           :ref="el => { if (el) cardMenus.set(entry.id, el as InstanceType<typeof AssetCardMenu>); else cardMenus.delete(entry.id) }"
           :compact="compact" :name="entry.name">
@@ -735,7 +768,7 @@ defineExpose({ includeDescendants })
       </TransitionGroup>
     </section>
     </div>
-    <section v-if="!loading && !error && !rows.length && !emptyForCreation" class="asset-empty" aria-label="素材列表为空">
+    <section v-if="!loading && !error && !rows.length && !galleryTasks.length && !emptyForCreation" class="asset-empty" aria-label="素材列表为空">
       <span class="asset-empty-icon"><IconSearch :size="28" aria-hidden="true" /></span>
       <template v-if="activeFilters.length">
         <h4>没有符合筛选条件的素材</h4>
@@ -880,15 +913,15 @@ defineExpose({ includeDescendants })
             <AssetGenerationInfo v-if="selected?.generation" :key="selected.currentVersionId" :info="selected.generation" :file="selected.file" :can-load="canGenerate" />
             <h3>详细信息</h3>
             <dl v-if="selected">
-              <dt>名称</dt><dd>{{ selected.name }}</dd>
-              <dt>来源</dt><dd>{{ selected.generation ? 'AI 生成' : selected.uploaded ? '上传素材' : '项目素材' }}</dd>
+              <template v-if="!selected.generated && !selected.generation"><dt>名称</dt><dd>{{ selected.name }}</dd></template>
+              <dt>来源</dt><dd>{{ selected.generated || selected.generation ? 'AI 生成' : selected.uploaded ? '上传素材' : '项目素材' }}</dd>
               <dt>类型</dt><dd>{{ selected.file.mimeType }}</dd>
               <dt>大小</dt><dd>{{ size(selected.file.byteSize) }}</dd>
-              <template v-if="selected.file.width && selected.file.height"><dt>尺寸</dt><dd>{{ selected.file.width }} × {{ selected.file.height }}</dd></template>
+              <template v-if="!selected.generated && !selected.generation && selected.file.width && selected.file.height"><dt>尺寸</dt><dd>{{ selected.file.width }} × {{ selected.file.height }}</dd></template>
               <template v-if="selected.file.seconds"><dt>时长</dt><dd>{{ selected.file.seconds }} 秒</dd></template>
-              <template v-if="previewEntry?.createTime"><dt>添加时间</dt><dd>{{ formatProjectDate(previewEntry.createTime) }}</dd></template>
+              <template v-if="!selected.generated && !selected.generation && previewEntry?.createTime"><dt>添加时间</dt><dd>{{ formatProjectDate(previewEntry.createTime) }}</dd></template>
             </dl>
-            <div v-if="selected?.linkedElements?.length && locationRoute.query.previewFrom !== 'elements'" class="preview-links">
+            <div v-if="selected?.linkedElements?.length && locationRoute.query.previewFrom !== 'elements'" class="preview-links asset-linked-elements">
               <h3>关联元素</h3>
               <button v-for="link in selected.linkedElements" :key="link.id + ':' + link.versionId" type="button"
                 :aria-label="'查看关联元素 ' + link.name" @click="showLink(link)">

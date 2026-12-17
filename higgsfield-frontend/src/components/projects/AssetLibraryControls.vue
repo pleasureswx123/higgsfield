@@ -2,10 +2,10 @@
 import { ref, watch } from 'vue'
 import { useTimeoutFn } from '@vueuse/core'
 import { ElCheckbox, ElDatePicker, ElInput, ElSelect, ElOption, ElTooltip } from 'element-plus'
-import { IconFilter, IconLayoutGrid, IconLayoutColumns, IconDots, IconRefresh, IconCheckbox } from '@tabler/icons-vue'
+import { IconFilter, IconDots, IconRefresh, IconCheckbox } from '@tabler/icons-vue'
 import Button from '@/components/ui/Button.vue'
 import StudioPopover from '@/components/ui/StudioPopover.vue'
-import { Slider } from '@/components/ui/slider'
+import GalleryViewMenu from './GalleryViewMenu.vue'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { assetMediaLabels, type AssetFileType } from '@/utils/assetFormats'
 
@@ -17,7 +17,7 @@ export interface AssetFilterValues {
   dates: string[] | null
   includeDescendants: boolean
 }
-const props = defineProps<{ filters: AssetFilterValues; creators: Record<string, string>; conditions: string[]; folder: boolean; compact?: boolean; loading: boolean; itemCount: number }>()
+const props = defineProps<{ filters: AssetFilterValues; creators: Record<string, string>; conditions: string[]; folder: boolean; loading: boolean; itemCount: number }>()
 const emit = defineEmits<{ apply: [value: AssetFilterValues]; refresh: []; selectAll: [] }>()
 const layout = defineModel<'square' | 'masonry'>('layout', { required: true })
 const cardSize = defineModel<number>('cardSize', { required: true })
@@ -72,18 +72,13 @@ function apply() {
       <footer><Button type="button" variant="ghost" class="library-neutral-button" @click="resetFilters">重置筛选</Button><span class="library-filter-feedback" role="status">{{ loading ? '正在筛选…' : searchPending ? '等待输入完成…' : '条件自动生效' }}</span></footer>
     </form>
   </StudioPopover>
-  <StudioPopover v-model:visible="viewOpen" placement="bottom-end" :width="304" popper-class="library-control-panel" @update:visible="open => { if (open) filterOpen = false }">
-    <template #reference><Button variant="outline" aria-label="素材视图"><IconLayoutGrid :size="16" />视图</Button></template>
-    <div class="library-view-form">
-      <div class="library-field"><span>排列方式</span><div class="library-layout-options" role="group" aria-label="素材布局">
-        <button type="button" :aria-pressed="layout === 'square'" @click="layout = 'square'"><IconLayoutGrid :size="20" />{{ compact ? '等高画廊' : '方形网格' }}</button>
-        <button type="button" :aria-pressed="layout === 'masonry'" @click="layout = 'masonry'"><IconLayoutColumns :size="20" />瀑布流</button>
-      </div></div>
-      <div class="library-field"><span>缩略图大小</span><div class="library-size-control"><span>小</span><Slider :model-value="[cardSize]" :min="1" :max="8" :step="1" aria-label="缩略图大小" @update:model-value="value => { if (value?.[0]) cardSize = value[0] }" /><span>大</span></div></div>
-      <ElCheckbox v-model="splitByDate">按日期分组</ElCheckbox>
-      <slot name="preference" />
-    </div>
-  </StudioPopover>
+  <GalleryViewMenu
+    v-model:open="viewOpen" v-model:layout="layout" v-model:card-size="cardSize"
+    @update:open="open => { if (open) filterOpen = false }"
+  >
+    <ElCheckbox v-model="splitByDate">按日期分组</ElCheckbox>
+    <slot name="preference" />
+  </GalleryViewMenu>
   <DropdownMenu :modal="false" @update:open="open => { if (open) { filterOpen = false; viewOpen = false } }">
     <DropdownMenuTrigger as-child><Button variant="outline" aria-label="素材更多操作"><IconDots :size="16" /></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="library-more-menu">

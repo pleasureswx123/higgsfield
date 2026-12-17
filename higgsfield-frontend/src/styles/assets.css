@@ -180,23 +180,35 @@
 
 /* 素材画廊按原始比例等高排列，文件信息收纳到操作菜单。 */
 .asset-filmstrip { display:flex; flex-wrap:wrap; align-items:flex-start; gap:6px; }
-.asset-workspace .asset-card { padding:0; gap:0; border-radius:0; }
-/* 给浏览器留出亚像素取整余量，剩余宽度由同行卡片均分。 */
-.asset-filmstrip .asset-card { flex:1 0 auto; width:calc(var(--asset-row-height, 260px) * var(--media-ratio, 1) + 2px); min-width:0; max-width:100%; }
+.asset-workspace .asset-card { padding:0; gap:0; border:0; border-radius:0; }
+/* 按画廊计算的宽度排列，避免少量卡片被再次拉伸。 */
+.asset-filmstrip .asset-card { flex:0 0 auto; width:calc(var(--asset-row-height, 260px) * var(--media-ratio, 1)); min-width:0; max-width:100%; }
 .asset-filmstrip .asset-preview-button { width:100%; height:auto; max-height:75dvh; aspect-ratio:var(--media-ratio, 1); }
 .asset-workspace .asset-preview-button { border-radius:0; padding:0; overflow:hidden; }
 .asset-file-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.asset-creator { max-width:32%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; font-weight:400; color:var(--muted-foreground); }
-.asset-workspace .asset-card > .asset-name { display:flex; align-items:center; gap:6px; height:32px; line-height:32px; padding:0 32px 0 7px; font-size:12px; font-weight:600; background:var(--surface); border-top:1px solid var(--border); }
+.asset-card > .asset-name {
+  display:flex; align-items:center; gap:6px; min-width:0; padding:0; border:0;
+  color:inherit; background:transparent; text-align:left; font-weight:600; cursor:pointer;
+}
+.asset-workspace .asset-card > .asset-name {
+  position:absolute; inset:auto 0 0; z-index:1; width:100%; height:32px; padding:0 9px;
+  font-size:12px; line-height:18px; color:#fff; text-shadow:0 1px 2px #000, 0 0 2px #000b;
+}
+.asset-workspace .asset-name .asset-origin { color:#fff; filter:drop-shadow(0 1px 2px #000); }
+.asset-name:not(:has(.asset-file-label)) .asset-origin { margin-left:auto; }
+.asset-workspace .asset-name .asset-stage { margin:0; background:#0006; color:#fff; border-color:#fff4; }
+.asset-workspace .asset-media-badges { bottom:36px; }
+.asset-workspace .asset-video-track { z-index:2; }
+@container (max-width: 210px) {
+  .asset-workspace .asset-name .asset-stage { display:none; }
+}
 .asset-card-action-menu { display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
 .asset-workspace .asset-card-actions { position:absolute; right:4px; bottom:3px; z-index:2; }
 .asset-workspace-toolbar { margin-bottom:10px; }
 
 .asset-preview-button { position:relative; }
 .asset-last-viewed { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:7px; background:rgb(0 0 0 / 38%); color:#fff; font-size:12px; font-weight:600; pointer-events:none; }
-.asset-origin { position:absolute; right:7px; bottom:8px; color:var(--muted-foreground); display:flex; }
-.asset-workspace .asset-card:has(.asset-origin) > .asset-name { padding-right:56px; }
-.asset-workspace .asset-card:has(.asset-origin) .asset-card-actions { right:28px; }
+.asset-origin { display:flex; flex:none; color:var(--muted-foreground); }
 
 .asset-video-play { position:absolute; inset:0; display:grid; place-items:center; color:#fff; filter:drop-shadow(0 2px 5px #0009); pointer-events:none; }
 .asset-video-play:has(+ .asset-last-viewed) { z-index:1; }
@@ -224,7 +236,6 @@
 @keyframes asset-selection-enter { from { opacity:0; translate:0 12px; } to { opacity:1; translate:0 0; } }
 @media(max-width:700px) { .asset-selection-dock { left:50%; max-width:calc(100vw - 24px); bottom:12px; } }
 @media(prefers-reduced-motion:reduce) { .asset-selection-dock { animation:none; } }
-.asset-workspace .asset-card:has(.asset-origin) .asset-card-actions { right:10px; }
 .asset-workspace .asset-card:has(.quick-element) .asset-card-actions { top:94px; }
 .asset-workspace .asset-card { container-type:inline-size; }
 .asset-hover-shortcuts,.asset-more-trigger { pointer-events:none; }
@@ -315,7 +326,7 @@
 .asset-preview-info dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0; padding: 12px; border-radius: 12px; background: var(--surface-raised); font-size: 12px; line-height:18px; }
 .asset-preview-info dt, .asset-preview-location > span { color: var(--muted-foreground); }
 .asset-preview-info dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric:tabular-nums; font-weight:400; }
-.asset-preview-location { margin-top: 8px; padding: 12px; background: var(--surface-raised); border-radius: 12px; font-size: 12px; }
+.asset-preview-location, .preview-links.asset-linked-elements { margin: 8px 0 0; padding: 12px; background: var(--surface-raised); border-radius: 12px; font-size: 12px; }
 .asset-preview-location > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .asset-preview-comments .media-comments { margin-top: 0; border-top: 0; padding: 0 4px; }
 .asset-preview-dialog--expanded .asset-preview-layout { grid-template-columns: minmax(0, 1fr); }
@@ -445,6 +456,15 @@
 .preview-links button span:first-of-type,.preview-links small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .preview-links small { max-width:40%; color:var(--muted-foreground); }
 .preview-links button span:last-child { font-size:18px; }
+.asset-linked-elements > h3 { margin:0 0 4px; }
+.asset-linked-elements > button {
+  min-height:32px; padding:6px 10px; border-radius:8px;
+  background:var(--surface-hover); font-size:12px; font-weight:500;
+}
+.asset-linked-elements > button:is(:hover,:focus-visible) {
+  background:color-mix(in srgb, var(--surface-hover) 85%, var(--foreground));
+}
+.asset-linked-elements small { font-size:11px; font-weight:400; }
 @media (prefers-reduced-motion:no-preference) {
   .studio-preview-enter-active { transition:opacity .16s ease-out; }
   .studio-preview-leave-active { transition:opacity .1s ease-in; }

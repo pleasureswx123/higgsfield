@@ -50,7 +50,7 @@ import { useCreationProgress } from '@/composables/useCreationProgress'
 import { useImageCreationMethod } from '@/composables/useImageCreationMethod'
 import { useVideoReferenceCheck } from '@/composables/useVideoReferenceCheck'
 import { useGenerationSubmit } from '@/composables/useGenerationSubmit'
-const props = defineProps<{ actions?: string[]; canDownload?: boolean; projectId: string; activity: GenerationActivityState; initialPrompt?: string; initialKind?: 'image' | 'video'; hidden?: boolean; dock?: boolean; landing?: boolean; emptyFolder?: boolean; projectName?: string; canCreateFolder?: boolean; currentFolder?: string | null }>()
+const props = defineProps<{ galleryTaskIds?: string[]; actions?: string[]; canDownload?: boolean; projectId: string; activity: GenerationActivityState; initialPrompt?: string; initialKind?: 'image' | 'video'; hidden?: boolean; dock?: boolean; landing?: boolean; emptyFolder?: boolean; projectName?: string; canCreateFolder?: boolean; currentFolder?: string | null }>()
 const emit = defineEmits<{ assetsChanged: [folders: (string | null)[]]; foldersChanged: [] }>()
 const route = useRoute()
 const router = useRouter()
@@ -698,7 +698,7 @@ watch(notice, value => {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <GenerationFeedbackCard v-if="latestSubmitted || progress.awaitingAccepted.value" class="dock-extra" :inert="compact"
+    <GenerationFeedbackCard v-if="(latestSubmitted && (!galleryTaskIds?.includes(latestSubmitted.id) || progress.error.value || generationFeedback(latestSubmitted).tone === 'warning')) || progress.awaitingAccepted.value" :compact="dock || emptyFolder" class="dock-extra" :inert="compact"
       :row="latestSubmitted" :awaiting="progress.awaitingAccepted.value" :error="progress.error.value" :loading="progress.loading.value"
       @refresh="progress.reload()" @detail="taskId = $event" />
     <div ref="composerArea" class="creation-composer-area">

@@ -7,11 +7,11 @@ import type { TrashEntry } from '@/api/projectTrash'
 import { useRefreshFeedback } from '@/composables/useStudioFeedback'
 import { studioMessage } from '@/utils/studioMessage'
 import { useIntervalFn, useResizeObserver } from '@vueuse/core'
-import { IconArrowBackUp, IconCheck, IconLayoutColumns, IconLayoutGrid, IconRefresh, IconTrash, IconX } from '@tabler/icons-vue'
+import { IconArrowBackUp, IconRefresh, IconTrash, IconX } from '@tabler/icons-vue'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Slider } from '@/components/ui/slider'
+import GalleryViewMenu from './GalleryViewMenu.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import StudioPopover from '@/components/ui/StudioPopover.vue'
+import type { LibraryViewSettings } from '@/api/viewPreferences'
 import Button from '@/components/ui/Button.vue'
 import LoadingState from '@/components/shared/LoadingState.vue'
 import { useProjectTrash } from '@/composables/useProjectTrash'
@@ -65,17 +65,8 @@ watch(result, value => { if (value) studioMessage.success(value) })
 watch(error, value => { if (value && !open.value) studioMessage.error(value) })
 const filters = computed(() => (['all', 'generated', 'element', 'upload', 'folder'] as const).filter(key =>
   key === 'all' || kinds.value.includes(key === 'generated' || key === 'upload' ? 'asset' : key)))
-const layouts = { square: '方形网格', masonry: '瀑布流' }
-const layout = ref<keyof typeof layouts>('masonry')
+const layout = defineModel<LibraryViewSettings['layout']>('layout', { required: true })
 const cardSize = defineModel<number>('cardSize', { required: true })
-const squareSize = ref(4)
-const activeSize = computed({
-  get: () => layout.value === 'masonry' ? cardSize.value : squareSize.value,
-  set: (value: number) => {
-    if (layout.value === 'masonry') cardSize.value = value
-    else squareSize.value = value
-  },
-})
 const galleryHost = ref<HTMLElement>()
 const galleryWidth = ref(0)
 useResizeObserver(galleryHost, entries => {
@@ -85,7 +76,7 @@ useResizeObserver(galleryHost, entries => {
 })
 const rowHeight = computed(() => contentCardWidth(cardSize.value) + 60)
 const ratios = computed(() => rows.value.map(item => item.width && item.height ? item.width / item.height : 0.8))
-const widths = computed(() => layout.value === 'masonry'
+const widths = computed(() => layout.value === 'square'
   ? galleryCardWidths(ratios.value, galleryWidth.value, rowHeight.value) : [])
 const now = ref(Date.now())
 useIntervalFn(() => { now.value = Date.now() }, 60000)
@@ -110,25 +101,13 @@ function restoreSelected() {
         </TabsList>
       </Tabs>
       <Button variant="ghost" class="refresh" aria-label="刷新回收站" data-studio-hint="刷新" :disabled="busy" @click="refresh()"><IconRefresh :size="15" /></Button>
-      <StudioPopover placement="bottom-end" :width="224">
-        <template #reference><Button variant="ghost" aria-label="查看" class="view"><IconLayoutGrid :size="15" />查看</Button></template>
-        <div class="trash-view">
-          <span>布局</span>
-          <button v-for="(text, key) in layouts" :key="key" type="button" :aria-pressed="layout === key" @click="layout = key">
-            <component :is="key === 'square' ? IconLayoutGrid : IconLayoutColumns" :size="17" />{{ text }}
-            <IconCheck v-if="layout === key" :size="15" />
-          </button>
-          <span>卡片大小</span>
-          <Slider :model-value="[activeSize]" :min="1" :max="layout === 'masonry' ? 8 : 6" :step="1"
-            aria-label="卡片大小" @update:model-value="value => { if (value?.[0]) activeSize = value[0] }" />
-        </div>
-      </StudioPopover>
+      <GalleryViewMenu v-model:layout="layout" v-model:card-size="cardSize" />
     </div>
     <div v-if="uncertainCount" role="status">有 {{ uncertainCount }} 项恢复结果尚未确认。
       <Button variant="outline" :disabled="busy" @click="batch.retryUncertain">重试确认原请求</Button>
     </div>
-    <div v-if="rows.length" ref="galleryHost" class="trash-cards" :class="layout === 'masonry' ? 'asset-filmstrip' : 'square'"
-      :style="{ '--asset-card-width': (120 + squareSize * 40) + 'px', '--asset-row-height': rowHeight + 'px' }">
+    <div v-if="rows.length" ref="galleryHost" class="trash-cards" :class="layout === 'masonry' ? 'asset-masonry' : 'asset-filmstrip'"
+      :style="{ '--asset-card-width': contentCardWidth(cardSize) + 'px', '--asset-row-height': rowHeight + 'px' }">
       <TransitionGroup name="gallery-change" @before-leave="pinLeavingCard">
       <TrashCard v-for="(item, index) in rows" :key="item.id" :item="item" :project-id="projectId" :now="now"
         :style="{ '--media-ratio': ratios[index], width: widths[index] ? widths[index] - 0.05 + 'px' : undefined }"
@@ -181,16 +160,10 @@ h2 { margin:0 auto 0 0; font-size:14px; font-weight:650; color:var(--foreground)
 .project-trash .clear:hover:enabled { background:color-mix(in srgb,var(--foreground) 90%,var(--background)); }
 .toolbar { margin:12px 0; padding-bottom:12px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
 .toolbar .refresh { margin-left:auto; padding:0 8px; }
-.toolbar .view,.toolbar .refresh { color:var(--muted-foreground); }
-.asset-filmstrip > article { flex:1 0 auto; min-width:0; max-width:100%; width:calc(var(--asset-row-height) * var(--media-ratio) + 2px); border:1px solid var(--border); }
-.square { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(min(100%, var(--asset-card-width)),1fr)); --trash-aspect:1; }
+.toolbar .refresh { color:var(--muted-foreground); }
+.asset-filmstrip > article { flex:0 0 auto; min-width:0; max-width:100%; width:calc(var(--asset-row-height) * var(--media-ratio)); border:0; }
+.asset-masonry > article { margin-bottom:16px; border:0; }
 .more { display:flex; margin:20px auto; }
-.trash-view { display:grid; gap:4px; font-size:13px; padding-bottom:8px; }
-.trash-view span { font-size:12px; color:var(--muted-foreground); padding:6px 5px; }
-.trash-view button { display:flex; gap:8px; align-items:center; min-height:32px; padding:6px 9px; border:0; border-radius:7px; background:transparent; color:var(--foreground); cursor:pointer; }
-.trash-view button:is(:hover,:focus-visible,[aria-pressed=true]) { background:var(--studio-highlight); }
-.trash-view button svg + svg { margin-left:auto; }
-.trash-view button + span { border-top:1px solid var(--border); margin:4px 0 8px; padding-top:12px; }
 .batch { position:sticky; z-index:18; bottom:24px; margin:16px auto 0; width:fit-content; max-width:100%; flex-wrap:wrap; padding:10px 12px; background:var(--surface); border:1px solid var(--border); border-radius:16px; box-shadow:0 8px 28px #0003; }
 .batch { margin-top:auto; }
 .batch strong { padding:0 5px; white-space:nowrap; }

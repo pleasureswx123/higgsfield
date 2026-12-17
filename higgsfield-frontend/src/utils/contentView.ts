@@ -22,6 +22,7 @@ export function contentCardWidth(size = 4) {
 export function galleryCardWidths(ratios: number[], width: number, targetHeight: number, gap = 6) {
   if (!ratios.length || !Number.isFinite(width) || width <= 0) return []
   const aspects = ratios.map(value => Number.isFinite(value) && value > 0 ? value : 0.8)
+  const maxHeight = targetHeight * 1.15
   const costs = new Array<number>(aspects.length + 1).fill(Infinity)
   const ends = new Array<number>(aspects.length)
   const heights = new Array<number>(aspects.length)
@@ -31,9 +32,13 @@ export function galleryCardWidths(ratios: number[], width: number, targetHeight:
     for (let end = start + 1; end <= aspects.length; end++) {
       sum += aspects[end - 1]
       const count = end - start
-      const available = width - (count - 1) * gap - count * 2
+      const available = width - (count - 1) * gap
       if (available <= 0 && count > 1) break
-      const height = Math.max(0, available) / sum
+      const fillHeight = Math.max(0, available) / sum
+      // 中间行继续尝试加入下一张，避免留白使浏览器把下一行的卡片挤进来。
+      if (end < aspects.length && fillHeight > maxHeight) continue
+      // 尾行需要放大超过 15% 才能铺满时，保持用户设定的尺寸并靠左排列。
+      const height = fillHeight > maxHeight ? targetHeight : fillHeight
       const cost = count * (height - targetHeight) ** 2 + costs[end]
       if (cost < costs[start]) {
         costs[start] = cost
@@ -47,7 +52,7 @@ export function galleryCardWidths(ratios: number[], width: number, targetHeight:
   const widths: number[] = []
   for (let start = 0; start < aspects.length; start = ends[start]) {
     for (let i = start; i < ends[start]; i++) {
-      widths.push(Math.min(width, aspects[i] * heights[start] + 2))
+      widths.push(Math.min(width, aspects[i] * heights[start]))
     }
   }
   return widths

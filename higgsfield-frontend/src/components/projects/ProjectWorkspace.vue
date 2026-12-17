@@ -238,7 +238,7 @@ watch(
   />
 
   </TabsContent>
-  <ProjectFolders @use-elements="useElements" @empty-change="emptyFolderState = $event" ref="folderWorkspace" @selection-change="selectedAssetCount = $event"
+  <ProjectFolders :generations="activity.rows.value" @use-elements="useElements" @empty-change="emptyFolderState = $event" ref="folderWorkspace" @selection-change="selectedAssetCount = $event"
     v-if="brief?.allowedActions.includes('asset:read')"
     v-show="tab === 'folders'"
     :visible="route.params.id === projectId"
@@ -264,7 +264,7 @@ watch(
     :use-error="useError"
     @use="useElements"
   />
-  <ProjectCreation :actions="brief?.allowedActions" :can-download="brief?.allowedActions.includes('asset:download')" :current-folder="tab === 'folders' && typeof route.query.folder === 'string' ? route.query.folder : null" :can-create-folder="brief?.allowedActions.includes('folder:write')" @folders-changed="folderWorkspace?.refreshAll()" ref="creation" :activity="activity" :dock="tab === 'folders' && !folderLanding" :landing="tab === 'creation' || folderLanding" :empty-folder="folderLanding" :project-name="project.name" @assets-changed="folders => folderWorkspace?.refreshGenerated(folders)"
+  <ProjectCreation :gallery-task-ids="tab === 'folders' ? folderWorkspace?.galleryTaskIds : undefined" :actions="brief?.allowedActions" :can-download="brief?.allowedActions.includes('asset:download')" :current-folder="tab === 'folders' && typeof route.query.folder === 'string' ? route.query.folder : null" :can-create-folder="brief?.allowedActions.includes('folder:write')" @folders-changed="folderWorkspace?.refreshAll()" ref="creation" :activity="activity" :dock="tab === 'folders' && !folderLanding" :landing="tab === 'creation' || folderLanding" :empty-folder="folderLanding" :project-name="project.name" @assets-changed="folders => folderWorkspace?.refreshGenerated(folders)"
     v-if="brief?.allowedActions.includes('generation:create')"
     v-show="creationVisible"
     :hidden="!creationVisible"

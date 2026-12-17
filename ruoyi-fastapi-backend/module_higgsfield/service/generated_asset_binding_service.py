@@ -1,7 +1,6 @@
 """生成图片和视频自动成为提交目录素材；由持有任务及输出锁的归档事务调用。"""
 
-import re
-import unicodedata
+from zoneinfo import ZoneInfo
 
 from module_higgsfield.entity.vo.asset_formats import media_extension
 from module_higgsfield.dao.asset_dao import AssetDao
@@ -12,37 +11,9 @@ from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion, HfFold
 class GeneratedAssetBindingService:
     @staticmethod
     def output_name(job, output, file):
-        """从原始提示词摘取画面描述，保留任务号和输出序号以区分同题素材。"""
-        prompt = job.input_snapshot.get('prompt') or {}
-        paragraphs = prompt.get('content', []) if isinstance(prompt, dict) else []
-        lines = [
-            ''.join(node.get('text', '') for node in paragraph.get('content', [])
-                    if node.get('type') == 'text')
-            for paragraph in paragraphs
-        ]
-        text = re.sub(r'https?://\S+', ' ', '\n'.join(lines))
-        # 引用标签用于选择素材，文件名只保留标签旁的画面描述。
-        text = re.sub(r'(?:以\s*)?@(?:Image|Video|Audio|图像|图片|视频|音频)\s*\d+\s*(?:中的?|里的?)?', '', text, flags=re.I)
-        clauses = re.split(r'[，。！？；：\n]|[,;!?]', text)
-        parts = []
-        for clause in clauses:
-            clause = re.sub(r'为场景\s*$', '', clause)
-            clause = re.sub(r'^\s*拍一段', '', clause)
-            clause = re.sub(r'^\s*(?:请(?:帮我)?|帮我)?(?:生成|绘制|制作|创作)(?:一[张幅段个条])?', '', clause)
-            clause = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', clause)
-            clause = ' '.join(clause.split()).strip(' ._-')
-            if not clause or re.fullmatch(r'\d+(?:\.\d+)?\s*秒|(?:单一)?连续镜头|一镜到底', clause):
-                continue
-            clause = ''.join(' ' if unicodedata.category(char).startswith('P') else char for char in clause)
-            clause = ' '.join(clause.split())
-            if not clause:
-                continue
-            parts.append(clause)
-            if len(parts) == 2:
-                break
-        title = ' '.join(parts)[:24].rstrip().replace(' ', '-')
-        fallback = '生成图片' if output.kind == 'image' else '生成视频'
-        return f'{title or fallback}-{job.job_id}-{output.ordinal + 1}.{media_extension(file.mime_type)}'
+        """按任务创建时的北京时间、任务编号及输出序号命名新素材。"""
+        created = job.create_time.astimezone(ZoneInfo('Asia/Shanghai'))
+        return f'nt_{created:%Y%m%d_%H%M%S}_{job.job_id:06d}_{output.ordinal + 1:02d}.{media_extension(file.mime_type)}'
 
     @staticmethod
     async def bind(db, job, output, file, now, worker):

@@ -265,8 +265,7 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
         ? loaded.references.find(item => item.mediaRole === 'reference_video') : undefined
       preservedBody.value = legacySource ? { ...loaded.body, sourceVideoVersionId: legacySource.assetVersionId } : loaded.body
       const savedReferences = loaded.references || []
-      const restoredReferences = modelReferences(model, savedReferences)
-      references.value = restoredReferences
+      references.value = modelReferences(model, savedReferences)
       prompt.value = loaded.body.prompt.content
         .map((paragraph) =>
           paragraph.content.map((node) => (node.type === 'text' ? node.text : '[引用]')).join(''),
@@ -278,10 +277,12 @@ export function useCreationDraft(projectId: string, defaultFolder: () => string 
       parameters.value = { ...loaded.body.parameters }
       page.value = 1
       q.value = ''
-      // 旧草稿曾保存固定比例，让自动保存记录当前首帧模式的有效参数。
-      saved.value = restoredReferences !== savedReferences || (frameRatioLocked.value && loaded.body.parameters.ratio !== 'adaptive')
-        ? JSON.stringify({ kind: loaded.kind, body: loaded.body, references: savedReferences })
-        : signature.value
+      // 用服务端原参数和引用作基准，恢复时移除旧码率、调整比例等变化也要触发自动保存。
+      saved.value = JSON.stringify({
+        kind: loaded.kind,
+        body: { ...body.value, parameters: loaded.body.parameters },
+        references: savedReferences,
+      })
       notice.value = modelWarning
       await load()
     } catch (cause) {

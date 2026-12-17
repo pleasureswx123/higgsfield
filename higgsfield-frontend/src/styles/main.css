@@ -1408,8 +1408,9 @@ p {
 .project-nav-icon svg { flex:none; }
 .sidebar-projects.in-project { margin-top:28px; flex:1; min-height:0; }
 #project-sidebar-tree { max-height:none; height:100%; overflow:auto; }
-#project-sidebar-tree .folder-tree-row { min-width:0; gap:3px; padding:2px 5px; padding-left:calc(5px + var(--folder-depth, 0) * 20px); margin-bottom:3px; border-radius:12px; min-height:40px; }
+#project-sidebar-tree .folder-tree-row { min-width:0; gap:3px; padding:0 5px; padding-left:calc(22px + var(--folder-depth, 0) * 16px); margin-bottom:2px; border-radius:12px; min-height:36px; }
 #project-sidebar-tree .folder-tree-label { min-width:0; gap:8px; font-size:13px; }
+#project-sidebar-tree .folder-tree-row > .folder-tree-label { padding-block:6px; font-weight:600; }
 #project-sidebar-tree .folder-tree-label span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #project-sidebar-tree .folder-tree-children { padding-left:0; }
 .folder-hover-action, .folder-node-menu { opacity:0; }
@@ -1517,8 +1518,9 @@ p {
 .studio-mobile-sheet > button { display:grid; place-items:center; width:28px; height:28px; border:0; background:transparent; color:var(--muted-foreground); cursor:pointer; }
 
 /* 默认让数量靠右；悬停或键盘聚焦时才显示紧凑的行内操作。 */
-#project-sidebar-tree .folder-tree-row > .folder-asset-count { min-width:20px; padding:0 4px; text-align:right; }
+#project-sidebar-tree .folder-tree-row > .folder-asset-count { min-width:20px; padding:0 7px 0 0; text-align:right; }
 #project-sidebar-tree .folder-tree-row > .folder-hover-action { display:none; flex:0 0 20px; width:20px; height:24px; padding:2px; }
+#project-sidebar-tree .folder-tree-row.active > .folder-hover-action,
 #project-sidebar-tree .folder-tree-row:hover > .folder-hover-action,
 #project-sidebar-tree .folder-tree-row:focus-within > .folder-hover-action,
 #project-sidebar-tree .folder-tree-row:has(> .folder-hover-action[data-state="open"]) > .folder-hover-action { display:inline-flex; opacity:1; }

@@ -252,6 +252,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
   border-radius: 8px;
   min-height: 58px;
   max-height: min(280px, 40dvh);
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 0 4px;
   border: 0;
@@ -289,14 +290,18 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
 .replace-search + .mention-scroll .mention-option { min-height:42px; padding:4px 8px; }
 :deep(.prompt-element-tag) {
   cursor:pointer;
-  display: inline;
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  line-height: 1.35;
   padding: 2px 6px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--primary) 18%, transparent);
   color: var(--mention-foreground, var(--foreground));
   font-weight: 650;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
 }
 .mention-option {
   display: flex;

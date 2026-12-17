@@ -52,7 +52,7 @@ article { break-inside:avoid; background:var(--surface-raised); position:relativ
 article.selected::after { content:''; position:absolute; inset:0; border:2px solid var(--foreground); pointer-events:none; }
 .asset-filmstrip .cover { max-height:75dvh; }
 .asset-filmstrip .cover img { object-fit:contain; }
-.cover { position:relative; aspect-ratio:var(--trash-aspect, var(--media-ratio)); background:var(--surface); overflow:hidden; }
+.cover { position:relative; aspect-ratio:var(--media-ratio); background:var(--surface); overflow:hidden; }
 img { width:100%; height:100%; display:block; object-fit:cover; }
 .fallback { position:absolute; inset:0; display:grid; justify-items:center; align-content:center; gap:10px; padding:12px; color:var(--muted-foreground); font-size:12px; }
 .fallback span,.name { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

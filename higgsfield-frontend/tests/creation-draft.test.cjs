@@ -221,6 +221,49 @@ test('创作参数按类型分页，切换清空旧列表并拒绝迟到响应',
   hooks.unmount()
 })
 
+test('Seedance 旧草稿去掉历史码率后自动更新原修订，再次打开不重复保存', async (t) => {
+  const parameters = { ratio: '16:9', duration: 5, resolution: '720p', generate_audio: true }
+  const references = ['video', 'audio', 'image'].map((type, ordinal) => ({
+    referenceKey: String(ordinal + 1), assetVersionId: ['98', '97', '99'][ordinal],
+    mediaRole: 'reference_' + type, ordinal,
+  }))
+  const prompt = { schemaVersion: 1, type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: '五声鼓点，鼓槌起落。' }, { type: 'mention', referenceKey: '3' },
+  ] }] }
+  let record = {
+    id: '207', projectId: '9', kind: 'video', revision: '1', references,
+    body: { modelVersionId: '6', folderId: '74', sourceJobId: '42', prompt,
+      parameters: { ...parameters, bitrate_mode: 'standard' } },
+  }
+  let writes = 0
+  const { state, hooks } = harness({
+    getModelCatalog: async () => ({ rows: [{ kind: 'video', versionId: '6',
+      menuMeta: { aliases: ['mm-eva-sd-2.5'] }, referenceRules: { roles: {} },
+      parametersSchema: { properties: {} } }], total: 1 }),
+    getCreationDraft: async () => ({ data: record }),
+    saveCreationDraft: async (draft, projectId, kind, body, key, refs) => {
+      writes++
+      record = { ...draft, projectId, kind, body, references: refs, revision: '2' }
+      return { data: record }
+    },
+  }, () => true, true)
+  t.after(hooks.unmount)
+  await state.openDraft('207')
+  assert.equal(state.dirty.value, true)
+  await new Promise(resolve => setTimeout(resolve, 1050))
+  assert.equal(writes, 1)
+  assert.equal(state.draft.value.id, '207')
+  assert.equal(state.draft.value.revision, '2')
+  assert.deepEqual(JSON.parse(JSON.stringify(record.body)), {
+    schemaVersion: 1, modelVersionId: '6', folderId: '74', sourceJobId: '42', prompt, parameters,
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(record.references)), references)
+  assert.equal(state.dirty.value, false)
+  await state.openDraft('207')
+  assert.equal(state.dirty.value, false)
+  assert.equal(writes, 1)
+})
+
 test('新视频草稿默认 Eva，打开已有 Nova 草稿及刷新目录时保留原版本', async () => {
   const video = (versionId, displayName, alias) => ({
     versionId, displayName, kind: 'video', menuMeta: { aliases: [alias] },

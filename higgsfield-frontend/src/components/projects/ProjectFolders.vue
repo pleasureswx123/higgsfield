@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import EmptyState from '@/components/shared/EmptyState.vue'
+import FolderIcon from './FolderIcon.vue'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import type { UsePreviewAsset } from '@/composables/useVideoAssetMenu'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useFolderPresentation } from '@/composables/useFolderPresentation'
 import ProjectTrash from './ProjectTrash.vue'
 import { studioMessage } from '@/utils/studioMessage'
@@ -11,7 +12,6 @@ import ProjectAssets from './ProjectAssets.vue'
 import '@/styles/folders.css'
 import {
   ElDialog,
-  ElPopover,
   ElForm,
   ElFormItem,
   ElInput,
@@ -20,12 +20,14 @@ import {
   ElPagination,
   type FormRules,
 } from 'element-plus'
-import { IconFolder, IconPlus, IconTrash, IconSearch, IconSparkles } from '@tabler/icons-vue'
+import { IconFolder, IconPlus, IconTrash, IconSearch, IconSparkles, IconSortDescending, IconCheck, IconX } from '@tabler/icons-vue'
 import { useFolders } from '@/composables/useFolders'
-import type { FolderColor } from '@/api/folders'
+import type { FolderColor, FolderSort } from '@/api/folders'
 import FolderTreeNode from './FolderTreeNode.vue'
 import Button from '@/components/ui/Button.vue'
+import type { GenerationSummary } from '@/api/generations'
 const props = defineProps<{
+  generations: GenerationSummary[]
   projectActions?: string[]
   projectId: string
   visible?: boolean
@@ -39,10 +41,22 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ useElements: [items: import('@/api/elements').ElementRecord[], completed: () => void]; create: []; selectionChange: [count: number]; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
 const destinationTreeBusy = ref(false)
-// 暂时隐藏侧栏文件夹搜索入口，需要时可重新开启。
-const folderSearchEnabled = false
+const folderQuery = ref('')
+const searchInput = ref<InstanceType<typeof ElInput>>()
+const searchOpen = ref(false)
+const searchTrigger = ref<HTMLButtonElement>()
+const sortOptions = { createdAsc: '最早创建', createdDesc: '最近创建', updatedDesc: '最近修改', nameAsc: '名称 A-Z', nameDesc: '名称 Z-A' } as const
+const sorting = ref(false)
+async function toggleSearch(open: boolean) {
+  searchOpen.value = open
+  folderQuery.value = ''
+  await nextTick()
+  if (open) searchInput.value?.focus()
+  else searchTrigger.value?.focus()
+}
 const assetRefreshKey = ref(0)
 const assetPanel = ref<InstanceType<typeof ProjectAssets>>()
+const galleryLayout = ref<'square' | 'masonry'>('square')
 const gallerySize = ref(3)
 const {
   active,
@@ -93,11 +107,29 @@ const {
   startDestinationCreate,
   createInDestination,
   transfer,
-} = useFolders(props.projectId, () => props.visible !== false)
+} = useFolders(props.projectId, () => props.visible !== false, props.sidebar ? 'createdDesc' : 'nameAsc')
 watch(error, value => { if (value && !trash.value && props.visible !== false) studioMessage.error(value) })
 const personal = useFolderPresentation(expanded, loadTree)
 const orderedRoots = computed(() => personal.arrange(roots.value))
 const orderedChildren = computed(() => Object.fromEntries(Object.entries(children).map(([id, values]) => [id, personal.arrange(values)])))
+const { usePersonalOrder } = personal
+async function sortFolders(value: FolderSort) {
+  if (sorting.value || (value === sort.value && !usePersonalOrder.value)) return
+  sorting.value = true
+  sort.value = value
+  usePersonalOrder.value = false
+  try {
+    await loadTree()
+    for (const id of [...expanded]) await loadTree(id)
+  } finally {
+    sorting.value = false
+  }
+}
+const matchingFolders = computed(() => {
+  const query = folderQuery.value.trim().toLowerCase()
+  const folders = [...roots.value, ...Object.values(children).flat()]
+  return personal.arrange(folders.filter(folder => folder.name.toLowerCase().includes(query)))
+})
 async function refreshAll() {
   await refresh()
   assetRefreshKey.value++
@@ -107,7 +139,7 @@ async function refreshGenerated(folders: (string | null)[]) {
   if (folders.includes(currentId.value) || assetPanel.value?.includeDescendants) assetRefreshKey.value++
   await refreshCounts()
 }
-defineExpose({ refreshAll, refreshGenerated })
+defineExpose({ refreshAll, refreshGenerated, galleryTaskIds: computed(() => assetPanel.value?.galleryTaskIds) })
 watch(pending, (value, before) => {
   if (before && !value) assetRefreshKey.value++
 })
@@ -131,24 +163,51 @@ const rules: FormRules = {
   <section class="folder-workspace">
     <Teleport to="#project-sidebar-tree" :disabled="!sidebar">
     <aside v-show="visible !== false" class="folder-sidebar" aria-label="项目文件夹">
+      <div v-if="sidebar && searchOpen" class="folder-inline-search" @keydown.esc.stop="toggleSearch(false)">
+        <ElInput ref="searchInput" v-model="folderQuery" placeholder="查找文件夹……" aria-label="查找文件夹">
+          <template #prefix><IconSearch :size="15" /></template>
+          <template #suffix>
+            <button class="folder-icon-button" aria-label="关闭搜索" @click="toggleSearch(false)"><IconX :size="14" /></button>
+          </template>
+        </ElInput>
+      </div>
+      <div v-else-if="sidebar" class="folder-section-title">
+        <span>文件夹</span>
+        <button ref="searchTrigger" class="folder-icon-button" aria-label="搜索文件夹" title="搜索文件夹" @click="toggleSearch(true)"><IconSearch :size="16" /></button>
+        <DropdownMenu :modal="false">
+          <DropdownMenuTrigger as-child>
+            <button class="folder-icon-button" aria-label="文件夹排序" :title="'文件夹排序 · ' + sortOptions[sort]"><IconSortDescending :size="16" /></button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" :side-offset="7" class="folder-sort-menu">
+            <DropdownMenuLabel class="folder-sort-title">排序方式</DropdownMenuLabel>
+            <DropdownMenuItem v-for="(label, value) in sortOptions" :key="value" :disabled="sorting" @select="sortFolders(value)">
+              {{ label }}<IconCheck v-if="sort === value" class="folder-sort-check" aria-label="已选中" />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
       <div class="folder-sidebar-scroll">
       <div class="folder-heading" :class="{ active: navigationActive !== false && !currentId && !trash }">
         <button
           class="folder-total-button"
           :class="{ active: navigationActive !== false && !currentId && !trash }"
-          :aria-label="`查看全部素材，共 ${assetCounts?.total ?? '未知'} 个`"
-          data-studio-hint="查看全部素材"
+          :aria-label="`查看所有资产，共 ${assetCounts?.total ?? '未知'} 个`"
+          data-studio-hint="查看所有资产"
           @click="navigate([])"
-        ><span class="all-assets-icon" aria-hidden="true"><IconSparkles :size="20" /></span><span>全部素材</span><span class="folder-total-count">{{ assetCounts?.total ?? '—' }}</span></button>
-        <ElPopover v-if="sidebar && folderSearchEnabled" trigger="click" placement="right-start" :width="260">
-          <template #reference><button class="folder-icon-button" aria-label="查找与排序文件夹"><IconSearch :size="16" /></button></template>
-          <ElInput v-model="search" placeholder="搜索项目内目录" clearable aria-label="搜索目录" @input="filter" />
-          <ElSelect v-model="sort" aria-label="目录排序" style="margin-top:10px" @change="filter"><ElOption label="名称 A–Z" value="nameAsc" /><ElOption label="名称 Z–A" value="nameDesc" /><ElOption label="最近修改" value="updatedDesc" /></ElSelect>
-        </ElPopover>
+        ><span class="all-assets-icon" aria-hidden="true"><IconSparkles :size="16" /></span><span>所有资产</span><span class="folder-total-count">{{ assetCounts?.total ?? '—' }}</span></button>
       </div>
-      <div v-if="sidebar && search" class="folder-search-results"><button v-for="folder in rows" :key="folder.id" class="folder-tree-label" @click="navigate([folder])"><IconFolder :size="18" />{{ folder.name }}</button><EmptyState v-if="!rows.length && !loading" compact>无匹配目录</EmptyState><button v-if="total > page * 30" class="folder-text-button" @click="changePage(page + 1)">下一页</button></div>
       <button v-if="canWrite" class="folder-tree-label folder-add" :disabled="pending" @click="startCreate(null)"><span class="folder-add-icon" aria-hidden="true"><IconPlus :size="14" /></span>添加文件夹</button>
-      <ul class="folder-tree">
+      <div v-if="sorting" class="folder-placeholders" role="status" aria-label="正在排序">
+        <span v-for="n in 3" :key="n" />
+      </div>
+      <div v-else-if="folderQuery.trim()" class="folder-matches">
+        <button v-for="folder in matchingFolders" :key="folder.id" class="folder-tree-label" @click="navigate([folder]); toggleSearch(false)">
+          <FolderIcon :size="21" :open="folder.id === currentId && navigationActive !== false && !trash" :class="'folder-color-' + folder.color" /><span>{{ folder.name }}</span>
+          <span class="folder-asset-count">{{ assetCounts?.folders[folder.id] ?? 0 }}</span>
+        </button>
+        <p v-if="!matchingFolders.length" role="status">未找到文件夹</p>
+      </div>
+      <ul v-else class="folder-tree">
         <FolderTreeNode
           v-for="folder in orderedRoots"
           :key="folder.id"
@@ -168,7 +227,7 @@ const rules: FormRules = {
           @move="startDestination($event, 'move')" @copy="startDestination($event, 'copy')"
           @more="loadTree($event, true)"
           @pin="personal.pin"
-          @move-up="personal.moveUp($event.parentId ? children[$event.parentId] || [] : roots, $event.id)"
+          @move-up="usePersonalOrder = true; personal.moveUp($event.parentId ? children[$event.parentId] || [] : roots, $event.id)"
         />
       </ul>
       <p v-if="!sidebar" class="muted">置顶和顺序仅影响本人已加载的同级目录，点击“保存素材视图”保存。</p>
@@ -230,7 +289,7 @@ const rules: FormRules = {
         </ElSelect>
       </div>
       </details>
-      <ProjectTrash v-if="trash" v-model:card-size="gallerySize" :project-id="projectId" :actions="projectActions || []" :visible="active && visible !== false && navigationActive !== false" :refresh-related="refreshAll" />
+      <ProjectTrash v-if="trash" v-model:layout="galleryLayout" v-model:card-size="gallerySize" :project-id="projectId" :actions="projectActions || []" :visible="active && visible !== false && navigationActive !== false" :refresh-related="refreshAll" />
       <span v-if="loading && !trash" class="folder-loading-status" role="status">正在加载目录…</span>
       <template v-if="!trash && !sidebar">
         <div v-for="folder in rows" :key="folder.id" class="folder-list-row">
@@ -262,8 +321,8 @@ const rules: FormRules = {
         layout="prev, pager, next"
         @current-change="changePage"
       />
-      <ProjectAssets ref="assetPanel" @use-elements="(items, done) => emit('useElements', items, done)" @empty-change="emit('emptyChange', $event)"
-        v-model:card-size="gallerySize"
+      <ProjectAssets ref="assetPanel" :generations="generations" @use-elements="(items, done) => emit('useElements', items, done)" @empty-change="emit('emptyChange', $event)"
+        v-model:layout="galleryLayout" v-model:card-size="gallerySize"
         :compact="sidebar"
         :project-actions="projectActions"
         v-show="!trash"
@@ -380,14 +439,31 @@ const rules: FormRules = {
 
 
 <style scoped>
-.folder-heading { margin:0 0 4px; padding:4px 8px; gap:6px; border-radius:9px; transition:background-color .15s; }
+.folder-section-title { display:flex; align-items:center; padding:0 6px; min-height:36px; margin:0 0 4px; color:var(--muted-foreground); font-size:12px; }
+.folder-section-title span { margin-right:auto; }
+.folder-section-title button { width:26px; height:26px; border-radius:7px; color:inherit; cursor:pointer; }
+.folder-section-title button:is(:hover,:focus-visible,[data-state=open]), .folder-matches button:hover { background:var(--surface-hover); color:var(--foreground); }
+.folder-inline-search { height:36px; margin-bottom:4px; }
+.folder-inline-search :deep(.el-input__wrapper) { height:36px; border-radius:12px; background:var(--surface-raised); padding:0 8px 0 12px; }
+.folder-inline-search button { color:var(--muted-foreground); cursor:pointer; }
+:global(.folder-sort-menu.studio-action-menu) { width:182px; min-width:0; padding:8px; border-radius:14px; }
+:global(.folder-sort-menu .folder-sort-title) { padding:8px; color:var(--muted-foreground); font-size:12px; font-weight:400; }
+:global(.folder-sort-menu.studio-action-menu [role=menuitem]) { min-height:36px; margin:2px 0; padding:0 8px; border-radius:9px; font-size:13px; }
+.folder-sort-check { margin-left:auto; color:var(--foreground); }
+:global(.dark .folder-sort-menu .folder-sort-check) { color:#d6f500; }
+.folder-placeholders span { display:flex; align-items:center; gap:8px; height:38px; padding-left:22px; }
+.folder-placeholders span::before,.folder-placeholders span::after { content:''; background:var(--surface-raised); border-radius:8px; width:24px; height:24px; }
+.folder-placeholders span::after { width:60%; height:14px; border-radius:4px; }
+.folder-matches button { width:100%; border-radius:12px; padding:7px 8px 7px 24px; cursor:pointer; }
+.folder-matches p { color:var(--muted-foreground); padding:8px; }
+.folder-heading { margin:0 0 2px; padding:4px 8px 4px 6px; gap:6px; border-radius:12px; font-size:13px; font-weight:600; transition:background-color .15s; }
 .folder-heading:hover,.folder-heading:focus-within,.folder-heading.active { background:var(--surface-hover); }
-.all-assets-icon, .folder-add-icon { display:grid; place-items:center; flex-shrink:0; width:28px; height:28px; border-radius:9px; color:var(--foreground); border:1px solid color-mix(in srgb, var(--foreground) 22%, transparent); background:linear-gradient(145deg, color-mix(in srgb, var(--foreground) 20%, var(--surface-raised)), var(--surface-raised)); box-shadow:inset 0 1px 3px color-mix(in srgb, var(--foreground) 14%, transparent); }
-.folder-add-icon { width:20px; height:20px; border-radius:6px; }
-.folder-add { width:100%; justify-content:flex-start; padding-left:9px; }
+.all-assets-icon, .folder-add-icon { display:grid; place-items:center; flex-shrink:0; width:24px; height:24px; border-radius:8px; color:var(--foreground); border:1px solid color-mix(in srgb, var(--foreground) 22%, transparent); background:linear-gradient(145deg, color-mix(in srgb, var(--foreground) 20%, var(--surface-raised)), var(--surface-raised)); box-shadow:inset 0 1px 3px color-mix(in srgb, var(--foreground) 14%, transparent); }
+
+.folder-add { width:100%; justify-content:flex-start; padding:6px 0 6px 22px; margin-bottom:2px; }
 .folder-add:not(:disabled):hover { color:var(--foreground); }
 .folder-total-button { display:flex; align-items:center; gap:8px; flex:1; min-width:0; padding:2px 0; border:0; border-radius:6px; background:transparent; color:var(--foreground); font:inherit; font-variant-numeric:tabular-nums; cursor:pointer; }
-.folder-total-count { margin-left:auto; padding:0 4px; color:var(--muted-foreground); }
+.folder-total-count { font-size:12px; font-weight:400; margin-left:auto; padding:0 4px; color:var(--muted-foreground); }
 .folder-total-button:hover,.folder-total-button.active { background:transparent; color:var(--foreground); }
 .folder-total-button:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 </style>

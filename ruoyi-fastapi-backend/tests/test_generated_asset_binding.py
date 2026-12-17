@@ -9,17 +9,22 @@ from module_higgsfield.service.generated_asset_binding_service import GeneratedA
 
 
 class GeneratedAssetBindingTests(unittest.IsolatedAsyncioTestCase):
-    def test_reference_prompt_names_image_and_video(self):
-        nodes = [{'type': 'text', 'text': '以 @Image 1 '}, {'type': 'mention', 'referenceKey': '2'},
-                 {'type': 'text', 'text': ' 中的剧院外街景为场景，拍一段雨后夜色。'}]
-        job = Row(job_id=41, input_snapshot={'prompt': {'content': [{'content': nodes}]}})
+    def test_output_names_use_beijing_creation_time_and_output_number(self):
+        job = Row(job_id=43, create_time=datetime(2026, 12, 8, 16, 3, 11, tzinfo=timezone.utc))
         for kind, ext in [('image', 'png'), ('video', 'mp4')]:
-            name = GeneratedAssetBindingService.output_name(job, Row(kind=kind, ordinal=0),
-                                                           Row(mime_type=f'{kind}/{ext}'))
-            self.assertEqual(name, f'剧院外街景-雨后夜色-41-1.{ext}')
+            for ordinal in (0, 1):
+                name = GeneratedAssetBindingService.output_name(
+                    job, Row(kind=kind, ordinal=ordinal), Row(mime_type=f'{kind}/{ext}')
+                )
+                self.assertEqual(name, f'nt_20261209_000311_000043_{ordinal + 1:02d}.{ext}')
+
+    def test_large_job_id_is_not_truncated(self):
+        job = Row(job_id=1234567, create_time=datetime(2026, 12, 9, 2, 30, 11, tzinfo=timezone.utc))
+        name = GeneratedAssetBindingService.output_name(job, Row(ordinal=0), Row(mime_type='image/jpeg'))
+        self.assertEqual(name, 'nt_20261209_103011_1234567_01.jpeg')
 
     async def bind(self, kind='video', folder=None, metadata=None):
-        job = Row(job_id=7, project_id=2, actor_id=9,
+        job = Row(job_id=7, project_id=2, actor_id=9, create_time=datetime(2026, 12, 9, 2, 30, 11, tzinfo=timezone.utc),
                   input_snapshot={'billingMode': 'actual_usage', 'folderId': '5'})
         output = Row(kind=kind, output_id=8, ordinal=0, actual_metadata=metadata or {})
         file = Row(file_id=10, mime_type=f'{kind}/' + ('mp4' if kind == 'video' else 'png'),
@@ -36,7 +41,7 @@ class GeneratedAssetBindingTests(unittest.IsolatedAsyncioTestCase):
         asset, version, entry = [call.kwargs for call in add.await_args_list]
         self.assertEqual(asset['media_type'], 'video')
         self.assertEqual(asset['create_user_id'], 9)
-        self.assertEqual(asset['asset_name'], '生成视频-7-1.mp4')
+        self.assertEqual(asset['asset_name'], 'nt_20261209_103011_000007_01.mp4')
         self.assertEqual(version['file_id'], 10)
         self.assertEqual(version['source_output_id'], 8)
         self.assertEqual(version['media_metadata']['seconds'], '5')

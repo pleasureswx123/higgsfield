@@ -1,5 +1,18 @@
 import type { GenerationSummary } from '@/api/generations'
 
+export function pendingGeneration(row: GenerationSummary) {
+  return (!['finished', 'blocked', 'submission_unknown'].includes(row.orchestrationState)
+    && !['failed', 'cancelled'].includes(row.upstreamState))
+    || (row.orchestrationState !== 'submission_unknown' && row.archiveSummary.pending > 0)
+}
+
+/** 全部素材包含子目录，具体目录只展示直接存到这里的任务。 */
+export function galleryGenerations(rows: GenerationSummary[], project: string, folder: string | null) {
+  return rows.filter(row => row.projectId === project && row.kind !== 'chat'
+    && (!folder || row.folderId === folder) && pendingGeneration(row))
+    .sort((a, b) => Date.parse(b.createTime) - Date.parse(a.createTime))
+}
+
 export function submissionIssue(row: GenerationSummary) {
   if (row.orchestrationState !== 'submission_unknown' && row.upstreamState !== 'failed') return
   if (row.submissionIssue) return row.submissionIssue

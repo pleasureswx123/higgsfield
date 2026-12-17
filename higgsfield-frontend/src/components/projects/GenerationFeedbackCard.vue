@@ -5,7 +5,7 @@ import { IconLoader2, IconCircleCheck, IconAlertCircle, IconClock } from '@table
 import type { GenerationSummary } from '@/api/generations'
 import { generationFeedback, generationElapsed, generationStage } from '@/utils/generationFeedback'
 import Button from '@/components/ui/Button.vue'
-const props = defineProps<{ row?: GenerationSummary; awaiting: boolean; error: string; loading: boolean }>()
+const props = defineProps<{ compact?: boolean; row?: GenerationSummary; awaiting: boolean; error: string; loading: boolean }>()
 const emit = defineEmits<{ refresh: []; detail: [id: string] }>()
 const now = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 const feedback = computed(() => props.row ? generationFeedback(props.row, now.value) : undefined)
@@ -24,7 +24,7 @@ const resultLabel = computed(() => props.row?.kind === 'image' ? '查看图片' 
 </script>
 
 <template>
-  <section v-if="!collapsed" class="generation-feedback" :data-tone="feedback?.tone" aria-label="本次创作进度">
+  <section v-if="!collapsed" class="generation-feedback" :class="{ concise: compact }" :data-tone="feedback?.tone" aria-label="本次创作进度">
     <div class="feedback-main">
       <IconLoader2 v-if="feedback?.spinning || awaiting" class="feedback-spinner" :size="18" aria-hidden="true" />
       <IconCircleCheck v-else-if="completed" :size="18" aria-hidden="true" />
@@ -32,9 +32,9 @@ const resultLabel = computed(() => props.row?.kind === 'image' ? '查看图片' 
       <IconClock v-else :size="18" aria-hidden="true" />
       <div class="feedback-copy">
         <div class="feedback-heading"><strong role="status">{{ feedback?.label || '任务已提交' }}</strong><span v-if="elapsed" class="elapsed">{{ elapsed }}</span></div>
-        <p>{{ feedback?.description || '正在读取执行状态，无需重复提交。' }}</p>
+        <p v-if="!compact || error || feedback?.tone === 'danger' || feedback?.tone === 'warning'">{{ feedback?.description || '正在读取执行状态，无需重复提交。' }}</p>
         <p v-if="error" class="feedback-error" role="status">状态更新暂时中断，以上是上次结果；正在尝试重新连接。生成任务不会因此取消。</p>
-        <template v-if="stage >= 0 && !completed">
+        <template v-if="!compact && stage >= 0 && !completed">
           <ol class="feedback-steps" aria-label="生成阶段"><li v-for="(step, index) in steps" :key="step" :data-reached="index <= stage" :aria-current="index === stage ? 'step' : undefined">{{ step }}</li></ol>
           <p class="feedback-hint">可以继续创作，离开页面不影响生成；完成后会在平台内通知你。</p>
         </template>
@@ -64,4 +64,7 @@ const resultLabel = computed(() => props.row?.kind === 'image' ? '查看图片' 
 .feedback-spinner { animation:feedback-spin 1s linear infinite; } @keyframes feedback-spin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { .feedback-spinner { animation:none; } }
 @media(max-width:640px) { .generation-feedback { flex-direction:column; align-items:stretch; gap:10px; }.feedback-actions { justify-content:flex-end; } }
+.generation-feedback.concise { width:fit-content; max-width:100%; margin:0 auto 6px; padding:5px 10px; gap:10px; }
+.concise .feedback-main { align-items:center; }
+.concise .feedback-actions :deep(button) { min-height:28px; height:28px; padding:0 8px; font-size:12px; }
 </style>

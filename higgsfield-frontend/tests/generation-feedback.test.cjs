@@ -95,3 +95,24 @@ test('视频预处理异常按环节呈现，核查成功保留历史 502，已�
   assert.equal(active[3].label, '已受理')
   assert.equal(active[4].state, 'active')
 })
+
+test('画廊按项目和保存目录展示个人进行中任务，完成后退出占位', () => {
+  const task = { ...base, projectId: '34', kind: 'image', id: '1' }
+  const rows = [
+    task,
+    { ...task, id: '2', kind: 'video', folderId: '79', createTime: '2026-11-04T10:01:00Z' },
+    { ...task, id: '3', folderId: '80', orchestrationState: 'finished', archiveSummary: { pending: 1 } },
+    { ...task, id: '4', orchestrationState: 'submission_unknown' },
+    { ...task, id: '5', orchestrationState: 'finished' },
+    { ...task, id: '6', upstreamState: 'failed' },
+    { ...task, id: '7', projectId: '35' },
+    { ...task, id: '8', kind: 'chat' },
+    { ...task, id: '9', upstreamState: 'cancelled' },
+  ]
+  const ids = folder => exportsObject.galleryGenerations(rows, '34', folder).map(row => row.id)
+  assert.deepEqual(ids(null), ['2', '1', '3'])
+  assert.deepEqual(ids('79'), ['2'])
+  assert.deepEqual(ids('80'), ['3'])
+  assert.deepEqual(ids('81'), [])
+  assert.equal(rows[0].id, '1')
+})

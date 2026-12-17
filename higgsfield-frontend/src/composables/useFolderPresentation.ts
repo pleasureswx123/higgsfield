@@ -7,8 +7,9 @@ export function useFolderPresentation(expanded: Set<string>, loadTree: (id: stri
   const pinned = ref<string[]>([]), order = ref<string[]>([]), notice = ref('')
   let epoch = 0
   const settings = computed<FolderViewSettings>(() => ({ expandedFolderIds: [...expanded], pinnedFolderIds: [...pinned.value], folderOrderIds: [...order.value] }))
+  const usePersonalOrder = ref(true)
   function arrange(rows: Folder[]) {
-    const positions = new Map(order.value.map((id, index) => [id, index]))
+    const positions = new Map((usePersonalOrder.value ? order.value : []).map((id, index) => [id, index]))
     return [...rows].sort((a, b) => Number(pinned.value.includes(b.id)) - Number(pinned.value.includes(a.id)) ||
       (positions.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (positions.get(b.id) ?? Number.MAX_SAFE_INTEGER))
   }
@@ -45,5 +46,5 @@ export function useFolderPresentation(expanded: Set<string>, loadTree: (id: stri
     epoch++; pinned.value = []; order.value = []; expanded.clear(); notice.value = ''
   })
   onBeforeUnmount(() => { epoch++ })
-  return { pinned, settings, notice, arrange, pin, moveUp, restore }
+  return { usePersonalOrder, pinned, settings, notice, arrange, pin, moveUp, restore }
 }

@@ -3,7 +3,7 @@ import { useProjectActivityEvents } from './useProjectActivityEvents'
 import { useAuthStore } from '@/stores/auth'
 import { ApiError } from '@/api/client'
 import { getGenerationActivity, type GenerationSummary } from '@/api/generations'
-import { generationSubmissionFeedback } from '@/utils/generationFeedback'
+import { generationSubmissionFeedback, pendingGeneration as pending } from '@/utils/generationFeedback'
 
 /** 一个工作区共用 SSE 与授权快照，断线轮询兜底；不调用供应商。 */
 export function useGenerationActivity(project: () => string, allowed: () => boolean) {
@@ -20,8 +20,6 @@ export function useGenerationActivity(project: () => string, allowed: () => bool
   let missingAccepted = 0
   const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
   const enabled = () => !inactive && !disposed && !accessRevoked && allowed() && !!auth.token && visible()
-  const pending = (row: GenerationSummary) => (!['finished', 'blocked', 'submission_unknown'].includes(row.orchestrationState)
-    && !['failed', 'cancelled'].includes(row.upstreamState)) || (row.orchestrationState !== 'submission_unknown' && row.archiveSummary.pending > 0)
   const events = useProjectActivityEvents(project, enabled, () => {
     clearTimeout(timer); void refresh()
   }, revoke, () => { if (enabled()) { clearTimeout(timer); void refresh() } })
