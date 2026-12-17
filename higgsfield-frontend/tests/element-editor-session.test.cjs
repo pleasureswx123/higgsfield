@@ -138,7 +138,7 @@ test('移除属性仅改变当前元素，保存后再打开不会从项目定�
   assert.equal((await api.listProperties()).rows.length, 1)
   reopened.close()
 })
-function setup(overrides = {}, confirm = async () => {}, elementId = null, readOnly = false) {
+function setup(overrides = {}, confirm = async () => {}, elementId = null, readOnly = false, initialAsset) {
   const exports = {}, hooks = {}, auth = vue.reactive({ token: 'one' }), visible = vue.ref(true)
   let writes = 0, completed = 0
   const api = { suggestElementAlias: async (_, value) => value, listProperties: async () => ({ rows: [], hasNext: false }), createElement: async () => { writes++ }, ...overrides }
@@ -158,10 +158,22 @@ function setup(overrides = {}, confirm = async () => {}, elementId = null, readO
       return api
     },
   })
-  const scope = vue.effectScope(), state = scope.run(() => exports.useElementEditor('99', elementId, vue.ref(['element:create']), () => { completed++ }, () => visible.value, undefined, () => readOnly))
+  const scope = vue.effectScope(), state = scope.run(() => exports.useElementEditor('99', elementId, vue.ref(['element:create']), () => { completed++ }, () => visible.value, initialAsset, () => readOnly))
   state.form.value = { validate: async () => true }
   return { state, hooks, auth, visible, writes: () => writes, completed: () => completed, close: () => { hooks.unmount(); scope.stop() } }
 }
+
+test('从素材新建元素时仅带入媒体，手填名称后生成元素 ID', async () => {
+  const c = setup({}, undefined, null, false, { name: '鼓点-48-1.mp4', currentVersionId: '98', mediaType: 'video' })
+  await tick()
+  assert.equal(c.state.fields.media[0].assetVersionId, '98')
+  assert.equal(c.state.fields.name, '')
+  assert.equal(c.state.fields.alias, '')
+  c.state.fields.name = '红鼓'
+  await tick()
+  assert.equal(c.state.fields.alias, 'char_红鼓')
+  c.close()
+})
 
 test('元素未保存修改切换项目可取消，同项目页签不触发确认', async () => {
   const c = setup({}, async () => { throw new Error('取消') }); await tick()

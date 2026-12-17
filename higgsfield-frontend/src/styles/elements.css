@@ -343,20 +343,37 @@
 .element-dialog .element-image-stage { min-height: 0; }
 .element-dialog .element-image-stage img, .element-dialog .element-image-stage video { max-height: 100%; }
 .element-dialog .element-detail-panel { background: var(--editor-panel); border-left: 2px solid var(--editor-bg); }
-.element-dialog .element-fields { padding: 16px; border: 0; }
-.element-fields .el-form-item { margin-bottom: 10px; }
+.element-dialog .element-fields { padding: 14px 16px; border: 0; font-size:12px; }
+.element-fields .el-form-item { margin-bottom: 8px; }
 .element-fields .el-form-item__label { height:20px; line-height:20px; padding:0; color: var(--foreground); font-size: 12px; font-weight: 600; margin-bottom: 4px; }
-.element-fields .el-form-item__content { line-height:20px; }
-.element-fields .el-input__wrapper, .element-fields .el-select__wrapper { min-height: 36px; border-radius: 10px; background: var(--editor-input); box-shadow: none; padding: 0 12px; }
-.element-fields .el-input__inner, .element-fields .el-select__selected-item { font-size: 14px; }
-.element-fields .el-textarea__inner { background: var(--editor-input); border-radius: 10px; box-shadow: none; padding: 10px 12px; font-size: 14px; resize: vertical; }
+.element-fields .el-form-item__content { font-size:12px; line-height:20px; }
+.element-fields :is(.el-input-group__prepend,.el-select__wrapper,.el-select__input) { font-size:12px; }
+.element-fields .el-input__wrapper, .element-fields .el-select__wrapper { min-height: 32px; border-radius: 10px; background: var(--editor-input); box-shadow: none; padding: 0 10px; }
+.element-fields .el-input { --el-input-height:32px; }
+.element-fields .el-input__wrapper { height:32px; }
+.element-fields .el-input__inner, .element-fields .el-select__selected-item { font-size: 12px; }
+.element-fields .el-textarea__inner { background: var(--editor-input); border-radius: 10px; box-shadow: none; padding: 6px 10px; font-size: 12px; resize: vertical; }
 .element-fields .element-id-field .el-input { border-radius:10px; }
 .element-fields .element-id-field:is(.has-conflict,.is-error) .el-input {
   box-shadow:0 0 0 1px color-mix(in srgb,var(--destructive) 75%,transparent);
 }
 .element-fields .element-id-field:is(.has-conflict,.is-error) .el-input__wrapper { box-shadow:none; }
-.element-fields .element-id-field .el-form-item__error { top:40px; padding:0; line-height:20px; }
-.element-id-feedback { display:flex; width:100%; align-items:center; gap:6px; min-height:24px; padding-top:4px; font-size:12px; }
+/* 名称说明与校验提示共用一行，校验切换时保留说明原有高度。 */
+.element-fields .element-name-field .el-form-item__content {
+  display:grid; grid-template-columns:minmax(0,1fr);
+}
+.element-fields .element-name-field small.muted,
+.element-fields .element-name-field .el-form-item__error {
+  grid-area:2 / 1; align-self:start;
+}
+.element-fields .element-name-field.is-error small.muted { visibility:hidden; }
+.element-fields .element-name-field .el-form-item__error {
+  position:static; padding-top:4px; line-height:16px; transition:none; animation:none;
+}
+.element-fields .element-id-field .el-form-item__error {
+  position:static; flex:0 0 100%; padding-top:4px; line-height:16px; overflow-wrap:anywhere;
+}
+.element-id-feedback { display:flex; width:100%; align-items:center; gap:6px; padding-top:4px; font-size:12px; line-height:16px; }
 .element-id-feedback [role=alert] { display:flex; gap:4px; align-items:center; color:var(--destructive); }
 .element-id-feedback button { margin-left:auto; border:none; background:none; padding:0; cursor:pointer; color:var(--primary); white-space:nowrap; }
 .element-id-feedback button:hover { text-decoration:underline; }
@@ -367,16 +384,16 @@
 .element-fields small { font-size: 12px; line-height: 16px; margin-top: 4px; }
 .element-properties-heading { margin: 12px 0 4px; border-top: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent); padding-top: 12px; font-size: 12px; line-height: 18px; color: var(--muted-foreground); font-weight: 500; }
 .element-property-entry { display: block; }
-.element-fields .element-custom-property { margin-top: 16px; margin-bottom: 12px; }
-.element-fields .element-custom-property .el-form-item__label { font-size: 13px; font-weight: 400; line-height: 20px; height: auto; margin-bottom: 8px; }
+.element-fields .element-custom-property { margin-top: 10px; margin-bottom: 8px; }
+.element-fields .element-custom-property .el-form-item__label { font-size: 12px; font-weight: 400; line-height: 20px; height: auto; margin-bottom: 4px; }
 .element-fields .element-custom-property .el-form-item__label { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
 .element-property-name { min-width: 0; overflow-wrap: anywhere; }
 .element-property-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .element-property-actions .element-property-icon { width: 24px; height: 24px; min-height: 24px; padding: 3px; border-radius: 5px; color: var(--muted-foreground); background: transparent; box-shadow: none; }
-.element-fields .element-custom-property .el-input__wrapper { min-height: 40px; border-radius: 12px; }
-.element-fields .element-custom-property .el-input__inner { font-size: 14px; }
+.element-fields .element-custom-property .el-input__wrapper { min-height: 32px; border-radius: 12px; }
+.element-fields .element-custom-property .el-input__inner { font-size: 12px; }
 .element-fields .element-custom-property .el-input__wrapper.is-focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 25%, transparent); }
-.element-fields .element-add-property { width: 100%; justify-content: flex-start; height: 40px; padding: 0 10px; gap: 8px; border-radius: 10px; color: var(--muted-foreground); font-size: 14px; font-weight: 500; }
+.element-fields .element-add-property { width: 100%; justify-content: flex-start; height: 32px; padding: 0 10px; gap: 8px; border-radius: 10px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
 .element-fields .element-add-property[data-state='open'] { background: color-mix(in srgb, var(--editor-input) 82%, var(--foreground)); }
 .element-preview-toolbar { flex: none; min-height: 54px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: 8px 10px; }
 .element-dialog .element-media-strip { grid-column: 2; flex-wrap: nowrap; align-items: center; overflow-x: auto; max-width: min(45vw, 540px); padding: 3px; margin: 0; }
@@ -509,7 +526,12 @@ button.element-empty-media { border:0; background:transparent; cursor:pointer; }
 .element-field-help { display:inline-flex; align-items:center; justify-content:center; padding:0; width:20px; height:20px; border:0; border-radius:50%; background:transparent; color:var(--muted-foreground); cursor:help; }
 .element-field-help:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .element-field-tooltip { max-width:280px; font-size:12px; line-height:1.6; }
-.element-dialog .element-fields .el-textarea__inner { min-height:72px!important; height:72px; line-height:20px; }
+.studio-hint.element-id-rules.el-popper {
+  display:grid; gap:6px; max-width:min(304px, calc(100vw - 32px));
+  padding:10px 12px; text-align:left; white-space:normal; line-height:18px;
+}
+.element-id-rules b { white-space:nowrap; }
+.element-dialog .element-fields .el-textarea__inner { min-height:66px!important; height:66px; line-height:18px; }
 /* 覆盖通用下拉框的强制底色，保持本弹窗所有表单控件视觉一致。 */
 .element-dialog .element-fields .el-select__wrapper { background:var(--editor-input)!important; }
 /* 保留 Switch 的键盘与无障碍行为，仅收紧本表单开关的尺寸。 */
@@ -569,6 +591,6 @@ button.element-empty-media { border:0; background:transparent; cursor:pointer; }
 .element-name-options.el-popper.is-light { border:1px solid var(--border); border-radius:12px; background:var(--popover); overflow:hidden; }
 .element-name-options .el-autocomplete-suggestion__header { padding:9px 12px 3px; border:0; font-size:11px; line-height:16px; }
 .element-name-options .el-autocomplete-suggestion__wrap { max-height:200px; padding:4px; overscroll-behavior:contain; }
-.element-name-options .el-autocomplete-suggestion li { color:var(--foreground); border-radius:7px; padding:0 8px; font-size:13px; line-height:32px; }
+.element-name-options .el-autocomplete-suggestion li { color:var(--foreground); border-radius:7px; padding:0 8px; font-size:12px; line-height:32px; }
 .element-name-options .el-autocomplete-suggestion.is-loading li { height:32px; }
 .element-name-options .el-autocomplete-suggestion li:is(:hover,.highlighted) { background:var(--studio-highlight); }

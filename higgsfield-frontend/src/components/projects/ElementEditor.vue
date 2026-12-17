@@ -14,6 +14,7 @@ import {
   ElFormItem,
   ElInput,
   ElTag,
+  ElTooltip,
   ElSelect,
   ElOption,
   type FormRules,
@@ -35,7 +36,6 @@ import {
 } from '@tabler/icons-vue'
 import Button from '@/components/ui/Button.vue'
 import { Switch } from '@/components/ui/switch'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { useElementPreviewDownload } from '@/composables/useElementPreviewDownload'
 import { useElementEditor } from '@/composables/useElementEditor'
@@ -311,7 +311,7 @@ async function removeSelectedImage() {
         >
           <ElFormItem label="分类"
             ><ElSelect v-model="fields.category"
-              ><template #prefix><IconCategory :size="18" /></template
+              ><template #prefix><IconCategory :size="16" /></template
               ><ElOption v-for="item in categories" :key="item.value" v-bind="item" /></ElSelect
           ></ElFormItem>
           <ElFormItem v-if="fields.category === 'character' && (!fields.media.length || previewKind !== 'audio')" label="人物性质">
@@ -323,16 +323,12 @@ async function removeSelectedImage() {
                 :disabled="using || locked || !canEdit"
               />
               <span>虚拟人物</span>
-              <TooltipProvider
-                ><Tooltip
-                  ><TooltipTrigger as-child
-                    ><button type="button" class="element-field-help" aria-label="人物性质说明">
-                      <IconInfoCircle :size="15" /></button></TooltipTrigger
-                  ><TooltipContent class="element-field-tooltip"
-                    >默认沿用主素材的虚拟人物标记。仅限虚构角色，支持的模型会按人物素材引用图片或视频。</TooltipContent
-                  ></Tooltip
-                ></TooltipProvider
-              >
+              <ElTooltip :trigger="['hover', 'focus']" placement="left" popper-class="studio-hint element-field-tooltip"
+                content="默认沿用主素材的虚拟人物标记。仅限虚构角色，支持的模型会按人物素材引用图片或视频。">
+                <button type="button" class="element-field-help" aria-label="人物性质说明">
+                  <IconInfoCircle :size="15" />
+                </button>
+              </ElTooltip>
             </div>
           </ElFormItem>
           <ElFormItem label="名称" prop="name" class="element-name-field"
@@ -360,22 +356,25 @@ async function removeSelectedImage() {
             ><template #label
               ><span class="element-field-label"
                 >元素 ID
-                <TooltipProvider
-                  ><Tooltip
-                    ><TooltipTrigger as-child
-                      ><button type="button" class="element-field-help" aria-label="元素 ID 说明">
-                        <IconInfoCircle :size="15" /></button></TooltipTrigger
-                    ><TooltipContent class="element-field-tooltip">{{
-                      'ID 跟随分类、名称和版本更新。手动修改后保留自定义 ID，点击重新生成可恢复联动。回收站中的元素仍占用原 ID。'
-                    }}</TooltipContent></Tooltip
-                  ></TooltipProvider
+                <ElTooltip :trigger="['hover', 'focus']" placement="left" popper-class="studio-hint element-field-tooltip element-id-rules">
+                  <button type="button" class="element-field-help" aria-label="元素 ID 说明">
+                    <IconInfoCircle :size="15" />
+                  </button>
+                  <template #content>
+                    <strong>分类前缀_名称_版本</strong>
+                    <span>例如，角色「小雨」的 V1 版为 <b>char_小雨_v1</b>。不填版本时为 <b>char_小雨</b>。</span>
+                    <span>角色 char · 场景 scene · 道具 prop · 其他 element</span>
+                    <span>自动生成时，英文转小写，空格转下划线，最多 100 个字符。重名时自动追加 _2、_3 等序号。回收站中的 ID 仍占用。</span>
+                    <span>手动修改后，点击「重新生成」可恢复自动命名。</span>
+                  </template>
+                </ElTooltip
                 ></span
               ></template
-            ><ElInput v-model="fields.alias" maxlength="100" @input="markAliasManual"
+            ><ElInput v-model="fields.alias" maxlength="100" placeholder="填写名称后自动生成" @input="markAliasManual"
               :aria-invalid="!!aliasError" :aria-describedby="aliasError ? 'element-id-conflict' : undefined"
               ><template #prepend>@</template></ElInput
             >
-            <div class="element-id-feedback">
+            <div v-if="aliasError || (aliasManual && aliasSuggestion)" class="element-id-feedback">
               <span v-if="aliasError" id="element-id-conflict" role="alert">
                 <IconAlertCircle :size="14" aria-hidden="true" />{{ aliasError }}
               </span>
@@ -387,7 +386,7 @@ async function removeSelectedImage() {
             ><ElInput
               v-model="fields.description"
               type="textarea"
-              :rows="4"
+              :rows="3"
               placeholder="描述此元素（可选）"
           /></ElFormItem>
           <ElFormItem label="负责人"
@@ -397,7 +396,7 @@ async function removeSelectedImage() {
               :value-on-clear="null"
               :disabled="!allowed.includes('member:read')"
               placeholder="未分配"
-              ><template #prefix><IconUserCheck :size="18" /></template
+              ><template #prefix><IconUserCheck :size="16" /></template
               ><ElOption
                 v-if="
                   fields.performerId &&
@@ -413,7 +412,7 @@ async function removeSelectedImage() {
           ></ElFormItem>
           <ElFormItem label="状态"
             ><ElSelect v-model="fields.workStatus" :disabled="!canReview"
-              ><template #prefix><IconCircleDashed :size="18" /></template
+              ><template #prefix><IconCircleDashed :size="16" /></template
               ><ElOption v-for="item in statuses" :key="item.value" v-bind="item" /></ElSelect
           ></ElFormItem>
           <h4 class="element-properties-heading">自定义属性</h4>
@@ -537,9 +536,9 @@ async function removeSelectedImage() {
 </style>
 
 <style scoped>
-.element-version-field :deep(.el-form-item__content) { min-height:36px; }
+.element-version-field :deep(.el-form-item__content) { min-height:32px; }
 .version-box {
-  display:flex; align-items:center; width:100%; min-width:0; height:36px; padding:0 12px;
+  display:flex; align-items:center; width:100%; min-width:0; height:32px; padding:0 10px;
   box-sizing:border-box; border-radius:10px; background:var(--editor-input);
 }
 .version-box .version-chip {

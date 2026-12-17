@@ -236,7 +236,6 @@ export function useElementEditor(
       baseline = snapshot()
       ready.value = true
       if (initialAsset && canEdit.value && (!id || !fields.media.some(item => item.assetVersionId === initialAsset.currentVersionId))) {
-        if (!id) fields.name = initialAsset.name.replace(/\.[^.]+$/, '')
         if (fields.media.length && previewKind.value !== initialAsset.mediaType) {
           error.value = '此元素的媒体类型已变化，请重新选择同类型的元素。'
         } else addMedia(initialAsset)
