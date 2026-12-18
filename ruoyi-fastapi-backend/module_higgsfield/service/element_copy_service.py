@@ -93,7 +93,7 @@ class ElementCopyService:
                 db, user, target_project, 'asset:create', write=True, owner_id=user.user.user_id
             )
         version_map = {}
-        if moving and sources:
+        if target_project != source_project and sources:
             target_space = await FolderDao.space(db, target_project)
             if not target_space:
                 cls.fail('RESOURCE_NOT_FOUND', '目标素材空间不可用')
@@ -103,7 +103,7 @@ class ElementCopyService:
                 )
                 if match:
                     version_map[str(version.version_id)] = str(match[0].version_id)
-                elif asset.del_flag != '0':
+                elif moving and asset.del_flag != '0':
                     # 先移动素材时只带走当前版。元素固定的旧版仅允许向同一目的地补齐。
                     recycled = await AssetDao.recycle(db, asset.asset_id)
                     if not (recycled and recycled.project_id == source_project

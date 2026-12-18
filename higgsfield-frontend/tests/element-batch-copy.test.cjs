@@ -128,10 +128,10 @@ test('混选无权限元素时整批阻止，不静默跳过', async () => {
   assert.equal(h.calls.length, 0)
   h.close()
 })
-test('带素材的元素跨项目移动前检查目标素材权限', async () => {
+for (const moving of [true, false]) test(`带素材的元素跨项目${moving ? '移动' : '复制'}前检查目标素材权限`, async () => {
   for (const missing of ['asset:read', 'asset:reference', 'asset:create']) {
     const h = setup(undefined, undefined, missing)
-    await h.state.open([h.sources[0]], true)
+    await h.state.open([h.sources[0]], moving)
     h.state.fields.targetProjectId = '100'
     await tick()
     assert.equal(h.state.eligible.value, false)

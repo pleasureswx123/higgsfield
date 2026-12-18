@@ -73,7 +73,7 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
           })),
           readBrief: async (id, signal) => {
             reads.push({ id, signal })
-            return { data: { allowedActions: ['element:create', 'asset:create'] } }
+            return { data: { allowedActions: ['element:create', 'asset:create', 'asset:read', 'asset:reference'] } }
           },
         }
       },

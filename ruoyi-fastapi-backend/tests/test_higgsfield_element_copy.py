@@ -174,12 +174,12 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
                 await ElementCopyService.copy(db, self.owner, element_id, self.payload(), str(uuid4()))
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_element')), 1)
 
-    async def move_source_asset(self, db):
+    async def move_source_asset(self, db, *, copy=False):
         asset = await AssetDao.asset(db, int(self.asset['id']))
         entry = await AssetDao.asset_entry(db, asset.asset_id)
         payload = LibraryMove(entryId=str(entry.entry_id), revision=str(entry.revision),
                               assetRevision=str(asset.revision), folderId=None, targetProjectId=self.target_id)
-        return await AssetService.move(db, self.owner, int(self.project_id), payload, str(uuid4()))
+        return await AssetService.move(db, self.owner, int(self.project_id), payload, str(uuid4()), copy=copy)
 
     async def move_source_element(self, db):
         payload = self.payload()
@@ -196,6 +196,14 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
         """), {'pid': int(self.target_id)})).all()
         self.assertEqual(len(versions), count)
         self.assertEqual([src for src, used in versions if used], [int(self.asset['currentVersionId'])])
+
+    async def test_copy_element_reuses_previously_copied_asset(self):
+        async with self.sessions() as db:
+            await self.move_source_asset(db, copy=True)
+            await ElementCopyService.copy(db, self.owner, int(self.source['element']['id']), self.payload(), str(uuid4()))
+            await self.assert_linked(db)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_asset WHERE del_flag='0'")), 2)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_element WHERE del_flag='0'")), 2)
 
     async def test_asset_first_reuses_exact_version(self):
         async with self.sessions() as db:
@@ -236,8 +244,12 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             return await authorize(db, user, project, permission, **kwargs)
 
         async with self.sessions() as db:
-            await self.move_source_asset(db)
+            await self.move_source_asset(db, copy=True)
             with patch.object(WorkspaceService, 'authorize', side_effect=restricted):
+                with self.assertRaises(PermissionException):
+                    await ElementCopyService.copy(
+                        db, self.owner, int(self.source['element']['id']), self.payload(), str(uuid4())
+                    )
                 with self.assertRaises(PermissionException):
                     await self.move_source_element(db)
             self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_element WHERE del_flag='0'")), 1)
@@ -250,6 +262,16 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             await self.move_source_asset(db)
             self.assertEqual((await AssetDao.asset(db, int(self.asset['id']))).del_flag, '2')
             await self.assert_linked(db)
+
+    async def test_copy_does_not_substitute_newer_version_for_pinned_media(self):
+        upload = await self.ready_upload()
+        async with self.sessions() as db:
+            asset = await AssetDao.asset(db, int(self.asset['id']))
+            await AssetService.bind(db, self.owner, AssetVersionCreate(
+                revision=str(asset.revision), uploadId=str(upload)), str(uuid4()), asset.asset_id)
+            await self.move_source_asset(db, copy=True)
+            await ElementCopyService.copy(db, self.owner, int(self.source['element']['id']), self.payload(), str(uuid4()))
+            await self.assert_linked(db, 2)
 
     async def test_move_preserves_pinned_older_version(self):
         upload = await self.ready_upload()

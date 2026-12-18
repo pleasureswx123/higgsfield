@@ -141,7 +141,7 @@ defineExpose({ open, locked })
         </ElFormItem>
         <div class="destination-notes">
           <p v-if="!checking && !loading && !eligible && !localMove && remaining.length" class="muted">
-            {{ moving && remaining.some(item => item.hasMedia) ? '请确认两边项目都允许移动、查看和引用素材，并且目标项目允许创建元素和素材。' : '请选择有创建权限的项目。' }}
+            {{ remaining.some(item => item.hasMedia) ? `请确认两边项目都允许${moving ? '移动' : '复制'}、查看和引用素材，并且目标项目允许创建元素和素材。` : '请选择有创建权限的项目。' }}
           </p>
           <p v-else-if="moving && !localMove && !loading" class="muted">原素材保留。目标项目已有相同版本时直接使用，缺少的自动复制。源元素将移入回收站，原草稿引用可能失效。</p>
           <p v-else-if="!moving" class="muted">重复 ID 自动加数字后缀。副本不继承负责人和审核状态。</p>

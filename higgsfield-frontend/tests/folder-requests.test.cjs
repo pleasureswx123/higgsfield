@@ -370,7 +370,7 @@ test('跨项目复制元素目录时读取目标目录并携带目标项目编�
   h.close()
 })
 
-test('整棵目录校验期间禁用提交，忽略切换项目前的迟到授权', async () => {
+for (const mode of ['copy', 'move']) test(`目录${mode}选择目标及校验期间禁用提交，忽略旧授权`, async () => {
   const exports = {}, reads = [], target = vue.ref('2')
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useFolderTransferCheck.ts'), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
@@ -381,13 +381,26 @@ test('整棵目录校验期间禁用提交，忽略切换项目前的迟到授�
     }
   })
   const scope = vue.effectScope()
-  const state = scope.run(() => exports.useFolderTransferCheck(() => '1', () => target.value, () => 'move'))
+  const source = vue.ref('1')
+  const state = scope.run(() => exports.useFolderTransferCheck(() => source.value, () => target.value, () => mode))
+  assert.equal(state.allowed.value, false)
+  reads[0].resolve({ data: { allowed: true } })
+  await new Promise(setImmediate)
+  assert.equal(state.allowed.value, true)
+  state.browsing.value = true
   assert.equal(state.allowed.value, false)
   target.value = '3'
-  reads[1].reject(new Error('包含他人素材'))
-  reads[0].resolve({ data: { allowed: true } })
+  state.browsing.value = false
+  assert.equal(state.allowed.value, false)
+  target.value = '4'
+  reads[2].reject(new Error('包含他人素材'))
+  reads[1].resolve({ data: { allowed: true } })
   await new Promise(setImmediate)
   assert.equal(state.allowed.value, false)
   assert.equal(state.error.value, '包含他人素材')
+  state.browsing.value = true
+  source.value = undefined
+  assert.equal(state.browsing.value, false)
+  assert.equal(state.allowed.value, false)
   scope.stop()
 })

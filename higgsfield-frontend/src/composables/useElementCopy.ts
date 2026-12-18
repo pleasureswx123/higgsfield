@@ -37,6 +37,9 @@ export function useElementCopy(value: ElementDetail, visible: () => boolean = ()
     permissionError = ref(''),
     result = ref<ElementRecord>(),
     targetAllowed = ref<string[]>([])
+  const canUseMedia = computed(() =>
+    ['asset:create', 'asset:read', 'asset:reference'].every(code => targetAllowed.value.includes(code)),
+  )
   const eligible = computed(
     () =>
       active.value &&
@@ -45,7 +48,7 @@ export function useElementCopy(value: ElementDetail, visible: () => boolean = ()
       targetAllowed.value.includes('element:create') &&
       (fields.targetProjectId === source.element.projectId ||
         !source.currentRevision.media.length ||
-        targetAllowed.value.includes('asset:create')),
+        canUseMedia.value),
   )
   const projectName = computed(
     () =>
@@ -115,9 +118,9 @@ export function useElementCopy(value: ElementDetail, visible: () => boolean = ()
         else if (
           id !== source.element.projectId &&
           source.currentRevision.media.length &&
-          !targetAllowed.value.includes('asset:create')
+          !canUseMedia.value
         )
-          permissionError.value = '复制图片到此项目还需要素材创建权限。'
+          permissionError.value = '复制带素材的元素需要目标项目的素材创建、查看和引用权限。'
       }
     } catch (cause) {
       if (!controller.signal.aborted)

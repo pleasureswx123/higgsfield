@@ -54,7 +54,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
   const transferCode = computed(() => moving.value ? 'transfer:move' : 'transfer:copy')
   const canTransferMedia = computed(() => {
     if (!targetAllowed.value.includes('asset:create')) return false
-    return !moving.value || ['asset:read', 'asset:reference'].every(code =>
+    return ['asset:read', 'asset:reference'].every(code =>
       actions().includes(code) && targetAllowed.value.includes(code))
   })
   const eligible = computed(
