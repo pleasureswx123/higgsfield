@@ -16,6 +16,24 @@ class GenerationDiagnosticTests(unittest.IsolatedAsyncioTestCase):
                                       acceptance='rejected', http_status=403, business_code=None, request_metadata={},
                                       response_metadata={'message': 'secret-key', 'url': 'private-url'}) | changes))
 
+    async def test_asset_failure_old_and_new_states(self):
+        response = {'Id': 'asset-1', 'Status': 'Failed', 'AssetType': 'Video',
+                    'Error': {'Message': {'Code': 'InputVideoSensitiveContentDetected.PolicyViolation',
+                                          'Message': 'private detail'}}}
+        exchange = {'request': {'body': {'Id': 'asset-1'}}, 'response': response, 'httpStatus': 200, 'finishedAt': 'end'}
+        call = self.call(operation='asset_get', http_status=200, response_metadata={'assetStatus': 'Failed'},
+                         request_metadata={'exchanges': {'a': exchange}})
+        for state in ('5', '6'):
+            job = self.job(orchestration_state=state, upstream_state='0', upstream_task_id=None,
+                           cancel_state='0', revision=4, input_snapshot={})
+            audit = SimpleNamespace(before_after={'code': 'ASSET_REGISTRATION_REJECTED', 'revision': '4'})
+            db = AsyncMock()
+            db.scalar.side_effect = [audit, call]
+            job.project_id = 11
+            result = await Service.read(db, job)
+            self.assertIn('输入视频可能涉及版权限制', result['message'])
+            self.assertNotIn('private detail', str(result))
+
     def test_rejection_and_unknown_are_distinct_and_no_raw_text_is_exposed(self):
         result = Service.project(self.job(), self.call())
         self.assertEqual(result['code'], 'SUBMISSION_AUTH_REJECTED')

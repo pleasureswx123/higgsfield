@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 
+from module_higgsfield.service.videoplus_asset_response_service import VideoPlusAssetResponseService
 from module_higgsfield.dao.generation_read_dao import GenerationReadDao
 from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
 from module_higgsfield.service.preparation_diagnostic_service import PreparationDiagnosticService
@@ -88,8 +89,27 @@ class GenerationDiagnosticService:
                         code, message = 'SUBMISSION_CONNECTION_INTERRUPTED', '与供应商通信时连接中断，未取得完整响应，无法确认生成结果。为避免重复计费，系统不会自动重发。'
         return {'code': code, 'phase': phase, 'message': message} if code else None
 
+    @staticmethod
+    async def preparation_failure(db, job):
+        # 历史审核拒绝写为阻塞，仅依据匹配当前修订的诊断识别，避免误判其他阻塞。
+        if (job.kind != 'video' or job.orchestration_state not in {'5', '6'}
+                or job.upstream_state != '0' or job.upstream_task_id or job.cancel_state != '0'):
+            return None
+        diagnostic = await PreparationDiagnosticService.read(db, job)
+        if not diagnostic or diagnostic['code'] != 'ASSET_REGISTRATION_REJECTED':
+            return None
+        call = await GenerationReadDao.latest_asset_query(db, job.job_id)
+        body = VideoPlusAssetResponseService.failed_query(call)
+        reason = VideoPlusAssetResponseService.rejection_reason(body) if body else None
+        if reason:
+            diagnostic['message'] = reason + '请更换参考素材后重新生成。'
+        return diagnostic
+
     @classmethod
     async def read(cls, db, job):
+        rejection = await cls.preparation_failure(db, job)
+        if rejection:
+            return rejection
         if job.orchestration_state == '6' and (job.input_snapshot or {}).get('videoStage') == 'final':
             expires = job.input_snapshot.get('sampleExpiresAt')
             if expires and datetime.fromisoformat(expires) <= datetime.now(timezone.utc):

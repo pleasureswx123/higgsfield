@@ -221,18 +221,12 @@ class GenerationTraceService:
     @staticmethod
     async def mark_rejection(db, job, calls, references):
         """仅依据本任务最终查询回执定位素材，不引用其他任务的预处理历史。"""
-        if (job.kind != 'video' or job.orchestration_state != '6' or job.upstream_state != '0'
+        if (job.kind != 'video' or job.orchestration_state not in {'5', '6'} or job.upstream_state != '0'
                 or job.upstream_task_id or any(c.operation in ('video_submit', 'video_poll') for c in calls)):
             return
         call = next((c for c in reversed(calls) if c.operation == 'asset_get'), None)
-        if not call or call.http_status != 200 or (call.response_metadata or {}).get('assetStatus') != 'Failed':
-            return
-        exchange = SubmissionRejectionService.latest(call)
-        body = exchange.get('response')
-        request = (exchange.get('request') or {}).get('body')
-        if (not exchange.get('finishedAt') or exchange.get('httpStatus') != 200
-                or not isinstance(body, dict) or body.get('Status') != 'Failed'
-                or not isinstance(request, dict) or not request.get('Id') or request['Id'] != body.get('Id')):
+        body = VideoPlusAssetResponseService.failed_query(call)
+        if not body:
             return
         version = str(call.request_metadata.get('assetVersionId'))
         matches = [ref for ref in references if ref.get('assetVersionId') == version
@@ -260,6 +254,8 @@ class GenerationTraceService:
                 if include_body and event.event_type == 'output.state' and event.payload.get('outputId'):
                     item.update(outputId=str(event.payload['outputId']), archiveState=event.payload.get('archiveState'))
                 previous = event.occurred_time
+                if registration_rejected and item.get('code') in {'blocked', 'finished'}:
+                    item['label'] = '生成失败，参考素材未通过供应商审核'
                 timeline.append(item)
         media = (job.input_snapshot or {}).get('compiled', {}).get('media', [])
         reused = await GenerationTraceDao.reused_ordinals(db, job.job_id) if media else set()

@@ -116,3 +116,15 @@ test('画廊按项目和保存目录展示个人进行中任务，完成后退�
   assert.deepEqual(ids('81'), [])
   assert.equal(rows[0].id, '1')
 })
+
+test('明确审核拒绝的新旧任务都显示失败及供应商原因', () => {
+  const diagnostic = { code: 'ASSET_REGISTRATION_REJECTED', phase: 'prepare', message: '输入视频可能涉及版权限制。' }
+  for (const orchestrationState of ['finished', 'blocked']) {
+    const task = { ...base, orchestrationState, diagnostic }
+    const feedback = generationFeedback(task)
+    assert.equal(feedback.label, '生成失败')
+    assert.equal(feedback.description, diagnostic.message)
+    assert.equal(feedback.spinning, false)
+    assert.equal(exportsObject.generationStage(task), -1)
+  }
+})

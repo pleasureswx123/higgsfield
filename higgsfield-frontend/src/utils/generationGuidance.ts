@@ -18,7 +18,7 @@ export function generationGuidance(task: GenerationSnapshot): GenerationGuidance
   } else if (task.cancelState === 'confirmed' || task.upstreamState === 'cancelled') {
     items.push({ code: 'cancelled', title: '任务已取消',
       message: '取消状态与费用状态分别记录。是否释放预算、是否已产生费用，以核实后的费用记录为准，不将取消自动视为免费。' })
-  } else if (task.orchestrationState === 'blocked') {
+  } else if (task.orchestrationState === 'blocked' && task.diagnostic?.code !== 'ASSET_REGISTRATION_REJECTED') {
     items.push({ code: 'blocked', title: '任务处理受阻',
       message: '当前任务需要核查，请提供任务编号给管理员。此状态不证明供应商未受理；不要通过重复提交绕过处理。' })
   } else if (task.orchestrationState === 'accepted' || task.orchestrationState === 'preparing') {

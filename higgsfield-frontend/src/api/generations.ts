@@ -205,7 +205,6 @@ export interface GenerationSnapshot extends GenerationSummary {
       }[]
     }[]
   }
-  diagnostic?: { code: string; phase: 'prepare' | 'submit' | 'poll'; message: string } | null
   sourceJobId?: string | null
   elementDestination?: { id: string; projectId: string; name: string } | null
   cancelState: 'none' | 'requested' | 'confirmed' | 'rejected' | 'unsupported'
@@ -295,6 +294,7 @@ export type GenerationState =
   | 'blocked'
 export type GenerationKind = 'image' | 'video' | 'chat'
 export interface GenerationSummary {
+  diagnostic?: { code: string; phase: 'prepare' | 'submit' | 'poll'; message: string } | null
   creatorName?: string
   videoStage?: 'sample' | 'final' | null
   queueReason?: 'capacity_unknown' | 'capacity_full' | 'channel_paused' | null

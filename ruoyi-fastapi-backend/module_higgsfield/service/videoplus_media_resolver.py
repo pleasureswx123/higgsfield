@@ -254,7 +254,7 @@ class VideoPlusMediaResolver(ProviderTemporaryMediaService):
                 evidence.update_time, evidence.update_by = now, context.lease.worker
                 await db.commit()
             WorkspaceService.conflict('ASSET_ID_INVALID', '人物素材已明确失效，准备刷新素材后再提交生成')
-        if state == 'Failed' and native_gateway(config):
+        if state == 'Failed':
             WorkspaceService.conflict('ASSET_REGISTRATION_REJECTED', '供应商未通过人物素材注册')
         if state != 'Active':
             WorkspaceService.conflict('ASSET_PROCESSING' if state == 'Processing' else 'ASSET_REGISTRATION_FAILED',

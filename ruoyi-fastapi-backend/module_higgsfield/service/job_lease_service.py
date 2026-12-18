@@ -147,7 +147,13 @@ class JobLeaseService:
             row, now = await cls.guard(db, lease, expected_revision=lease.revision)
             # 仅阻断尚未提交的准备任务，诊断与状态事件原子落库。
             limits = {'UPLOAD_WAIT_LIMIT', 'ASSET_WAIT_LIMIT', 'PREPARATION_WAIT_LIMIT'}
-            if diagnostic_code and row.kind == 'video' and row.orchestration_state == '1':
+            rejected = (diagnostic_code == 'ASSET_REGISTRATION_REJECTED' and row.kind == 'video'
+                        and row.orchestration_state == '1' and row.upstream_state == '0' and not row.upstream_task_id)
+            if rejected:
+                # 素材审核已明确拒绝，结束平台任务，保留生成请求未提交的事实。
+                row.orchestration_state = '5'
+                row.finished_time = now
+            elif diagnostic_code and row.kind == 'video' and row.orchestration_state == '1':
                 start = await JobLeaseDao.preparation_start(db, row.job_id)
                 if row.attempt_count >= 120 or (start and now - start >= timedelta(minutes=15)):
                     if diagnostic_code.startswith(('UPLOAD_', 'PROVIDER_UPLOAD_')):
@@ -156,13 +162,13 @@ class JobLeaseService:
                         diagnostic_code = 'ASSET_WAIT_LIMIT'
                     else:
                         diagnostic_code = 'PREPARATION_WAIT_LIMIT'
-            blocked = (diagnostic_code in limits | {'ASSET_REGISTRATION_BLOCKED', 'ASSET_REGISTRATION_REJECTED'}
+            blocked = (diagnostic_code in limits | {'ASSET_REGISTRATION_BLOCKED'}
                        and row.orchestration_state == '1' and row.upstream_state == '0' and not row.upstream_task_id)
             if blocked:
                 row.orchestration_state = '6'
             row.lease_owner = None
             row.lease_until = None
-            row.next_action_time = None if blocked else now + timedelta(seconds=retry_after_seconds)
+            row.next_action_time = None if blocked or rejected else now + timedelta(seconds=retry_after_seconds)
             if diagnostic_code is not None:
                 await PreparationDiagnosticService.record(db, row, now, lease.worker, diagnostic_code)
             await db.commit()

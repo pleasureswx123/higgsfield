@@ -41,7 +41,9 @@ class PreparationDiagnosticService:
     async def record(cls, db, job, now, worker, code):
         if code not in cls.MESSAGES:
             raise ValueError('准备诊断代码不在白名单中')
-        if job.orchestration_state not in {'0', '1', '6'}:
+        if job.orchestration_state not in {'0', '1', '6'} and not (
+            job.orchestration_state == '5' and job.upstream_state == '0' and job.cancel_state == '0'
+        ):
             return
         prior = await PreparationDiagnosticDao.latest(db, job)
         data = prior.before_after if prior else {}
@@ -55,7 +57,9 @@ class PreparationDiagnosticService:
 
     @classmethod
     async def read(cls, db, job):
-        if job.orchestration_state not in {'0', '1', '6'}:
+        if job.orchestration_state not in {'0', '1', '6'} and not (
+            job.orchestration_state == '5' and job.upstream_state == '0' and job.cancel_state == '0'
+        ):
             return None
         row = await PreparationDiagnosticDao.latest(db, job)
         data = row.before_after if row and isinstance(row.before_after, dict) else {}

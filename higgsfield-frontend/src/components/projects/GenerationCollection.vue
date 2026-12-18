@@ -4,7 +4,7 @@ import { useRefreshFeedback } from '@/composables/useStudioFeedback'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import LoadingState from '@/components/shared/LoadingState.vue'
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
-import { generationFeedback } from '@/utils/generationFeedback'
+import { preparationFailure, generationFeedback } from '@/utils/generationFeedback'
 const feedbackNow = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import StudioSelect from '@/components/ui/StudioSelect.vue'
@@ -68,7 +68,7 @@ function resultLabel(row: GenerationSummary) {
 }
 function actionLabel(row: GenerationSummary) {
   if (row.archiveSummary.ready) return '查看结果'
-  return row.orchestrationState === 'submission_unknown' || row.upstreamState === 'failed' || row.orchestrationState === 'blocked' || row.archiveSummary.failed ? '查看原因' : '查看详情'
+  return preparationFailure(row) || row.orchestrationState === 'submission_unknown' || row.upstreamState === 'failed' || row.orchestrationState === 'blocked' || row.archiveSummary.failed ? '查看原因' : '查看详情'
 }
 const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, value, callback) => {
   try { libraryWindow(value); callback() }
@@ -118,6 +118,7 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
                 <div class="generation-description">
                   <button type="button" class="generation-prompt" :data-studio-hint="row.promptExcerpt || '未提供提示词'" @click="selected = row.id">{{ row.promptExcerpt || '未提供提示词' }}</button>
                   <div class="generation-subtitle"><span>{{ row.videoStage === 'sample' ? '样片 · 480p' : row.videoStage === 'final' ? '正式视频' : kinds[row.kind] }}</span><RouterLink v-if="!projectId" :to="{ name: 'project-detail', params: { id: row.projectId }, query: { tab: 'generations' } }">{{ row.projectName || '查看所属项目' }}</RouterLink></div>
+                  <p v-if="preparationFailure(row)" class="generation-failure">{{ taskStatus(row).description }}</p>
                 </div>
               </div>
             </TableCell>
@@ -182,6 +183,7 @@ const dateRules: FormRules = { dates: [{ trigger: 'change', validator: (_rule, v
 .generation-prompt { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; border:0; padding:0; background:transparent; color:var(--foreground); font:inherit; font-weight:500; cursor:pointer; }
 .generation-prompt:hover { text-decoration:underline; }
 .generation-prompt:focus-visible { outline:2px solid var(--ring); outline-offset:3px; border-radius:2px; }
+.generation-failure { margin:4px 0 0; color:var(--el-color-danger); white-space:normal; }
 .generation-subtitle { display:flex; gap:8px; color:var(--muted-foreground); margin-top:5px; font-size:11px; }
 .generation-status { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; font-size:12px; }
 .generation-status > span { font-size:8px; }

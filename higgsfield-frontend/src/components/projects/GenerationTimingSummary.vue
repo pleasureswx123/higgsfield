@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GenerationStepStatus, { type StepState } from './GenerationStepStatus.vue'
-import { generationStage, submissionIssue } from '@/utils/generationFeedback'
+import { generationStage, preparationFailure, submissionIssue } from '@/utils/generationFeedback'
 import { computed } from 'vue'
 import type { GenerationSnapshot } from '@/api/generations'
 import { archiveTimingText } from '@/utils/archiveProgress'
@@ -65,6 +65,7 @@ const stages = computed(() => {
   if (!trace) return []
   const rows: Stage[] = []
   const poll = trace.pollSummary
+  const failure = preparationFailure(props.detail)
   const points = trace.events.map(event => ({ ...event }))
   if (rejected.value) {
     for (const point of points) {
@@ -97,6 +98,9 @@ const stages = computed(() => {
     if (rejected.value && point === refusalPoint) {
       rows.push({ id: point.id, start: point.time, state: 'attention', statusLabel: '已拒绝',
         title: rejected.value.title, note: rejected.value.message })
+    } else if (failure && (code === 'blocked' || code === 'finished')) {
+      rows.push({ id: point.id, start: point.time, state: 'attention', statusLabel: '生成失败',
+        title: '参考素材未通过供应商审核', note: failure.message })
     } else if (executionFailure.value && code === 'finished') {
       rows.push({ id: point.id, start: point.time, state: 'attention', statusLabel: '生成失败',
         title: executionFailure.value.title, note: executionFailure.value.message })

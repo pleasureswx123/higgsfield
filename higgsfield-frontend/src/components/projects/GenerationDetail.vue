@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useTimestamp, useIntervalFn } from '@vueuse/core'
-import { generationElapsed, generationFeedback, generationStage, submissionIssue } from '@/utils/generationFeedback'
+import { generationElapsed, generationFeedback, generationStage, preparationFailure, submissionIssue } from '@/utils/generationFeedback'
 const feedbackNow = useTimestamp({ scheduler: callback => useIntervalFn(callback, 1000) })
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { IconLoader2, IconRefresh, IconPhoto, IconVideo } from '@tabler/icons-vue'
@@ -213,7 +213,7 @@ const billing = { pending: '待确认', calculated: '已计算', confirmed: '已
           <details class="detail-section">
             <summary>任务信息</summary>
             <p class="muted">任务编号 {{ detail.id }} · 更新于 {{ formatProjectDate(detail.updateTime) }}</p>
-            <p>{{ submissionIssue(detail) ? '供应商拒绝提交' : states[detail.orchestrationState] + ' · ' + upstream[detail.upstreamState] }} · {{ policy?.expectedFree ? '按规则不收费' : '费用' + billing[detail.billingState] }}</p>
+            <p>{{ preparationFailure(detail) ? '生成失败 · 未提交生成' : submissionIssue(detail) ? '供应商拒绝提交' : states[detail.orchestrationState] + ' · ' + upstream[detail.upstreamState] }} · {{ policy?.expectedFree ? '按规则不收费' : '费用' + billing[detail.billingState] }}</p>
             <p class="muted">{{ { connecting: '正在连接实时更新…', live: '实时更新已连接', reconnecting: '连接中断，正在重连', stopped: '实时更新已停止' }[liveState] }}</p>
             <p v-if="detail.diagnostic" class="muted">诊断代码：{{ detail.diagnostic.code }}</p>
             <Button v-if="detail.sourceJobId" variant="ghost" @click="openSource">查看来源任务</Button>

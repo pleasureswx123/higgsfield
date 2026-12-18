@@ -2,8 +2,24 @@
 
 import re
 
+from module_higgsfield.service.submission_rejection_service import SubmissionRejectionService
+
 
 class VideoPlusAssetResponseService:
+    @staticmethod
+    def failed_query(call):
+        """只解释本次查询请求与回执素材身份一致的明确拒绝。"""
+        if not call or call.http_status != 200 or (call.response_metadata or {}).get('assetStatus') != 'Failed':
+            return
+        exchange = SubmissionRejectionService.latest(call)
+        body = exchange.get('response')
+        request = (exchange.get('request') or {}).get('body')
+        if (not exchange.get('finishedAt') or exchange.get('httpStatus') != 200
+                or not isinstance(body, dict) or body.get('Status') != 'Failed'
+                or not isinstance(request, dict) or not request.get('Id') or request['Id'] != body.get('Id')):
+            return
+        return body
+
     @staticmethod
     def rejection_code(body):
         """兼容两种错误码层级，只对外提供可识别的固定说明。"""

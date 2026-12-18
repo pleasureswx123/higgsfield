@@ -1,5 +1,10 @@
 import type { GenerationSummary } from '@/api/generations'
 
+export function preparationFailure(row: GenerationSummary) {
+  if (['finished', 'blocked'].includes(row.orchestrationState) && row.upstreamState === 'not_submitted'
+    && row.diagnostic?.code === 'ASSET_REGISTRATION_REJECTED') return row.diagnostic
+}
+
 export function pendingGeneration(row: GenerationSummary) {
   return (!['finished', 'blocked', 'submission_unknown'].includes(row.orchestrationState)
     && !['failed', 'cancelled'].includes(row.upstreamState))
@@ -29,6 +34,8 @@ export function generationFeedback(row: GenerationSummary, now = Date.now()) {
   const result = (label: string, description: string, busy = false, tone = 'neutral', spinning = false) => ({ label, description, busy, tone, spinning })
   if (row.upstreamState === 'failed' && row.executionIssue)
     return result(row.executionIssue.title, row.executionIssue.message, false, 'danger')
+  const rejection = preparationFailure(row)
+  if (rejection) return result('生成失败', rejection.message, false, 'danger')
   const issue = submissionIssue(row)
   if (issue) return result(row.submissionIssue ? issue.title : issue.title.replace('隐私审核', '审核'), issue.message, false, 'danger')
   if (state === 'submission_unknown' && row.requestState === 'gateway_timeout') {
@@ -67,7 +74,7 @@ export function generationSubmissionFeedback() {
 
 /** 只展示本机可证明的阶段，不虚构供应商百分比和预计完成时间。 */
 export function generationStage(row: GenerationSummary) {
-  if (row.orchestrationState === 'submission_unknown' || row.orchestrationState === 'blocked' || ['failed', 'cancelled'].includes(row.upstreamState) || row.archiveSummary.failed) return -1
+  if (preparationFailure(row) || row.orchestrationState === 'submission_unknown' || row.orchestrationState === 'blocked' || ['failed', 'cancelled'].includes(row.upstreamState) || row.archiveSummary.failed) return -1
   if (row.archiveSummary.pending || row.executionStage === 'results_saving' || row.orchestrationState === 'finished') return 3
   if (row.orchestrationState === 'accepted') return 0
   if (row.orchestrationState === 'preparing') return 1

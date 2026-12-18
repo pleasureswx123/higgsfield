@@ -160,6 +160,9 @@ class GenerationReadService:
         result['executionStage'] = await GenerationTraceDao.latest_stage(db, job.job_id)
         result['queueReason'] = (await ProductionCapacityDao.waiting_reasons(db, [job])).get(job.job_id)
         result.update(cls.request_context(job, await GenerationReadDao.latest_execution_call(db, job.job_id)))
+        rejection = await GenerationDiagnosticService.preparation_failure(db, job)
+        if rejection:
+            result['diagnostic'] = rejection
         if preview and 'asset:read' in allowed:
             result['cardPreview'] = preview
         if billing['billingVisibility'] == 'visible':

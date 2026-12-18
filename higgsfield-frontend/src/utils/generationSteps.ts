@@ -11,7 +11,8 @@ export function generationSteps(detail: GenerationSnapshot) {
   const submit = calls.filter(call => call.operation === 'video_submit')
   const checking = calls.filter(call => call.operation === 'asset_get' && !call.groupAction)
   const preparing = ['accepted', 'preparing'].includes(detail.orchestrationState)
-  const blocked = detail.orchestrationState === 'blocked' && detail.upstreamState === 'not_submitted' && detail.diagnostic?.phase !== 'submit'
+  const blocked = (detail.orchestrationState === 'blocked' || detail.diagnostic?.code === 'ASSET_REGISTRATION_REJECTED')
+    && detail.upstreamState === 'not_submitted' && detail.diagnostic?.phase !== 'submit'
   const diagnosis = detail.diagnostic
   const code = diagnosis?.code ?? ''
   const ready = submit.length > 0 || detail.executionStage === 'references_ready'

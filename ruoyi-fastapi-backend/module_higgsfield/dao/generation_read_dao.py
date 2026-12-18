@@ -74,11 +74,19 @@ class GenerationReadDao:
                 HfGeneratedOutput.archive_state.in_(states),
             ).correlate(HfCreationJob).exists()
         attention = or_(HfCreationJob.orchestration_state.in_(('3', '6')),
+                        and_(HfCreationJob.orchestration_state == '5', HfCreationJob.upstream_state == '0',
+                             HfCreationJob.cancel_state == '0'),
                         and_(HfCreationJob.orchestration_state == '4', HfCreationJob.next_action_time.is_(None)),
                         HfCreationJob.upstream_state == '4', output_in(('3', '4')))
         active = and_(~attention, HfCreationJob.upstream_state != '5', or_(
             HfCreationJob.orchestration_state.in_(('0', '1', '2', '4')), output_in(('0', '1'))))
         return {'active': active, 'attention': attention, 'done': and_(~attention, ~active)}[category]
+
+    @staticmethod
+    async def latest_asset_query(db, job_id):
+        return await db.scalar(select(HfProviderCall).where(
+            HfProviderCall.job_id == job_id, HfProviderCall.operation == 'asset_get',
+        ).order_by(HfProviderCall.create_time.desc(), HfProviderCall.call_id.desc()).limit(1))
 
     @staticmethod
     async def latest_execution_call(db, job_id):
