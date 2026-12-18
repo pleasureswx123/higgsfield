@@ -112,7 +112,7 @@ const {
   transfer: submitTransfer,
 } = useFolders(props.projectId, () => props.visible !== false, props.sidebar ? 'createdDesc' : 'nameAsc',
   (folder, movedAway) => { if (folder.folderKind === 'element') emit('elementFoldersChanged', movedAway) })
-const { allowed: treeAllowed, checking: treeChecking, error: treeError, browsing } = useFolderTransferCheck(
+const { allowed: treeAllowed, checking: treeChecking, error: treeError, browsing, reuseNotice } = useFolderTransferCheck(
   () => active.value && destinationOpen.value && props.canWrite ? destinationSource.value?.id : undefined,
   () => destinationProject.value.id, () => destinationMode.value,
 )
@@ -443,6 +443,7 @@ const rules: FormRules = {
         :allow-transfer="canCross" @choose="chooseDestinationProject" @browsing="browsing = $event" />
       <p v-if="treeChecking" class="muted" role="status">正在检查文件夹及内部内容的权限…</p>
       <p v-else-if="treeError" role="alert" class="project-error">{{ treeError }}</p>
+      <p v-else-if="treeAllowed && !sameProject && reuseNotice" role="status" class="muted">{{ reuseNotice }}</p>
       <p v-if="!sameProject && destinationMode === 'move'" class="muted">移动成功后，原文件夹及内部内容将移入来源项目回收站。</p>
       <FolderDestinationTree v-if="active && destinationOpen" :key="destinationProject.id" :project-id="destinationProject.id" :kind="destinationSource?.folderKind || 'media'" :path="destinationCrumbs" :operation="destinationMode" :exclude-id="destinationSource?.id" :disabled="pending" @select="chooseDestination" @busy="destinationTreeBusy = $event" />
       <Button v-if="canWrite" variant="ghost" class="destination-create-link" :disabled="pending || browsing || destinationLoading || destinationTreeBusy" @click="startDestinationCreate">＋ 新建文件夹</Button>

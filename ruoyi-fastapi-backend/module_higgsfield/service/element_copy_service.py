@@ -9,6 +9,7 @@ from module_higgsfield.service.folder_content_service import FolderContentServic
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
 from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion, HfFolderEntry
+from module_higgsfield.entity.do.audit_do import HfAuditLog
 from module_higgsfield.entity.do.copy_do import HfContentCopy
 from module_higgsfield.entity.do.element_do import HfElement, HfPropertyDefinition
 from module_higgsfield.entity.vo.element_vo import RevisionContent
@@ -161,8 +162,16 @@ class ElementCopyService:
                     **audit,
                 )
                 copied_asset.current_version_id = copied_version.version_id
-                await ElementDao.add(
+                entry = await ElementDao.add(
                     db, HfFolderEntry, space_id=target_space.space_id, asset_id=copied_asset.asset_id, **audit
+                )
+                # 只标记本次随元素自动补齐的素材，不能将用户主动复制的根目录素材算作待归档。
+                await AssetDao.add(
+                    db, HfAuditLog, actor_kind='user', actor_id=user.user.user_id,
+                    project_id=target_project, object_type='folder_entry', object_id=str(entry.entry_id),
+                    action='element_media_auto_added', request_id=str(uuid4()),
+                    before_after={'versionId': str(copied_version.version_id), 'entryRevision': str(entry.revision)},
+                    **audit,
                 )
                 version_map[str(version.version_id)] = str(copied_version.version_id)
                 await cls.evidence(

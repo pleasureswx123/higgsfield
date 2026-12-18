@@ -384,20 +384,26 @@ for (const mode of ['copy', 'move']) test(`目录${mode}选择目标及校验期
   const source = vue.ref('1')
   const state = scope.run(() => exports.useFolderTransferCheck(() => source.value, () => target.value, () => mode))
   assert.equal(state.allowed.value, false)
-  reads[0].resolve({ data: { allowed: true } })
+  reads[0].resolve({ data: { allowed: true, relocateCount: 2, keepCount: 1 } })
   await new Promise(setImmediate)
   assert.equal(state.allowed.value, true)
+  if (mode === 'copy') {
+    assert.match(state.reuseNotice.value, /2 项.*归入对应文件夹/)
+    assert.match(state.reuseNotice.value, /1 项.*保留原位置/)
+  } else assert.equal(state.reuseNotice.value, '')
   state.browsing.value = true
   assert.equal(state.allowed.value, false)
   target.value = '3'
+  assert.equal(state.reuseNotice.value, '')
   state.browsing.value = false
   assert.equal(state.allowed.value, false)
   target.value = '4'
   reads[2].reject(new Error('包含他人素材'))
-  reads[1].resolve({ data: { allowed: true } })
+  reads[1].resolve({ data: { allowed: true, relocateCount: 3 } })
   await new Promise(setImmediate)
   assert.equal(state.allowed.value, false)
   assert.equal(state.error.value, '包含他人素材')
+  assert.equal(state.reuseNotice.value, '')
   state.browsing.value = true
   source.value = undefined
   assert.equal(state.browsing.value, false)

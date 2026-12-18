@@ -1,7 +1,7 @@
 import { request } from './client'
 
 export const checkFolderTransfer = (id: string, targetProjectId: string, action: 'move' | 'copy', signal: AbortSignal) =>
-  request<{ code: number; data: { allowed: boolean } }>({
+  request<{ code: number; data: { allowed: boolean; relocateCount?: number; keepCount?: number } }>({
     url: '/api/v1/folders/' + encodeURIComponent(id) + '/transfer-check',
     params: { targetProjectId, action }, signal,
   })

@@ -22,6 +22,18 @@ class AssetDao:
     """上传与素材数据库操作；文件IO不在DAO执行。"""
 
     @staticmethod
+    async def is_untouched_element_media(db, project_id, entry, version_id):
+        """目录归属修订随移动、恢复递增，移回根目录也不再属于初始位置。"""
+        if entry.folder_id is not None:
+            return False
+        return await db.scalar(select(select(HfAuditLog.audit_id).where(
+            HfAuditLog.project_id == project_id, HfAuditLog.object_type == 'folder_entry',
+            HfAuditLog.object_id == str(entry.entry_id), HfAuditLog.action == 'element_media_auto_added',
+            HfAuditLog.before_after['versionId'].astext == str(version_id),
+            HfAuditLog.before_after['entryRevision'].astext == str(entry.revision),
+        ).exists()))
+
+    @staticmethod
     async def matching_version(db, space_id, source_version_id, *, current_only=False):
         """只认直接复制关系及相同归档文件，不能凭同名或相同文件推断业务版本。"""
         source = aliased(HfAssetVersion)

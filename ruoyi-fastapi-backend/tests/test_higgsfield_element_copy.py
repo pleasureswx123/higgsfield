@@ -1,13 +1,12 @@
 """跨项目复制双向授权与固定来源证据。"""
 
-import importlib.util
 import os
 import unittest
-from pathlib import Path
 from uuid import uuid4
 from unittest.mock import AsyncMock, patch
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
+from tests.migration_fixture import apply_migrations
+from module_higgsfield.service.folder_service import FolderService
+from module_higgsfield.entity.vo.folder_vo import FolderCreate
 from sqlalchemy import text
 from exceptions.exception import PermissionException, ServiceWarning
 from module_higgsfield.dao.asset_dao import AssetDao
@@ -32,17 +31,7 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         await service_tests.ElementServiceTests.asyncSetUp(self)
-        async with self.engine.begin() as conn:
-            path = Path(__file__).resolve().parents[1] / 'alembic/versions/20261027_09_content_copy.py'
-            spec = importlib.util.spec_from_file_location('copy_migration_test', path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-
-            def migrate(sync_conn):
-                with Operations.context(MigrationContext.configure(sync_conn)):
-                    module.upgrade()
-
-            await conn.run_sync(migrate)
+        await apply_migrations(self.engine, '20261027_09_content_copy.py', '20261027_16_audit.py')
         target, _ = await self.create(name='目标项目')
         self.target_id = target['data']['id']
         upload_id = await self.ready_upload()
@@ -71,14 +60,118 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             self.source = element['data']
             self.asset.update(self.source['primaryAssetPortrait'])
 
+    async def prepare_tree(self, db):
+        parent = None
+        for name in ('素材树', '子目录'):
+            result, _ = await FolderService.mutate(
+                db, self.owner, 'create', FolderCreate(name=name, parentId=parent, folderKind='media').model_dump(by_alias=True),
+                str(uuid4()), project_id=int(self.project_id))
+            if not parent:
+                self.root = int(result['data']['id'])
+            parent = result['data']['id']
+        entry = await AssetDao.asset_entry(db, int(self.asset['id']))
+        await AssetService.move(db, self.owner, int(self.project_id), LibraryMove(
+            entryId=str(entry.entry_id), revision=str(entry.revision), folderId=parent), str(uuid4()))
+
+    async def copy_tree(self, db):
+        return await FolderService.mutate(db, self.owner, 'copy', {
+            'targetProjectId': self.target_id, 'revision': '1', 'targetParentId': None,
+        }, str(uuid4()), folder_id=self.root)
+
+    async def copy_character(self, db):
+        result, _ = await ElementCopyService.copy(
+            db, self.owner, int(self.source['element']['id']), self.payload(), str(uuid4()))
+        media = await ElementDao.revision_media(db, int(result['data']['currentRevisionId']))
+        version = await AssetDao.version(db, media[0].asset_version_id)
+        return version.asset_id
+
+    async def test_element_first_files_automatic_media_into_nested_copy(self):
+        upload = await self.ready_upload()
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            asset_id = await self.copy_character(db)
+            # 同名、同文件但没有复制来源关系的另一条素材仍应独立复制。
+            source_entry = await AssetDao.asset_entry(db, int(self.asset['id']))
+            await AssetService.bind(db, self.owner, AssetCreate(
+                projectId=self.project_id, uploadId=str(upload), name='原图', folderId=str(source_entry.folder_id)
+            ), str(uuid4()))
+            preview = await FolderService.check_transfer(db, self.owner, self.root, int(self.target_id), False)
+            self.assertEqual(preview['relocateCount'], 1)
+            self.assertIsNone((await AssetDao.asset_entry(db, asset_id)).folder_id)
+            result, _ = await self.copy_tree(db)
+            entry = await AssetDao.asset_entry(db, asset_id)
+            self.assertEqual((await FolderDao.get(db, entry.folder_id)).parent_id, int(result['data']['id']))
+            self.assertEqual(entry.revision, 2)
+            self.assertEqual(await db.scalar(text(
+                'SELECT count(*) FROM hf_folder_entry WHERE folder_id=:id'
+            ), {'id': entry.folder_id}), 2)
+            await self.assert_linked(db, 2)
+
+    async def test_folder_first_keeps_asset_when_copying_element_and_folder_again(self):
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            await self.copy_tree(db)
+            asset_id = await self.copy_character(db)
+            original = (await AssetDao.asset_entry(db, asset_id)).folder_id
+            self.assertIsNotNone(original)
+            await self.copy_tree(db)
+            self.assertEqual((await AssetDao.asset_entry(db, asset_id)).folder_id, original)
+            await self.assert_linked(db)
+
+    async def test_folder_reuse_rechecks_target_permissions_and_rolls_back(self):
+        from module_higgsfield.service.project_workspace_service import WorkspaceService
+        authorize = WorkspaceService.authorize
+        target = int(self.target_id)
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            asset_id = await self.copy_character(db)
+            await FolderService.check_transfer(db, self.owner, self.root, target, False)
+            for denied in ('asset:read', 'asset:reference', 'asset:edit'):
+                async def restricted(db, user, project, permission, **kwargs):
+                    if project == target and permission == denied:
+                        raise PermissionException(message='目标权限已撤回')
+                    return await authorize(db, user, project, permission, **kwargs)
+
+                with patch.object(WorkspaceService, 'authorize', side_effect=restricted):
+                    with self.assertRaises(PermissionException):
+                        await FolderService.check_transfer(db, self.owner, self.root, target, False)
+                    with self.assertRaises(PermissionException):
+                        await self.copy_tree(db)
+                self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_folder')), 2)
+                self.assertIsNone((await AssetDao.asset_entry(db, asset_id)).folder_id)
+                await self.assert_linked(db)
+
+    async def test_explicit_root_copy_is_not_automatic(self):
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            await self.move_source_asset(db, copy=True)
+            asset_id = await self.copy_character(db)
+            await self.copy_tree(db)
+            self.assertIsNone((await AssetDao.asset_entry(db, asset_id)).folder_id)
+            await self.assert_linked(db)
+
+    async def test_return_to_root_preserves_user_placement(self):
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            asset_id = await self.copy_character(db)
+            result, _ = await FolderService.mutate(db, self.owner, 'create',
+                FolderCreate(name='用户目录', folderKind='media').model_dump(by_alias=True),
+                str(uuid4()), project_id=int(self.target_id))
+            for dest in (result['data']['id'], None):
+                entry = await AssetDao.asset_entry(db, asset_id)
+                await AssetService.move(db, self.owner, int(self.target_id), LibraryMove(
+                    entryId=str(entry.entry_id), revision=str(entry.revision), folderId=dest), str(uuid4()))
+                preview = await FolderService.check_transfer(db, self.owner, self.root, int(self.target_id), False)
+                self.assertEqual(preview['keepCount'], 1)
+                await self.copy_tree(db)
+                self.assertEqual((await AssetDao.asset_entry(db, asset_id)).folder_id, int(dest) if dest else None)
+                await self.assert_linked(db)
+
     async def test_tree_cross_project_permissions_and_rollback(self):
-        from module_higgsfield.entity.vo.folder_vo import FolderCreate
         from module_higgsfield.entity.vo.project_workspace_vo import ProjectPermissionUpdate
         from module_higgsfield.entity.vo.project_vo import ProjectQuery
-        from module_higgsfield.service.folder_service import FolderService
         from module_higgsfield.service.project_permission_service import ProjectPermissionService
         from module_higgsfield.service.project_service import ProjectService
-        from tests.migration_fixture import apply_migrations
 
         await apply_migrations(self.engine, '20261218_111_element_copy.py')
         project, target = int(self.project_id), int(self.target_id)

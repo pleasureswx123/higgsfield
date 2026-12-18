@@ -187,7 +187,7 @@ class AssetService:
                     if reused:
                         folder_id = new_entry.folder_id
                 else:
-                    new_entry = await FolderContentService.reuse_moved_asset(
+                    new_entry = await FolderContentService.reuse_transfer_asset(
                         db, user, target, spaces[target].space_id, asset, folder_id, audit
                     )
                 if not new_entry:

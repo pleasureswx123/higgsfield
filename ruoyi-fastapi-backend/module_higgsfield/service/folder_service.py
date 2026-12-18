@@ -147,12 +147,14 @@ class FolderService:
         space = await FolderDao.space(db, target)
         if not root or root.del_flag != '0' or not space:
             cls.fail('RESOURCE_NOT_FOUND', '来源目录或目标空间不可用')
+        preview = {'relocateCount': 0, 'keepCount': 0}
         await cls.transfer_tree(db, user, project, target, space.space_id, role, root, None, moving,
-                                None, None, check_only=True)
-        return {'allowed': True}
+                                None, None, check_only=True, preview=preview)
+        return {'allowed': True, **preview}
 
     @classmethod
-    async def transfer_tree(cls, db, user, project, target, target_space, role, root, parent, moving, name, audit, *, check_only=False):
+    async def transfer_tree(cls, db, user, project, target, target_space, role, root, parent, moving, name, audit, *,
+                            check_only=False, preview=None):
         """在已锁定的项目和空间内逐层核验，任何失败均由外层事务回滚。"""
         await cls.check_target(db, target_space, parent, root.folder_kind, root.folder_id)
         local_move = moving and project == target
@@ -192,7 +194,8 @@ class FolderService:
                     result = copied
                 destination = copied.folder_id
             await FolderContentService.transfer_contents(
-                db, user, project, target, source, target_space, destination, moving, audit, check_only=check_only,
+                db, user, project, target, source, target_space, destination, moving, audit,
+                check_only=check_only, preview=preview,
             )
             queue.extend((child, destination) for child in children)
             if moving and not local_move and not check_only:

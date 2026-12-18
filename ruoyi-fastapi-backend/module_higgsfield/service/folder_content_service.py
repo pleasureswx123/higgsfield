@@ -1,3 +1,4 @@
+from exceptions.exception import PermissionException
 from module_higgsfield.dao.element_dao import ElementDao
 from module_higgsfield.entity.vo.element_vo import ElementCopy
 from module_higgsfield.dao.asset_dao import AssetDao
@@ -24,7 +25,8 @@ class FolderContentService:
             entry.update_by, entry.update_time = audit['update_by'], audit['update_time']
 
     @staticmethod
-    async def transfer_contents(db, user, project, target, folder, target_space, destination, moving, audit, *, check_only=False):
+    async def transfer_contents(db, user, project, target, folder, target_space, destination, moving, audit, *,
+                                check_only=False, preview=None):
         from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
         from module_higgsfield.service.element_copy_service import ElementCopyService
 
@@ -56,9 +58,10 @@ class FolderContentService:
             if moving and not cross:
                 continue
             reused = None
-            if moving:
-                reused = await FolderContentService.reuse_moved_asset(
-                    db, user, target, target_space, asset, destination, audit, check_only=check_only
+            if cross:
+                reused = await FolderContentService.reuse_transfer_asset(
+                    db, user, target, target_space, asset, destination, audit, check_only=check_only,
+                    copying_folder=not moving, preview=preview,
                 )
             if check_only:
                 continue
@@ -84,17 +87,27 @@ class FolderContentService:
         return match
 
     @staticmethod
-    async def reuse_moved_asset(db, user, target, space_id, source, destination, audit, *, check_only=False):
-        """移动素材时只复用当前版，避免把已有素材的新版本回退到旧版。"""
+    async def reuse_transfer_asset(db, user, target, space_id, source, destination, audit, *,
+                                   check_only=False, copying_folder=False, preview=None):
+        """移动和整夹复制都只匹配当前版，复制时仅归位未整理的元素附带素材。"""
         match = await FolderContentService.matching_asset(
             db, user, target, space_id, source.current_version_id, current_only=True
         )
         if not match:
             return None
-        _, asset, entry = match
+        version, asset, entry = match
+        if copying_folder:
+            relocate = await AssetDao.is_untouched_element_media(db, target, entry, version.version_id)
+            if preview is not None:
+                preview['relocateCount' if relocate else 'keepCount'] += 1
+            if not relocate:
+                return entry
         # 文件夹预检时目标子目录尚未创建，正式操作会将已有条目放进新目录。
         if check_only or entry.folder_id != destination:
-            await WorkspaceService.authorize(db, user, target, 'asset:edit', owner_id=asset.create_user_id)
+            try:
+                await WorkspaceService.authorize(db, user, target, 'asset:edit', owner_id=asset.create_user_id)
+            except PermissionException as exc:
+                raise PermissionException(message='无权调整目标项目中已有素材的位置，请联系目标项目负责人。') from exc
             if not check_only:
                 entry.folder_id = destination
                 entry.revision += 1
