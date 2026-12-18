@@ -1,4 +1,5 @@
 from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from module_higgsfield.entity.do.asset_do import (
     HfUploadSession,
@@ -19,6 +20,30 @@ from module_higgsfield.entity.vo.asset_formats import DOCUMENT_MIME_TYPES
 
 class AssetDao:
     """上传与素材数据库操作；文件IO不在DAO执行。"""
+
+    @staticmethod
+    async def matching_version(db, space_id, source_version_id, *, current_only=False):
+        """只认直接复制关系及相同归档文件，不能凭同名或相同文件推断业务版本。"""
+        source = aliased(HfAssetVersion)
+        query = (
+            select(HfAssetVersion, HfAsset, HfFolderEntry)
+            .join(HfAsset, HfAsset.asset_id == HfAssetVersion.asset_id)
+            .join(HfFolderEntry, HfFolderEntry.asset_id == HfAsset.asset_id)
+            .join(source, source.file_id == HfAssetVersion.file_id)
+            .join(HfStoredFile, HfStoredFile.file_id == source.file_id)
+            .where(
+                source.version_id == source_version_id,
+                (HfAssetVersion.source_asset_version_id == source.version_id)
+                | (source.source_asset_version_id == HfAssetVersion.version_id),
+                HfAsset.space_id == space_id, HfFolderEntry.space_id == space_id,
+                HfAsset.del_flag == '0', HfStoredFile.state == '1',
+            )
+            .order_by((HfAsset.current_version_id == HfAssetVersion.version_id).desc(), HfAssetVersion.version_id)
+            .limit(1)
+        )
+        if current_only:
+            query = query.where(HfAsset.current_version_id == HfAssetVersion.version_id)
+        return (await db.execute(query)).first()
 
     @staticmethod
     def version_origins(space_id, version_ids=None, *, removed=False):

@@ -9,11 +9,12 @@ from unittest.mock import AsyncMock, patch
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import text
-from exceptions.exception import PermissionException
+from exceptions.exception import PermissionException, ServiceWarning
+from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.dao.element_dao import ElementDao
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.entity.vo.element_vo import ElementCreate, ElementCopy, ElementSave, PropertyDefinitionCreate
-from module_higgsfield.entity.vo.asset_vo import AssetCreate
+from module_higgsfield.entity.vo.asset_vo import AssetCreate, AssetVersionCreate, LibraryMove
 from module_higgsfield.service.asset_service import AssetService
 from module_higgsfield.service.element_service import ElementService
 from module_higgsfield.service.element_copy_service import ElementCopyService
@@ -172,6 +173,102 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(PermissionException):
                 await ElementCopyService.copy(db, self.owner, element_id, self.payload(), str(uuid4()))
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_element')), 1)
+
+    async def move_source_asset(self, db):
+        asset = await AssetDao.asset(db, int(self.asset['id']))
+        entry = await AssetDao.asset_entry(db, asset.asset_id)
+        payload = LibraryMove(entryId=str(entry.entry_id), revision=str(entry.revision),
+                              assetRevision=str(asset.revision), folderId=None, targetProjectId=self.target_id)
+        return await AssetService.move(db, self.owner, int(self.project_id), payload, str(uuid4()))
+
+    async def move_source_element(self, db):
+        payload = self.payload()
+        payload.move_revision = self.source['element']['revision']
+        return await ElementCopyService.copy(db, self.owner, int(self.source['element']['id']), payload, str(uuid4()))
+
+    async def assert_linked(self, db, count=1):
+        versions = (await db.execute(text("""
+            SELECT v.source_asset_version_id, m.asset_version_id FROM hf_asset a
+            JOIN hf_asset_space s USING (space_id)
+            JOIN hf_asset_version v ON v.asset_id=a.asset_id
+            LEFT JOIN hf_element_revision_media m ON m.asset_version_id=v.version_id
+            WHERE s.project_id=:pid AND a.del_flag='0'
+        """), {'pid': int(self.target_id)})).all()
+        self.assertEqual(len(versions), count)
+        self.assertEqual([src for src, used in versions if used], [int(self.asset['currentVersionId'])])
+
+    async def test_asset_first_reuses_exact_version(self):
+        async with self.sessions() as db:
+            await self.move_source_asset(db)
+            await self.move_source_element(db)
+            await self.assert_linked(db)
+
+    async def test_shared_and_missing_media_are_resolved_individually(self):
+        upload = await self.ready_upload()
+        async with self.sessions() as db:
+            other, _ = await AssetService.bind(db, self.owner, AssetCreate(
+                projectId=self.project_id, uploadId=str(upload), name='原图'), str(uuid4()))
+            second, _ = await ElementService.create(db, self.owner, ElementCreate(
+                projectId=self.project_id, name='第二个角色', alias='hero2', category='character',
+                media=[{'assetVersionId': row['currentVersionId'], 'ordinal': index, 'isPrimary': index == 0}
+                       for index, row in enumerate([self.asset, other['data']])]), str(uuid4()))
+            await self.move_source_element(db)
+            payload = self.payload()
+            payload.alias = 'hero2_copy'
+            payload.move_revision = second['data']['element']['revision']
+            payload.source_revision_id = second['data']['currentRevision']['id']
+            moved, _ = await ElementCopyService.copy(
+                db, self.owner, int(second['data']['element']['id']), payload, str(uuid4()))
+            rows = await ElementDao.revision_media(db, int(moved['data']['currentRevisionId']))
+            self.assertEqual([(row.ordinal, row.is_primary) for row in rows], [(0, 'Y'), (1, 'N')])
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset')), 4)
+            self.assertEqual(await db.scalar(text(
+                'SELECT count(*) FROM hf_element_revision_media WHERE asset_version_id=:id'
+            ), {'id': rows[0].asset_version_id}), 2)
+
+    async def test_reuse_refuses_revoked_target_reference(self):
+        from module_higgsfield.service.project_workspace_service import WorkspaceService
+        authorize = WorkspaceService.authorize
+
+        async def restricted(db, user, project, permission, **kwargs):
+            if project == int(self.target_id) and permission == 'asset:reference':
+                raise PermissionException(message='目标项目禁止引用')
+            return await authorize(db, user, project, permission, **kwargs)
+
+        async with self.sessions() as db:
+            await self.move_source_asset(db)
+            with patch.object(WorkspaceService, 'authorize', side_effect=restricted):
+                with self.assertRaises(PermissionException):
+                    await self.move_source_element(db)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_element WHERE del_flag='0'")), 1)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset')), 2)
+
+    async def test_element_first_preserves_source_then_reuses_asset(self):
+        async with self.sessions() as db:
+            await self.move_source_element(db)
+            self.assertEqual((await AssetDao.asset(db, int(self.asset['id']))).del_flag, '0')
+            await self.move_source_asset(db)
+            self.assertEqual((await AssetDao.asset(db, int(self.asset['id']))).del_flag, '2')
+            await self.assert_linked(db)
+
+    async def test_move_preserves_pinned_older_version(self):
+        upload = await self.ready_upload()
+        async with self.sessions() as db:
+            asset = await AssetDao.asset(db, int(self.asset['id']))
+            await AssetService.bind(db, self.owner, AssetVersionCreate(
+                revision=str(asset.revision), uploadId=str(upload)), str(uuid4()), asset.asset_id)
+            await self.move_source_asset(db)
+            await self.move_source_element(db)
+            await self.assert_linked(db, 2)
+
+    async def test_move_cannot_revive_deleted_source(self):
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_asset SET del_flag='2'"))
+            await db.commit()
+            with self.assertRaises(ServiceWarning) as failure:
+                await self.move_source_element(db)
+            self.assertEqual(failure.exception.data['errorCode'], 'REFERENCE_UNAVAILABLE')
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_element WHERE del_flag='0'")), 1)
 
     async def test_move_with_media_and_replay(self):
         from module_higgsfield.entity.vo.folder_vo import FolderCreate

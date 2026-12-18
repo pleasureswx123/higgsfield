@@ -4,6 +4,8 @@ from uuid import uuid4
 from module_higgsfield.service.folder_service import FolderService
 from utils.time_util import TimezoneUtil
 from module_higgsfield.dao.element_dao import ElementDao
+from module_higgsfield.dao.asset_dao import AssetDao
+from module_higgsfield.service.folder_content_service import FolderContentService
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
 from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion, HfFolderEntry
@@ -76,7 +78,10 @@ class ElementCopyService:
             media=content_data['media'],
         )
         # 每次重放仍复核来源媒体使用权，不能借旧响应绕过撤权。
-        await ElementContentService.validate(db, user, source_project, source.space_id, content)
+        await ElementContentService.validate(
+            db, user, source_project, source.space_id, content,
+            previous_revision_id=revision.revision_id if moving else None,
+        )
         sources = await ElementDao.media_sources(db, [int(item.asset_version_id) for item in content.media])
         for _, asset, _ in sources:
             for permission in ('asset:read', 'asset:reference'):
@@ -87,6 +92,25 @@ class ElementCopyService:
             await WorkspaceService.authorize(
                 db, user, target_project, 'asset:create', write=True, owner_id=user.user.user_id
             )
+        version_map = {}
+        if moving and sources:
+            target_space = await FolderDao.space(db, target_project)
+            if not target_space:
+                cls.fail('RESOURCE_NOT_FOUND', '目标素材空间不可用')
+            for version, asset, _ in sources:
+                match = await FolderContentService.matching_asset(
+                    db, user, target_project, target_space.space_id, version.version_id
+                )
+                if match:
+                    version_map[str(version.version_id)] = str(match[0].version_id)
+                elif asset.del_flag != '0':
+                    # 先移动素材时只带走当前版。元素固定的旧版仅允许向同一目的地补齐。
+                    recycled = await AssetDao.recycle(db, asset.asset_id)
+                    if not (recycled and recycled.project_id == source_project
+                            and recycled.snapshot.get('movedToProjectId') == str(target_project)
+                            and recycled.restore_until > TimezoneUtil.utc_now()
+                            and version.version_id != asset.current_version_id):
+                        cls.fail('REFERENCE_UNAVAILABLE', '目标项目没有对应版本，请先恢复来源素材再移动元素')
         if check_only:
             return None, None
         if not nested:
@@ -110,9 +134,11 @@ class ElementCopyService:
             alias = (await ElementService.suggest_alias(db, user, target_project, alias))['alias']
         elif await ElementDao.alias_exists(db, target_space.space_id, alias):
             cls.fail('ALIAS_CONFLICT', '目标项目已使用该别名')
-        audit, version_map = WriteService.audit(user), {}
+        audit = WriteService.audit(user)
         if source_project != target_project:
             for version, asset, file in sources:
+                if str(version.version_id) in version_map:
+                    continue
                 copied_asset = await ElementDao.add(
                     db,
                     HfAsset,

@@ -138,8 +138,11 @@ class AssetLifecycleService:
             raise
 
     @staticmethod
-    async def recycle_in_transaction(db, user, project_id, asset, entry, now):
+    async def recycle_in_transaction(db, user, project_id, asset, entry, now, *, moved_to=None):
         asset_id = asset.asset_id
+        snapshot = {'name': asset.asset_name, 'currentVersionId': str(asset.current_version_id)}
+        if moved_to is not None:
+            snapshot['movedToProjectId'] = str(moved_to)
         await AssetDao.add(
             db,
             HfRecycleEntry,
@@ -152,7 +155,7 @@ class AssetLifecycleService:
             actor_id=user.user.user_id,
             state='active',
             revision=1,
-            snapshot={'name': asset.asset_name, 'currentVersionId': str(asset.current_version_id)},
+            snapshot=snapshot,
             **WriteService.audit(user),
         )
         asset.del_flag = '2'

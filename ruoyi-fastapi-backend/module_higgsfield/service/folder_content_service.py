@@ -55,18 +55,51 @@ class FolderContentService:
                 checked.add(own)
             if moving and not cross:
                 continue
+            reused = None
+            if moving:
+                reused = await FolderContentService.reuse_moved_asset(
+                    db, user, target, target_space, asset, destination, audit, check_only=check_only
+                )
             if check_only:
                 continue
-            _, version = await FolderContentService.copy_asset(db, user, asset, entry, target_space, destination, audit)
-            if cross:
+            if not reused:
+                _, version = await FolderContentService.copy_asset(db, user, asset, entry, target_space, destination, audit)
+            if cross and not reused:
                 await ElementCopyService.evidence(
                     db, user, 'asset', project, asset.current_version_id, target, version.version_id
                 )
             if moving:
                 now = audit['update_time']
-                await AssetLifecycleService.recycle_in_transaction(db, user, project, asset, entry, now)
+                await AssetLifecycleService.recycle_in_transaction(db, user, project, asset, entry, now, moved_to=target)
                 asset.revision += 1
                 asset.update_by, asset.update_time = user.user.user_name, now
+
+    @staticmethod
+    async def matching_asset(db, user, target, space_id, version_id, *, current_only=False):
+        match = await AssetDao.matching_version(db, space_id, version_id, current_only=current_only)
+        for code in ('asset:read', 'asset:reference'):
+            await WorkspaceService.authorize(
+                db, user, target, code, owner_id=match[1].create_user_id if match else user.user.user_id
+            )
+        return match
+
+    @staticmethod
+    async def reuse_moved_asset(db, user, target, space_id, source, destination, audit, *, check_only=False):
+        """移动素材时只复用当前版，避免把已有素材的新版本回退到旧版。"""
+        match = await FolderContentService.matching_asset(
+            db, user, target, space_id, source.current_version_id, current_only=True
+        )
+        if not match:
+            return None
+        _, asset, entry = match
+        # 文件夹预检时目标子目录尚未创建，正式操作会将已有条目放进新目录。
+        if check_only or entry.folder_id != destination:
+            await WorkspaceService.authorize(db, user, target, 'asset:edit', owner_id=asset.create_user_id)
+            if not check_only:
+                entry.folder_id = destination
+                entry.revision += 1
+                entry.update_by, entry.update_time = audit['update_by'], audit['update_time']
+        return entry
 
     @staticmethod
     async def authorize_asset(db, user, project, target, asset, moving):

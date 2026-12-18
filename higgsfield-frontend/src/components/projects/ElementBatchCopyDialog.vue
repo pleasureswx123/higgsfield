@@ -140,8 +140,10 @@ defineExpose({ open, locked })
           </div>
         </ElFormItem>
         <div class="destination-notes">
-          <p v-if="!checking && !loading && !eligible && !localMove && remaining.length" class="muted">请选择有创建权限的项目。</p>
-          <p v-else-if="moving && !localMove && !loading" class="muted">跨项目移动会在目标项目创建副本，源元素移入回收站，原草稿引用可能失效。</p>
+          <p v-if="!checking && !loading && !eligible && !localMove && remaining.length" class="muted">
+            {{ moving && remaining.some(item => item.hasMedia) ? '请确认两边项目都允许移动、查看和引用素材，并且目标项目允许创建元素和素材。' : '请选择有创建权限的项目。' }}
+          </p>
+          <p v-else-if="moving && !localMove && !loading" class="muted">原素材保留。目标项目已有相同版本时直接使用，缺少的自动复制。源元素将移入回收站，原草稿引用可能失效。</p>
           <p v-else-if="!moving" class="muted">重复 ID 自动加数字后缀。副本不继承负责人和审核状态。</p>
           <button v-else-if="canCreateFolder && localMove && !locked && !fields.items.some(item => item.result)" type="button" class="new-folder" @click="local">
             <IconFolderPlus :size="15" />新建文件夹

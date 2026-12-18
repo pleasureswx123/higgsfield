@@ -70,6 +70,7 @@ class CrossProjectAssetTests(unittest.IsolatedAsyncioTestCase):
         mock(FolderDao, 'space').side_effect = lambda db, pid, lock: NS(space_id=pid * 10)
         mock(AssetDao, 'entry', NS(asset_id=9, folder_id=1, revision=3))
         mock(AssetDao, 'asset', self.asset)
+        self.match = mock(AssetDao, 'matching_version')
         self.add = mock(AssetDao, 'add')
         mock(AssetDao, 'flush')
         self.target = mock(FolderService, 'check_target')
@@ -78,6 +79,39 @@ class CrossProjectAssetTests(unittest.IsolatedAsyncioTestCase):
         mock(WriteService, 'finish')
         self.copy = mock(FolderContentService, 'copy_asset', (NS(entry_id=20, revision=1), NS(version_id=29)))
         self.evidence = mock(ElementCopyService, 'evidence')
+
+    async def test_reuse_requires_target_edit_only_when_relocating(self):
+        entry = NS(entry_id=22, folder_id=12, revision=3)
+        self.match.return_value = (NS(version_id=26), NS(create_user_id=99), entry)
+
+        async def authorize(db, user, pid, permission, **kwargs):
+            if pid == 2 and permission == 'asset:edit' and kwargs['owner_id'] == 99:
+                raise PermissionError()
+            return NS(status='0'), 'producer', set()
+
+        self.auth.side_effect = authorize
+        with self.assertRaises(PermissionError):
+            await self.move()
+        self.assertEqual(entry.folder_id, 12)
+        self.assertEqual(self.asset.del_flag, '0')
+        self.payload.folder_id = '12'
+        await self.move()
+        self.assertEqual(self.asset.del_flag, '2')
+        self.copy.assert_not_awaited()
+        self.evidence.assert_not_awaited()
+
+    async def test_replay_denied_after_target_reference_revoked(self):
+        self.replay.return_value = {'entryId': '20'}
+
+        async def authorize(db, user, pid, permission, **kwargs):
+            if pid == 2 and permission == 'asset:reference':
+                raise PermissionError()
+            return NS(status='0'), 'producer', set()
+
+        self.auth.side_effect = authorize
+        with self.assertRaises(PermissionError):
+            await self.move()
+        self.replay.assert_not_awaited()
 
     async def test_move(self):
         await self.move()

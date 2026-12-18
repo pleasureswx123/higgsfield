@@ -6,7 +6,7 @@ const { readFileSync } = require('node:fs'),
 const ts = require('typescript'),
   vue = require('vue')
 const tick = () => new Promise(setImmediate)
-function setup(confirm = async () => { throw new Error('取消') }, projectReader) {
+function setup(confirm = async () => { throw new Error('取消') }, projectReader, missing = '') {
   const exports = {},
     auth = vue.reactive({ token: 'one', user: { permissions: [] } }),
     permitted = vue.ref(true),
@@ -82,7 +82,7 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
             ],
             total: 2,
           })),
-          readBrief: async () => ({ data: { allowedActions: ['folder:write', 'element:create', 'asset:create', 'transfer:copy', 'transfer:move'] } }),
+          readBrief: async () => ({ data: { allowedActions: ['folder:write', 'element:create', 'asset:create', 'asset:read', 'asset:reference', 'transfer:copy', 'transfer:move'].filter(code => code !== missing) } }),
         }
       },
     },
@@ -93,7 +93,7 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
         () => permitted.value,
         (ids) => changed.push([...ids]),
         () => visible.value,
-        () => ['folder:write', 'transfer:copy', 'transfer:move'],
+        () => ['folder:write', 'asset:read', 'asset:reference', 'transfer:copy', 'transfer:move'],
       ),
     )
   state.form.value = { validate: async () => true }
@@ -128,6 +128,19 @@ test('混选无权限元素时整批阻止，不静默跳过', async () => {
   assert.equal(h.calls.length, 0)
   h.close()
 })
+test('带素材的元素跨项目移动前检查目标素材权限', async () => {
+  for (const missing of ['asset:read', 'asset:reference', 'asset:create']) {
+    const h = setup(undefined, undefined, missing)
+    await h.state.open([h.sources[0]], true)
+    h.state.fields.targetProjectId = '100'
+    await tick()
+    assert.equal(h.state.eligible.value, false)
+    await h.state.submit()
+    assert.equal(h.calls.length, 0)
+    h.close()
+  }
+})
+
 test('跨项目移动携带来源版本和目标目录，切换目标后清除旧目录', async () => {
   const h = setup()
   await h.state.open([h.sources[0]], true)

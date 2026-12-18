@@ -89,6 +89,7 @@ defineExpose({ open, openMany, locked })
     </template>
     <p class="target-summary" :title="entry?.name">{{ entries.length > 1 ? `已选择 ${entries.length} 项，部分失败时保留已完成的操作` : entry?.name }}</p>
     <p v-if="report" role="status">{{ report }}</p>
+    <p v-if="kind === 'media' && crossProject && operation === 'move'" class="muted">已有相同当前版本时复用该素材。若需调整它的目录，你还需要该素材的编辑权限。</p>
     <AssetProjectTarget v-if="kind === 'media' && entry && active"
       :source="projectId" :target="targetProject" :disabled="locked || createOpen"
       :operation="operation" :allow-transfer="!!canCross && (operation === 'copy' || entries.every(item => item.asset?.allowedActions?.includes('asset:remove')))"

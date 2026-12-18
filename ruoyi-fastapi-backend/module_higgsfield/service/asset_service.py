@@ -155,6 +155,10 @@ class AssetService:
             from module_higgsfield.service.folder_content_service import FolderContentService
 
             await FolderContentService.authorize_asset(db, user, project_id, target, asset, not copy)
+            if cross and not copy:
+                # 重放也要核对目标项目的素材访问权，不向已撤权的成员返回历史条目。
+                for code in ('asset:read', 'asset:reference'):
+                    await WorkspaceService.authorize(db, user, target, code)
             replay = await WriteService.replay(db, user, path, key, data)
             if replay:
                 await db.commit()
@@ -171,15 +175,22 @@ class AssetService:
                 if not payload.asset_revision:
                     cls.fail('REVISION_CONFLICT', '请刷新后重新选择来源素材')
                 WorkspaceService.check_revision(asset, payload.asset_revision)
-                new_entry, version = await FolderContentService.copy_asset(
-                    db, user, asset, entry, spaces[target].space_id, folder_id, WriteService.audit(user)
-                )
-                await ElementCopyService.evidence(
-                    db, user, 'asset', project_id, asset.current_version_id, target, version.version_id
-                )
+                audit = WriteService.audit(user)
+                new_entry = None
+                if not copy:
+                    new_entry = await FolderContentService.reuse_moved_asset(
+                        db, user, target, spaces[target].space_id, asset, folder_id, audit
+                    )
+                if not new_entry:
+                    new_entry, version = await FolderContentService.copy_asset(
+                        db, user, asset, entry, spaces[target].space_id, folder_id, audit
+                    )
+                    await ElementCopyService.evidence(
+                        db, user, 'asset', project_id, asset.current_version_id, target, version.version_id
+                    )
                 if not copy:
                     now = TimezoneUtil.utc_now()
-                    await AssetLifecycleService.recycle_in_transaction(db, user, project_id, asset, entry, now)
+                    await AssetLifecycleService.recycle_in_transaction(db, user, project_id, asset, entry, now, moved_to=target)
                     asset.revision += 1
                     asset.update_by, asset.update_time = user.user.user_name, now
                 entry = new_entry
