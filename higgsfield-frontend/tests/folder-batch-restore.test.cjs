@@ -6,9 +6,9 @@ const { runInNewContext } = require('node:vm')
 const ts = require('typescript'), vue = require('vue')
 function setup(action, confirm = async () => {}, kind = 'Folder', operation = 'Restore', selection) {
  const exports = {}, calls = [], auth = vue.reactive({token:'one'}), rows = vue.ref([
-  {id:'1',targetId:'9007199254740993',revision:'2',name:'一',canRestore:true},
-  {id:'2',targetId:'9007199254740994',revision:'3',name:'二',canRestore:true},
-  {id:'3',targetId:'5',revision:'1',name:'过期',canRestore:false},
+  {id:'1',targetId:'9007199254740993',revision:'2',name:'一',canRestore:true,allowedActions:['element:remove']},
+  {id:'2',targetId:'9007199254740994',revision:'3',name:'二',canRestore:true,allowedActions:['element:remove']},
+  {id:'3',targetId:'5',revision:'1',name:'过期',canRestore:false,allowedActions:['element:remove']},
  ]), allowed = vue.ref(true), hooks = {}; let keys=0, refreshes=0
  class ApiError extends Error {}
  const requireTool = id => {

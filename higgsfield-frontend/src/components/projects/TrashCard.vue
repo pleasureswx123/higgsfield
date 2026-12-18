@@ -7,7 +7,7 @@ import { readTrashThumbnail, type TrashEntry } from '@/api/projectTrash'
 import { useReferenceThumbnail } from '@/composables/useReferenceThumbnail'
 import { formatProjectDate } from '@/utils/projects'
 
-const props = defineProps<{ projectId: string; item: TrashEntry; selected: boolean; busy: boolean; now: number }>()
+const props = defineProps<{ canPurge: boolean; projectId: string; item: TrashEntry; selected: boolean; busy: boolean; now: number }>()
 defineEmits<{ select: [checked: boolean]; restore: []; purge: []; preview: [] }>()
 const card = ref<HTMLElement>()
 const visible = useElementVisibility(card)
@@ -35,7 +35,7 @@ const days = computed(() => Math.max(0, Math.ceil((Date.parse(props.item.restore
       <div class="tools">
         <button type="button" :disabled="busy || !item.canRestore" :aria-label="'恢复 ' + item.name"
           :data-studio-hint="item.canRestore ? '恢复' : '不可恢复'" @click="$emit('restore')"><IconArrowBackUp :size="19" /></button>
-        <button type="button" :disabled="busy" :aria-label="'永久删除 ' + item.name" data-studio-hint="永久删除"
+        <button v-if="canPurge" type="button" :disabled="busy" :aria-label="'永久删除 ' + item.name" data-studio-hint="永久删除"
           @click="$emit('purge')"><IconTrash :size="17" /></button>
       </div>
     </div>

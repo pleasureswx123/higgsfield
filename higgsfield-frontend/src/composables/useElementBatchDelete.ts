@@ -14,6 +14,6 @@ export function useElementBatchDelete(rows: () => ElementRecord[], allowed: () =
         })
       }
     },
-    item => !item.allowedActions || item.allowedActions.includes('element:remove'),
+    item => Boolean(item.allowedActions?.includes('element:remove')),
     '元素', '删除', '元素将进入回收站，30 天内可恢复。原始素材和已有生成结果不受影响，来源素材可用时，草稿保留已引用的版本。', selection, single ? { confirmation: items => ({ title: '删除元素', message: `删除“${items[0]?.name}”？元素将移入回收站，30 天内可恢复。原始素材和已有生成结果不受影响，来源素材可用时，草稿保留已引用的版本。`, button: '删除' }) } : {})
 }

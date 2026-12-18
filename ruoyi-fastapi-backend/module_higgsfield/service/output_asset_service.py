@@ -21,9 +21,13 @@ class OutputAssetService:
             await WriteService.lock(db, user, path, key)
             # 沿用归档任务→输出锁序，避免与归档补偿倒置。
             job, output = await GeneratedOutputDao.locked(db, identity)
+            if job is None or output is None:
+                WorkspaceService.conflict('RESOURCE_NOT_FOUND', '作品不存在或无权访问')
+            project_id = int(payload.project_id)
+            # 来源取自已锁定的生成任务，重试返回旧结果前也要重新核验权限。
+            await WorkspaceService.require_media_transfer(db, user, job.project_id, project_id, moving=False)
             await OutputReadService.authorized(db, user, identity)
             await OutputReadService.authorized(db, user, identity, 'asset:reference')
-            project_id = int(payload.project_id)
             await WorkspaceService.authorize(db, user, project_id, 'asset:create', write=True)
             space = await FolderDao.space(db, project_id, lock=True)
             replay = await WriteService.replay(db, user, path, key, data)

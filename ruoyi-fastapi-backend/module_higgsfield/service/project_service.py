@@ -32,10 +32,39 @@ class ProjectService:
             **extra,
         )
 
+    @staticmethod
+    async def transfer_targets(db, user, query):
+        from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
+        from module_higgsfield.service.project_workspace_service import WorkspaceService
+
+        source = int(query.transfer_source)
+        action = 'allowCrossMove' if query.transfer_action == 'move' else 'allowCrossCopy'
+        rows = await ProjectDao.transfer_candidates(db, user.user.user_id)
+        defaults = await WorkspaceDao.role_defaults(db)
+        can_export = any(project.project_id == source and WorkspaceService.transfer_settings(config)[action]
+                         for project, _, config in rows)
+        targets = []
+        for project, role, config in rows:
+            if project.project_id == source:
+                targets.append(source)
+                continue
+            if not can_export or not WorkspaceService.transfer_settings(config)[action]:
+                continue
+            scopes = WorkspaceDao.resolve_scopes(defaults, role, config)
+            required = {'folder:write', 'element:create' if query.transfer_kind == 'element' else 'asset:create'}
+            if required.issubset(scopes) and (role == 'owner' or '*:*:*' in user.permissions
+                                              or required.issubset(user.permissions)):
+                targets.append(project.project_id)
+        return targets
+
     @classmethod
     async def list_projects(cls, db, user, query):
         cls.require_permission(user, 'project:read')
-        rows, total = await ProjectDao.list_projects(db, user.user.user_id, query)
+        if query.transfer_source and query.transfer_action and query.transfer_kind:
+            targets = await cls.transfer_targets(db, user, query)
+            rows, total = await ProjectDao.list_projects(db, user.user.user_id, query, targets)
+        else:
+            rows, total = await ProjectDao.list_projects(db, user.user.user_id, query)
         return PageModel[ProjectModel](
             rows=[cls.project_model(project, role, preference=ProjectPreferenceModel(
                 project_id=str(project.project_id), is_pinned=bool(pref and pref.is_pinned == 'Y'),

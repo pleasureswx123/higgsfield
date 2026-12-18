@@ -27,7 +27,8 @@ import {
   type RecycleFolder,
 } from '@/api/folders'
 
-export function useFolders(projectId: string, visible: () => boolean = () => true, initialSort: FolderSort = 'nameAsc') {
+export function useFolders(projectId: string, visible: () => boolean = () => true, initialSort: FolderSort = 'nameAsc',
+  onTransferred?: (folder: Folder, movedAway: boolean) => void) {
   const route = useRoute(),
     router = useRouter()
   const auth = useAuthStore()
@@ -104,6 +105,14 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
   const destinationPage = ref(1),
     destinationHasNext = ref(false),
     destinationLoading = ref(false)
+  const destinationProject = ref({ id: projectId, name: '当前项目' })
+  function chooseDestinationProject(project: { id: string; name: string }) {
+    if (saveLocked.value || !destinationOpen.value || project.id === destinationProject.value.id) return
+    destinationProject.value = project
+    destinationSearch.value = ''
+    destinationCrumbs.value = []
+    void loadDestinations()
+  }
   const destinationId = computed(() => destinationCrumbs.value.at(-1)?.id ?? null)
   const destinationSearch = ref(''),
     destinationSort = ref<FolderSort>('nameAsc')
@@ -296,6 +305,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
     dialog.value = true
   }
   function startEdit(folder: Folder) {
+    if (!folder.canManage) return
     if (!active.value || !alive || !auth.token || saveLocked.value) return
     editorEpoch++
     createInDestination.value = false
@@ -359,7 +369,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
             request.key,
           )
         : await createFolder(
-            projectId,
+            request.destination ? destinationProject.value.id : projectId,
             {
               ...request.data,
               parentId: request.parentId,
@@ -398,6 +408,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
     }
   }
   async function remove(folder: Folder) {
+    if (!folder.canManage) return
     const epoch = identityEpoch
     const activity = activityEpoch
     if (!active.value || !alive || !auth.token || saveLocked.value) return
@@ -492,7 +503,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
       destinationHasNext.value = false
     }
     try {
-      const result = await listFolders(projectId, {
+      const result = await listFolders(destinationProject.value.id, {
         parentId: destinationId.value,
         pageNum: destinationPage.value,
         pageSize: 30,
@@ -536,7 +547,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
         return
       }
       if (
-        result.data.folder.projectId !== projectId ||
+        result.data.folder.projectId !== destinationProject.value.id ||
         result.data.folder.folderKind !== source.value?.folderKind
       ) {
         dialogError.value = '目标目录不属于当前项目或目录类型不一致。'
@@ -550,7 +561,9 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
     }
   }
   function startDestination(folder: Folder, mode: 'move' | 'copy') {
+    if (mode === 'move' && !folder.canManage) return
     if (!active.value || !alive || !auth.token || saveLocked.value) return
+    destinationProject.value = { id: projectId, name: '当前项目' }
     source.value = { ...folder }
     destinationSearch.value = ''
     destinationSort.value = 'nameAsc'
@@ -583,6 +596,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
       !auth.token ||
       !destinationOpen.value ||
       !source.value ||
+      (destinationMode.value === 'move' && !source.value.canManage) ||
       pending.value ||
       saveUncertain.value ||
       destinationLoading.value ||
@@ -594,6 +608,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
     const item = source.value
     const data = {
       revision: item.revision,
+      ...(destinationProject.value.id === projectId ? {} : { targetProjectId: destinationProject.value.id }),
       ...(destinationMode.value === 'move'
         ? { parentId: destinationId.value }
         : { targetParentId: destinationId.value }),
@@ -615,6 +630,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
       }
       if (!current(epoch)) return
       destinationOpen.value = false
+      onTransferred?.(item, request.mode === 'move' && destinationProject.value.id !== projectId)
       await refresh()
     } catch (cause) {
       if (current(epoch)) {
@@ -813,6 +829,7 @@ export function useFolders(projectId: string, visible: () => boolean = () => tru
     save,
     remove,
     restore,
+    destinationProject, chooseDestinationProject,
     destinationSource: source,
     destinationOpen,
     destinationMode,

@@ -67,6 +67,52 @@ class ElementServiceTests(unittest.IsolatedAsyncioTestCase):
             result, _ = await ElementService.create(db, self.owner, ElementCreate(**fields), str(uuid4()))
             return result['data']
 
+    async def test_paused_project_hides_copy_in_list_and_detail(self):
+        element_id = int((await self.make_element(alias='paused'))['element']['id'])
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_project SET status='1' WHERE project_id=:id"),
+                             {'id': int(self.project_id)})
+            await db.commit()
+        async with self.sessions() as db:
+            detail = await ElementService.detail(db, self.owner, element_id)
+            page = await ElementService.listing(db, self.owner, ElementQuery(projectId=self.project_id))
+            self.assertNotIn('element:copy', detail['element']['allowedActions'])
+            self.assertNotIn('element:copy', page.rows[0]['allowedActions'])
+
+    async def test_edit_scope_uses_creator_even_with_legacy_overrides(self):
+        from module_higgsfield.service.project_workspace_service import WorkspaceService
+        from module_higgsfield.service.project_permission_service import ProjectPermissionService
+
+        own = int((await self.make_element(alias='own_edit'))['element']['id'])
+        other = int((await self.make_element(alias='other_edit'))['element']['id'])
+        project_id = int(self.project_id)
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_element SET create_user_id=2, performer_id=1 WHERE element_id=:id"), {'id': other})
+            await db.execute(text("""INSERT INTO hf_project_permission_config
+                (project_id, revision, overrides, create_by, update_by, create_time, update_time)
+                VALUES (:pid, 1, '{"viewer":{"element:edit":"project"},"producer":{"element:edit":"project"},
+                    "admin":{"element:edit":"own"}}', 'test', 'test', now(), now())"""), {'pid': project_id})
+            await db.commit()
+            for role in ('viewer', 'producer', 'admin', 'owner'):
+                await db.execute(text("""UPDATE hf_project_member SET role_id=(
+                    SELECT role_id FROM hf_project_role WHERE code=:role) WHERE user_id=1"""), {'role': role})
+                await db.commit()
+                brief = await WorkspaceService.get_brief(db, self.owner, project_id)
+                self.assertEqual('element:edit' in brief['allowedActions'], role != 'viewer')
+                for target in (own, other):
+                    editable = role in ('admin', 'owner') or (role == 'producer' and target == own)
+                    detail = await ElementService.detail(db, self.owner, target)
+                    self.assertEqual('element:edit' in detail['element']['allowedActions'], editable)
+                    patch = ElementPatch(name=f'{role}_{target}', revision=detail['element']['revision'])
+                    if editable:
+                        await ElementService.mutate(db, self.owner, target, 'patch', patch, str(uuid4()))
+                    else:
+                        with self.assertRaises(PermissionException):
+                            await ElementService.mutate(db, self.owner, target, 'patch', patch, str(uuid4()))
+            for role, scope in [('viewer', 'own'), ('producer', 'project'), ('admin', 'own')]:
+                with self.assertRaises(PermissionException):
+                    ProjectPermissionService.validate({role: {'element:edit': scope}}, ['*:*:*'])
+
     async def test_fictional_person_default_toggle_and_fixed_revision(self):
         ordinary = await self.make_element(alias='ordinary')
         self.assertFalse(ordinary['currentRevision']['isFictionalPerson'])
@@ -326,6 +372,8 @@ class ElementServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(page.total, 0)
 
     async def test_property_versions_and_element_folder_copy_delete(self):
+        from tests.migration_fixture import apply_migrations
+        await apply_migrations(self.engine, '20261027_09_content_copy.py')
         async with self.sessions() as db:
             first, _ = await ElementService.write_definition(
                 db,

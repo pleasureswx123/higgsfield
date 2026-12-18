@@ -12,6 +12,7 @@ const props = withDefaults(
     projectId: string
     allowed: boolean
     canCreateFolder?: boolean
+    canCross?: boolean
     visible?: boolean
     kind?: 'media' | 'element'
     operation?: 'move' | 'copy'
@@ -53,6 +54,14 @@ const {
   () => props.visible,
   props.operation,
 )
+const transferAllowed = computed(() => {
+  if (!props.allowed || !entries.value.length) return false
+  if (props.kind === 'element') return entries.value.every(item => item.allowedActions?.includes('element:edit'))
+  if (crossProject.value && !props.canCross) return false
+  return props.operation === 'copy' || entries.value.every(item =>
+    item.asset?.allowedActions?.includes('asset:edit') &&
+    (!crossProject.value || item.asset.allowedActions.includes('asset:remove')))
+})
 const treeBusy = ref(false)
 const browsing = ref(false)
 watch([active, entry, () => props.allowed], () => { browsing.value = false })
@@ -82,7 +91,7 @@ defineExpose({ open, openMany, locked })
     <p v-if="report" role="status">{{ report }}</p>
     <AssetProjectTarget v-if="kind === 'media' && entry && active"
       :source="projectId" :target="targetProject" :disabled="locked || createOpen"
-      :allow-transfer="operation === 'copy' || entries.every(item => item.asset?.allowedActions?.includes('asset:remove'))"
+      :operation="operation" :allow-transfer="!!canCross && (operation === 'copy' || entries.every(item => item.asset?.allowedActions?.includes('asset:remove')))"
       @choose="chooseProject" @browsing="browsing = $event" />
     <FolderDestinationTree v-if="active && allowed && entry" :key="targetProject.id" :project-id="targetProject.id" :kind="kind" :operation="operation" :path="path" :disabled="locked || createOpen" @select="navigate" @busy="treeBusy = $event" />
     <Button
@@ -152,9 +161,9 @@ defineExpose({ open, openMany, locked })
       ><Button variant="ghost" :disabled="locked" @click="close">取消</Button
       ><Button
         :disabled="
-          saving || creating || createOpen || createUncertain || loading || browsing || treeBusy || sameDestination || !allowed
+          saving || creating || createOpen || createUncertain || loading || browsing || treeBusy || sameDestination || !transferAllowed
         "
-        @click="save"
+        @click="transferAllowed && save()"
         >{{ saving ? `${actionLabel}中…` : uncertain ? '重试同一请求' : sameDestination ? '已在此处' : actionLabel }}</Button
       ></template
     >

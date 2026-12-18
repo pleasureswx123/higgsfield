@@ -22,7 +22,7 @@ interface CopyRow {
   intent?: { payload: Payload; key: string }
 }
 
-export function useElementBatchCopy(allowed: () => boolean, changed: (ids: string[]) => void, visible: () => boolean = () => true) {
+export function useElementBatchCopy(allowed: () => boolean, changed: (ids: string[]) => void, visible: () => boolean = () => true, actions: () => string[] = () => []) {
   let mountedActive = true
   const auth = useAuthStore(),
     active = ref(visible()),
@@ -51,6 +51,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
       remaining.value.length > 0 &&
       remaining.value.some(item => JSON.stringify([item.name, item.alias]) !== initialRows[item.id]),
   )
+  const transferCode = computed(() => moving.value ? 'transfer:move' : 'transfer:copy')
   const eligible = computed(
     () =>
       active.value &&
@@ -60,6 +61,9 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
       !loading.value &&
       !checking.value &&
       !!fields.targetProjectId &&
+      (!moving.value || actions().includes('folder:write')) &&
+      ((!moving.value && !fields.targetFolderId && fields.targetProjectId === remaining.value[0]?.projectId) ||
+        targetAllowed.value.includes('folder:write')) &&
       (localMove.value ? targetAllowed.value.includes('element:edit') &&
         remaining.value.some(item => item.folderId !== fields.targetFolderId) :
         targetAllowed.value.includes('element:create')) &&
@@ -67,8 +71,8 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
       remaining.value.every(
         (item) =>
           item.projectId === fields.targetProjectId ||
-          !item.hasMedia ||
-          targetAllowed.value.includes('asset:create'),
+          (actions().includes(transferCode.value) && targetAllowed.value.includes(transferCode.value) &&
+            (!item.hasMedia || targetAllowed.value.includes('asset:create'))),
       ),
   )
   let epoch = 0,
@@ -105,16 +109,18 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
     if (!active.value || !opened.value || !auth.token || !allowed() || locked.value) return
     searcher?.abort()
     const controller = (searcher = new AbortController())
+    const source = fields.items[0]?.projectId ?? fields.targetProjectId
     projects.value = []
     total.value = 0
     searching.value = true
     try {
       const response = await getProjects(
-        { q: search.value, pageNum: page.value, pageSize: 10, status: 'active' },
+        { q: search.value, pageNum: page.value, pageSize: 10, status: 'active', transferSource: source, transferKind: 'element', transferAction: moving.value ? 'move' : 'copy' },
         controller.signal,
       )
       if (!controller.signal.aborted) {
-        projects.value = response.rows
+        projects.value = response.rows.filter(project => project.id === source ||
+          (actions().includes(transferCode.value) && project.currentUserRole !== 'viewer'))
         total.value = response.total
       }
     } catch (cause) {
@@ -147,6 +153,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
   }
   async function open(items: ElementRecord[], move = false) {
     if (!alive || !active.value || !auth.token || !allowed() || locked.value) return
+    if (items.some(item => !item.allowedActions?.includes('element:copy'))) return
     const previous = epoch
     if (
       !(await confirmClose()) ||
@@ -161,9 +168,7 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
     const sources = JSON.parse(
       JSON.stringify([
         ...new Map(
-          items
-            .filter((item) => !item.allowedActions || item.allowedActions.includes('element:copy'))
-            .map((item) => [item.id, item]),
+          items.map((item) => [item.id, item]),
         ).values(),
       ]),
     ) as ElementRecord[]
@@ -185,7 +190,9 @@ export function useElementBatchCopy(allowed: () => boolean, changed: (ids: strin
           data.currentRevision.id !== source.currentRevisionId
         )
           throw new Error('所选元素已变化，请关闭并刷新列表后重新选择。')
-        if (data.element.allowedActions && !data.element.allowedActions.includes('element:copy'))
+        if (move && !['element:edit', 'element:remove'].every(code => data.element.allowedActions?.includes(code)))
+          throw new Error('所选元素中有无法移动的内容，请刷新后重新选择。')
+        if (!data.element.allowedActions?.includes('element:copy'))
           throw new Error('所选元素已无复制权限，请刷新列表。')
         loaded.push({
           id: source.id,

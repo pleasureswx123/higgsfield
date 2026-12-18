@@ -96,12 +96,16 @@ class FolderDao:
         )
 
     @staticmethod
-    async def trash(db, project_id, page_num, page_size):
+    async def trash(db, project_id, page_num, page_size, creator_id=None):
         conditions = [
             HfRecycleEntry.project_id == project_id,
             HfRecycleEntry.state == 'active',
             HfRecycleEntry.target_kind == 'folder',
         ]
+        if creator_id is not None:
+            conditions.append(HfRecycleEntry.target_id.in_(
+                select(HfFolder.folder_id).where(HfFolder.create_user_id == creator_id)
+            ))
         total = await db.scalar(select(func.count()).select_from(HfRecycleEntry).where(*conditions))
         rows = (
             await db.scalars(

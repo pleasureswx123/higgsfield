@@ -1,7 +1,7 @@
 import { onActivated, onBeforeUnmount, onDeactivated, ref, watch, type Ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { readMedia, type Asset } from '@/api/assets'
-import { assetExtension } from '@/utils/assetFormats'
+import { assetDownloadName } from '@/utils/assetFormats'
 import { useAuthStore } from '@/stores/auth'
 
 /** 每次只读取一个固定版本，下载仍由现有授权接口检查。 */
@@ -36,9 +36,8 @@ export function useAssetBatchDownload(rows: () => Asset[], selected: Ref<string[
           const url = URL.createObjectURL(blob), anchor = document.createElement('a')
           // 交给浏览器后延后释放，避免立即撤销使下载失效。
           urls.set(url, setTimeout(() => release(url), 60000))
-          const extension = assetExtension(item.file.mimeType || blob.type)
           anchor.href = url
-          anchor.download = item.name.toLowerCase().endsWith(extension) ? item.name : item.name + extension
+          anchor.download = assetDownloadName(item.name, item.file.mimeType || blob.type)
           anchor.click()
           if (updateSelection) selected.value = selected.value.filter(id => id !== item.id)
         } catch (cause) {

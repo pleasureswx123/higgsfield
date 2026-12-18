@@ -12,6 +12,8 @@ from exceptions.exception import PermissionException, ServiceWarning
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.entity.do.audit_do import HfAuditLog
 from module_higgsfield.entity.vo.asset_vo import OutputToAsset
+from module_higgsfield.entity.vo.project_workspace_vo import ProjectPermissionUpdate
+from module_higgsfield.service.project_permission_service import ProjectPermissionService
 from module_higgsfield.service.output_asset_service import OutputAssetService as Service
 from tests import test_higgsfield_output_read as output_read
 
@@ -28,7 +30,7 @@ class OutputAssetTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await output_read.OutputReadTests.asyncSetUp(self)
         await apply_migrations(self.engine, '20261028_79_asset_status.py', '20261208_106_asset_portrait.py')
-        for name in ('20261027_04_folders.py', '20261027_16_audit.py'):
+        for name in ('20261027_04_folders.py', '20261218_110_folder_creator.py', '20261027_16_audit.py'):
             spec = importlib.util.spec_from_file_location('output_asset_migration',
                 Path(__file__).resolve().parents[1] / 'alembic/versions' / name)
             self.migration = importlib.util.module_from_spec(spec)
@@ -122,6 +124,42 @@ class OutputAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failure.exception.data['errorCode'], 'PROJECT_READ_ONLY')
         async with self.sessions() as db:
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset')), 0)
+
+    async def test_cross_project_copy_switches_apply_before_creation_and_replay(self):
+        await self.ready()
+        destination, _ = await self.create(name='开关校验目标')
+        target = destination['data']['id']
+        payload = OutputToAsset(projectId=target, name='生成参考图')
+
+        async def configure(project, revision, enabled):
+            async with self.sessions() as db:
+                await ProjectPermissionService.save(db, self.owner, int(project), ProjectPermissionUpdate(
+                    revision=str(revision), overrides={}, allowCrossCopy=enabled, allowCrossMove=False,
+                ), str(uuid4()))
+
+        await configure(self.project_id, 0, False)
+        with self.assertRaises(PermissionException) as denied:
+            await self.convert(payload=payload)
+        self.assertIn('来源项目已关闭跨项目复制', denied.exception.message)
+        await self.convert()
+        await configure(self.project_id, 1, True)
+        await configure(target, 0, False)
+        with self.assertRaises(PermissionException) as denied:
+            await self.convert(payload=payload)
+        self.assertIn('目标项目已关闭跨项目复制', denied.exception.message)
+        await configure(target, 1, True)
+        key = str(uuid4())
+        _, repeated = await self.convert(key, payload)
+        self.assertFalse(repeated)
+        for project in (target, self.project_id):
+            await configure(project, 2, False)
+            with self.assertRaises(PermissionException):
+                await self.convert(key, payload)
+            await configure(project, 3, True)
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset')), 2)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset_version')), 2)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_stored_file')), 1)
 
     async def test_cross_project_copy_keeps_source_and_rechecks_source_membership(self):
         """目标有创建权限不替代源项目访问权，重放也不能绕过撤权。"""

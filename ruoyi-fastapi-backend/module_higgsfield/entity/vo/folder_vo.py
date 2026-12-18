@@ -53,11 +53,13 @@ class FolderPatch(WorkspaceInput):
 
 
 class FolderMove(WorkspaceInput):
+    target_project_id: BigId | None = None
     revision: BigId
     parent_id: BigId | None
 
 
 class FolderCopy(WorkspaceInput):
+    target_project_id: BigId | None = None
     revision: BigId
     target_parent_id: BigId | None
     name: str | None = Field(default=None, min_length=1, max_length=200)

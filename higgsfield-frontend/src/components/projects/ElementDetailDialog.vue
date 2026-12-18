@@ -105,7 +105,7 @@ async function copyAlias() {
           <div class="asset-preview-action-row">
             <Button v-if="element.allowedActions?.includes('asset:download')" variant="outline"
               :disabled="!version || download.resolving.value || download.pending.value"
-              @click="download.download(version, revision.id, element.name)"><IconDownload />下载</Button>
+              @click="download.download(version, revision.id, revision.sourceAssets?.[version]?.name || element.name)"><IconDownload />下载</Button>
             <Button v-if="element.allowedActions?.includes('element:edit')" variant="outline" :disabled="using"
               @click="$emit('edit', element.id)"><IconEdit />编辑</Button>
           </div>

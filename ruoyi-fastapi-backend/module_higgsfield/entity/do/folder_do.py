@@ -48,6 +48,7 @@ class HfFolder(AuditTimeMixin, Base):
     order_num = Column(Integer, nullable=False, server_default='0', comment='显示顺序')
     revision = Column(BigInteger, nullable=False, server_default='1', comment='并发版本')
     del_flag = Column(CHAR(1), nullable=False, server_default='0', comment='删除标志：0存在2删除')
+    create_user_id = Column(BigInteger, nullable=True, comment='目录创建用户编号，历史归属不明时为空')
     create_by = Column(String(64), nullable=False, server_default='', comment='创建者')
     update_by = Column(String(64), nullable=False, server_default='', comment='更新者')
 

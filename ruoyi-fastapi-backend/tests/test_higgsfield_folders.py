@@ -12,7 +12,11 @@ from alembic.operations import Operations
 from sqlalchemy import text
 
 from exceptions.exception import PermissionException, ServiceWarning
-from module_higgsfield.entity.vo.folder_vo import FolderCreate, FolderQuery
+from module_higgsfield.entity.vo.folder_vo import FolderCreate, FolderQuery, TrashPurge
+from module_higgsfield.service.trash_service import TrashService
+from module_higgsfield.service.project_workspace_service import WorkspaceService
+from module_higgsfield.service.project_permission_service import ProjectPermissionService
+from tests.migration_fixture import migrate_connection
 from module_higgsfield.service.folder_service import FolderService
 from tests import test_higgsfield_projects as projects
 
@@ -40,6 +44,9 @@ class FolderDatabaseTests(unittest.IsolatedAsyncioTestCase):
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             await conn.run_sync(migrate)
+            await migrate_connection(
+                conn, '20261028_79_asset_status.py', '20261208_106_asset_portrait.py', '20261218_110_folder_creator.py'
+            )
             for permission in ('asset:read', 'folder:write'):
                 await conn.execute(
                     text("""INSERT INTO hf_project_role_permission(role_id,permission_code,data_scope)
@@ -68,6 +75,66 @@ class FolderDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 key or str(uuid4()),
                 folder_id=int(folder['id']),
             )
+
+    async def test_producer_folder_ownership_and_purge(self):
+        async with self.sessions() as db:
+            await projects.add_producer(db, self.owner, self.project_id)
+            await db.execute(text("""INSERT INTO hf_project_role_permission(role_id,permission_code,data_scope)
+                SELECT role_id,'folder:write','project' FROM hf_project_role WHERE code='producer'
+                ON CONFLICT DO NOTHING"""))
+            await db.commit()
+        foreign = await self.folder('他人目录')
+        with self.assertRaises(PermissionException):
+            await self.action(foreign, 'delete', user=self.other)
+        removed, _ = await self.action(foreign, 'delete')
+        with self.assertRaises(PermissionException):
+            await self.action(removed['data'], 'restore', user=self.other)
+        async with self.sessions() as db:
+            own, _ = await FolderService.mutate(
+                db, self.other, 'create', FolderCreate(name='本人目录').model_dump(by_alias=True),
+                str(uuid4()), project_id=self.project_id
+            )
+        self.assertTrue(own['data']['canManage'])
+        deleted, _ = await self.action(own['data'], 'delete', user=self.other)
+        async with self.sessions() as db:
+            page = await FolderService.trash(db, self.other, self.project_id, 1, 1)
+            self.assertEqual(page.total, 1)
+            self.assertEqual(page.rows[0]['targetId'], own['data']['id'])
+            with self.assertRaises(PermissionException):
+                await TrashService.purge(db, self.other, self.project_id, TrashPurge(entryIds=[page.rows[0]['id']]), str(uuid4()))
+        await self.action(deleted['data'], 'restore', user=self.other)
+
+    async def test_role_limits_with_legacy_grants_and_admin_purge(self):
+        folder = await self.folder('所有者的目录')
+        await self.action(folder, 'delete')
+        async with self.sessions() as db:
+            await projects.add_producer(db, self.owner, self.project_id)
+            # 模拟旧数据给查看者错误授予全项目操作，账号还具有系统通配权限。
+            await db.execute(text("""INSERT INTO hf_project_role_permission(role_id,permission_code,data_scope)
+                SELECT role_id, code_name, 'project' FROM hf_project_role
+                CROSS JOIN unnest(ARRAY['asset:remove','element:remove','folder:write']) AS code_name
+                WHERE code='viewer' ON CONFLICT DO NOTHING"""))
+            for role in ('viewer', 'producer', 'admin'):
+                await db.execute(text("""UPDATE hf_project_member SET role_id=(
+                    SELECT role_id FROM hf_project_role WHERE code=:role) WHERE user_id=2"""), {'role': role})
+                await db.commit()
+                actions = (await WorkspaceService.get_brief(db, self.other, self.project_id))['allowedActions']
+                self.assertEqual('trash:purge' in actions, role == 'admin')
+                for code in ('asset:remove', 'element:remove', 'folder:write'):
+                    self.assertEqual(code in actions, role != 'viewer')
+                for code in ('asset:remove', 'element:remove'):
+                    for creator in (1, 2):
+                        if role == 'admin' or (role == 'producer' and creator == 2):
+                            await WorkspaceService.authorize(db, self.other, self.project_id, code, owner_id=creator)
+                        else:
+                            with self.assertRaises(PermissionException):
+                                await WorkspaceService.authorize(db, self.other, self.project_id, code, owner_id=creator)
+                    if role != 'admin':
+                        with self.assertRaises(PermissionException):
+                            ProjectPermissionService.validate({role: {code: 'project'}}, ['*:*:*'])
+            page = await FolderService.trash(db, self.other, self.project_id, 1, 10)
+            await TrashService.purge(db, self.other, self.project_id, TrashPurge(entryIds=[page.rows[0]['id']]), str(uuid4()))
+            self.assertEqual((await FolderService.trash(db, self.owner, self.project_id, 1, 10)).total, 0)
 
     async def test_tree_delete_restore_and_copy_replay(self):
         parent = await self.folder('父目录')

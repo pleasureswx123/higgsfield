@@ -224,6 +224,16 @@ class AssetDao:
         return await db.get(HfAssetVersion, version_id)
 
     @staticmethod
+    async def folder_assets(db, space_id, folder_id):
+        # 保留缺失或归属异常的记录，由服务层拒绝整次操作。
+        return (await db.execute(
+            select(HfFolderEntry, HfAsset)
+            .outerjoin(HfAsset, HfAsset.asset_id == HfFolderEntry.asset_id)
+            .where(HfFolderEntry.space_id == space_id, HfFolderEntry.folder_id == folder_id)
+            .execution_options(populate_existing=True)
+        )).all()
+
+    @staticmethod
     async def entries(db, space_id, folder_id):
         return (
             await db.scalars(

@@ -57,6 +57,15 @@ class WorkspaceDao:
         if role_code not in hierarchy:
             return {}
         roles = hierarchy[:hierarchy.index(role_code) + 1]
+        defaults = await WorkspaceDao.role_defaults(db, roles)
+        config = None
+        if project_id is not None:
+            from module_higgsfield.dao.project_permission_dao import ProjectPermissionDao
+            config = await ProjectPermissionDao.get(db, project_id)
+        return WorkspaceDao.resolve_scopes(defaults, role_code, config)
+
+    @staticmethod
+    async def role_defaults(db, roles=('viewer', 'producer', 'admin')):
         rows = (await db.execute(
             select(HfProjectRole.code, HfProjectRolePermission.permission_code,
                    HfProjectRolePermission.data_scope)
@@ -66,15 +75,29 @@ class WorkspaceDao:
         values = {role: {} for role in roles}
         for role, code, scope in rows:
             values[role][code] = scope
-        if project_id is not None:
-            from module_higgsfield.dao.project_permission_dao import ProjectPermissionDao
-            config = await ProjectPermissionDao.get(db, project_id)
+        return values
+
+    @staticmethod
+    def resolve_scopes(defaults, role_code, config):
+        from module_higgsfield.project_permissions import OWNER_PERMISSIONS, limit_scope
+        if role_code == 'owner':
+            return dict.fromkeys(OWNER_PERMISSIONS, 'project')
+        hierarchy = ['viewer', 'producer', 'admin']
+        if role_code not in hierarchy:
+            return {}
+        roles = hierarchy[:hierarchy.index(role_code) + 1]
+        values = {role: dict(defaults.get(role, {})) for role in roles}
+        if config:
             for role in roles:
-                values[role].update(config.overrides.get(role, {}) if config else {})
+                values[role].update(config.overrides.get(role, {}))
         # 高级角色继承低级角色的有效权限，范围不得缩小；旧自定义配置同样适用。
         scopes = {}
+        # 旧角色模板可能缺少编辑项，仍按当前角色规则计算。
+        for code in ('asset:edit', 'element:edit'):
+            values[role_code].setdefault(code, 'none')
         for role in roles:
             for code, scope in values[role].items():
+                scope = limit_scope(role, code, scope)
                 if code not in OWNER_PERMISSIONS or scope == 'none':
                     continue
                 if scope == 'project' or code not in scopes:

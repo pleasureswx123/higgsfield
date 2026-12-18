@@ -60,12 +60,12 @@ const emit = defineEmits<{
       <DropdownMenu :modal="false">
         <DropdownMenuTrigger as-child><button class="folder-icon-button folder-hover-action" aria-label="文件夹操作"><IconDotsVertical :size="16" /></button></DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start" class="folder-dropdown-menu">
-          <DropdownMenuItem v-if="canWrite" :disabled="pending" @select="emit('edit', folder)">编辑名称与颜色</DropdownMenuItem>
-          <DropdownMenuItem v-if="canWrite" :disabled="pending" @select="emit('move', folder)">移动到…</DropdownMenuItem>
+          <DropdownMenuItem v-if="canWrite && folder.canManage" :disabled="pending" @select="emit('edit', folder)">编辑名称与颜色</DropdownMenuItem>
+          <DropdownMenuItem v-if="canWrite && folder.canManage" :disabled="pending" @select="emit('move', folder)">移动到…</DropdownMenuItem>
           <DropdownMenuItem v-if="canWrite" :disabled="pending" @select="emit('copy', folder)">复制到…</DropdownMenuItem>
           <DropdownMenuItem @select="emit('pin', folder.id)">{{ pinned.includes(folder.id) ? '取消置顶' : '置顶' }}</DropdownMenuItem>
           <DropdownMenuItem @select="emit('moveUp', { id: folder.id, parentId: path.at(-1)?.id || null })">上移</DropdownMenuItem>
-          <DropdownMenuItem v-if="canWrite" :disabled="pending" @select="emit('remove', folder)">移至回收站</DropdownMenuItem>
+          <DropdownMenuItem v-if="canWrite && folder.canManage" :disabled="pending" @select="emit('remove', folder)">移至回收站</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

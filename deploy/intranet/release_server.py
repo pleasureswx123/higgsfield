@@ -333,10 +333,15 @@ def workers(target):
     return [s for s in config(target)["services"] if s.startswith("worker-")]
 
 
-def busy(*, migrating=False):
-    # 迁移仍要求所有任务结束。普通切换另核实已释放名额的未知提交和提交前已被拒绝的素材。
-    if migrating:
+def busy(*, migrating=False, folder_upgrade=False):
+    # 仅本次目录迁移允许已核对的历史任务没有结束时间，仍须通过下方完整的在途检查。
+    if migrating and not folder_upgrade:
         return sql("select count(*) from hf_creation_job where finished_time is null") != "0"
+    if migrating and sql("""
+        SELECT count(*) FROM hf_creation_job WHERE finished_time IS NULL
+        AND job_id NOT IN (17, 25, 30, 32, 34, 35, 37, 119, 162, 163, 197, 199)
+    """) != "0":
+        return True
     return sql("""
         SELECT count(*) FROM hf_creation_job j
         WHERE j.finished_time IS NULL AND NOT (
@@ -417,7 +422,12 @@ def install(old, new, *, rollback=False, recovery=False):
             raise RuntimeError("数据库版本变化需要已验证的向后兼容迁移声明")
     changed_cfg = sha(before / "compose.yaml") != sha(after / "compose.yaml")
     backend = changed_cfg or a["image_id"] != b["image_id"] or migrate
-    if backend and not recovery and busy(migrating=migrate):
+    folder_upgrade = (
+        migrate and not DRILL and db == "20261209_109" and b["schema"] == "20261218_111"
+        and a["keys"].get("backend") == "81ade68833559b918aa00e1963c2b2bcf31d021a"
+        and b["keys"].get("backend") == "df1062e6a26c76a891c20569bfa4c13cda91e6b0"
+    )
+    if backend and not recovery and busy(migrating=migrate, folder_upgrade=folder_upgrade):
         raise RuntimeError("仍有在途生成任务；请在任务完成后重新发布")
     if migrate:
         backup()
@@ -425,7 +435,7 @@ def install(old, new, *, rollback=False, recovery=False):
         write_json(PENDING, {"old": old, "new": new})
     if backend:
         compose("stop", "web", "api")
-        if not recovery and busy(migrating=migrate):
+        if not recovery and busy(migrating=migrate, folder_upgrade=folder_upgrade):
             compose("up", "-d", "--no-deps", "--wait", "api", "web")
             PENDING.unlink()
             raise RuntimeError("切换前有新任务提交，恢复原版")

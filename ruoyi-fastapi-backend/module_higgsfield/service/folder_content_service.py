@@ -1,9 +1,5 @@
-from uuid import uuid4
-
 from module_higgsfield.dao.element_dao import ElementDao
-from module_higgsfield.entity.do.element_do import HfElement
-from module_higgsfield.entity.vo.element_vo import RevisionContent
-from module_higgsfield.service.element_content_service import ElementContentService
+from module_higgsfield.entity.vo.element_vo import ElementCopy
 from module_higgsfield.dao.asset_dao import AssetDao
 from module_higgsfield.entity.do.asset_do import HfAsset, HfAssetVersion, HfFolderEntry
 from module_higgsfield.service.project_workspace_service import WorkspaceService
@@ -28,62 +24,64 @@ class FolderContentService:
             entry.update_by, entry.update_time = audit['update_by'], audit['update_time']
 
     @staticmethod
-    async def copy(db, user, project_id, space_id, source_id, target_id, kind='media', entry_id=None):
-        if kind == 'element':
-            for source in await ElementDao.in_folder(db, space_id, source_id):
-                for permission in ('element:read', 'element:copy'):
-                    await WorkspaceService.authorize(db, user, project_id, permission, owner_id=source.create_user_id)
-                await WorkspaceService.authorize(
-                    db, user, project_id, 'element:create', write=True, owner_id=user.user.user_id
-                )
-                revision = await ElementDao.revision(db, source.current_revision_id)
-                result = await ElementContentService.result(db, revision)
-                content = RevisionContent(
-                    description=result['description'], propertyValues=result['propertyValues'], media=result['media']
-                )
-                snapshots = await ElementContentService.validate(db, user, project_id, space_id, content)
-                for _, asset, _ in await ElementDao.media_sources(
-                    db, [int(item.asset_version_id) for item in content.media]
-                ):
-                    await WorkspaceService.authorize(
-                        db, user, project_id, 'asset:reference', owner_id=asset.create_user_id
-                    )
-                copied = await ElementDao.add(
-                    db,
-                    HfElement,
-                    space_id=space_id,
-                    element_name=source.element_name,
-                    alias=source.alias[:65] + '-copy-' + uuid4().hex[:28],
-                    category=source.category,
-                    create_user_id=user.user.user_id,
-                    folder_id=target_id,
-                    **WriteService.audit(user),
-                )
-                await ElementContentService.append(db, user, copied, content, snapshots, result['label'])
-            return
-        entries = ([await AssetDao.entry(db, space_id, entry_id)] if entry_id is not None
-                   else await AssetDao.entries(db, space_id, source_id))
-        if entries:
-            await WorkspaceService.authorize(
-                db, user, project_id, 'asset:create', write=True, owner_id=user.user.user_id
-            )
-        audit = WriteService.audit(user)
-        for entry in entries:
-            if entry.asset_id is None:
-                WorkspaceService.conflict('FOLDER_CONTENT_NOT_READY', '目录含尚未可复制的作品或跨项目引用')
-            source = await AssetDao.asset(db, entry.asset_id)
-            if source is None or source.space_id != space_id:
-                WorkspaceService.conflict('RESOURCE_NOT_FOUND', '目录内容归属异常')
-            if source.del_flag != '0':
-                continue
-            for permission in ('asset:read', 'asset:reference'):
-                await WorkspaceService.authorize(db, user, project_id, permission, owner_id=source.create_user_id)
-            copied_entry, _ = await FolderContentService.copy_asset(
-                db, user, source, entry, space_id, target_id, audit
-            )
+    async def transfer_contents(db, user, project, target, folder, target_space, destination, moving, audit, *, check_only=False):
+        from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
+        from module_higgsfield.service.element_copy_service import ElementCopyService
 
-        if entry_id is not None:
-            return copied_entry
+        cross = project != target
+        if folder.folder_kind == 'element':
+            for element in await ElementDao.in_folder(db, folder.space_id, folder.folder_id):
+                if moving and not cross:
+                    for code in ('element:read', 'element:edit'):
+                        await WorkspaceService.authorize(db, user, project, code, owner_id=element.create_user_id)
+                    continue
+                payload = ElementCopy(
+                    sourceRevisionId=str(element.current_revision_id), targetProjectId=str(target),
+                    targetFolderId=str(destination) if destination else None, alias=element.alias, autoAlias=True,
+                    moveRevision=str(element.revision) if moving else None,
+                )
+                await ElementCopyService.copy_in_transaction(db, user, element.element_id, payload, check_only=check_only)
+            return
+        checked = set()
+        for entry, asset in await AssetDao.folder_assets(db, folder.space_id, folder.folder_id):
+            if not asset or asset.space_id != folder.space_id:
+                WorkspaceService.conflict('FOLDER_CONTENT_NOT_READY', '文件夹中有无法确认归属的内容，操作已取消')
+            if asset.del_flag != '0':
+                continue
+            # 同一目录内授权只区分本人和他人。缓存仅在本次遍历有效，提交时仍重新校验。
+            own = asset.create_user_id == user.user.user_id
+            if own not in checked:
+                await FolderContentService.authorize_asset(db, user, project, target, asset, moving)
+                checked.add(own)
+            if moving and not cross:
+                continue
+            if check_only:
+                continue
+            _, version = await FolderContentService.copy_asset(db, user, asset, entry, target_space, destination, audit)
+            if cross:
+                await ElementCopyService.evidence(
+                    db, user, 'asset', project, asset.current_version_id, target, version.version_id
+                )
+            if moving:
+                now = audit['update_time']
+                await AssetLifecycleService.recycle_in_transaction(db, user, project, asset, entry, now)
+                asset.revision += 1
+                asset.update_by, asset.update_time = user.user.user_name, now
+
+    @staticmethod
+    async def authorize_asset(db, user, project, target, asset, moving):
+        cross = project != target
+        if cross or not moving:
+            await WorkspaceService.authorize(db, user, target, 'asset:create', write=True, owner_id=user.user.user_id)
+        permissions = ['asset:read']
+        if moving:
+            permissions.append('asset:edit')
+            if cross:
+                permissions.append('asset:remove')
+        if cross or not moving:
+            permissions.append('asset:reference')
+        for code in permissions:
+            await WorkspaceService.authorize(db, user, project, code, owner_id=asset.create_user_id)
 
     @staticmethod
     async def copy_asset(db, user, source, entry, space_id, target_id, audit):

@@ -176,7 +176,7 @@ class ElementService:
     async def detail(cls, db, user, element_id):
         element, project, allowed = await cls.authorized(db, user, element_id, 'element:read')
         if project.status != '0':
-            allowed = allowed - {'element:edit', 'element:remove', 'element:configure', 'content:review'}
+            allowed = allowed - {'element:edit', 'element:copy', 'element:remove', 'element:configure', 'content:review'}
         result = cls.result(element, project.project_id)
         result['allowedActions'] = sorted(allowed)
         result['projectName'] = project.project_name
@@ -213,11 +213,17 @@ class ElementService:
         items = [{**cls.result(row, project_id), 'projectName': project_name, 'description': description,
                   'label': label or '', 'revisionNo': revision_no}
                  for row, project_id, project_name, description, label, revision_no in rows]
-        if query.assignment_targets and query.project_id and rows:
+        if query.project_id and rows:
             project, _, project_actions = access
             _, _, own_actions = await WorkspaceService.authorize(
                 db, user, int(query.project_id), 'project:read', owner_id=user.user.user_id
             )
+            for item, (row, *_) in zip(items, rows):
+                actions = own_actions if row.create_user_id == user.user.user_id else project_actions
+                if project.status != '0':
+                    actions = actions - {'element:edit', 'element:copy', 'element:remove', 'element:configure', 'content:review'}
+                item['allowedActions'] = sorted(actions)
+        if query.assignment_targets and query.project_id and rows:
             media = await ElementDao.assignment_media(db, [row.current_revision_id for row, *_ in rows])
             assigned = set()
             if query.assignment_version_id and query.assignment_source_id:
@@ -238,9 +244,8 @@ class ElementService:
                     'isPrimary': link.is_primary == 'Y',
                 })
             for item, (row, *_) in zip(items, rows):
-                actions = own_actions if row.create_user_id == user.user.user_id else project_actions
                 item['alreadyAssigned'] = row.current_revision_id in assigned
-                item['allowedActions'] = ['element:edit'] if project.status == '0' and 'element:edit' in actions else []
+                item['allowedActions'] = ['element:edit'] if 'element:edit' in item['allowedActions'] else []
                 item.update(by_revision.get(row.current_revision_id, {'mediaType': None, 'media': []}))
         return PageModel(
             rows=items,
@@ -405,6 +410,7 @@ class ElementService:
             projects = sorted({source, target})
             for pid in projects:
                 await WorkspaceDao.lock_project(db, pid)
+            await WorkspaceService.require_transfer(db, user, source, target, False)
             element, _, _ = await cls.authorized(db, user, element_id, 'element:edit', write=True)
             spaces = {}
             for pid in projects:
@@ -478,6 +484,11 @@ class ElementService:
         try:
             await WriteService.lock(db, user, path, key)
             element, project, _ = await cls.authorized(db, user, element_id, 'element:edit', write=True)
+            if action == 'move':
+                await WorkspaceService.authorize(db, user, project.project_id, 'folder:write')
+                await WorkspaceService.authorize(
+                    db, user, project.project_id, 'element:read', owner_id=element.create_user_id
+                )
             replay = await WriteService.replay(db, user, path, key, data, method)
             if replay:
                 await db.commit()

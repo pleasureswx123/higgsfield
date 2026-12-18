@@ -47,7 +47,7 @@ export function useElementCommands(options: {
   const selectedRows = computed(() => options.rows().filter(row => selection.selected.value.includes(row.id)))
   const count = (row: ElementRecord) => selection.selected.value.includes(row.id) ? selectedRows.value.length : 0
   const permitted = (row: ElementRecord, code: string) =>
-    options.permissions().includes(code) && (!row.allowedActions || row.allowedActions.includes(code))
+    options.permissions().includes(code) && row.allowedActions?.includes(code) === true
   function items(row?: ElementRecord) {
     const batch = !row || count(row) > 1
     const targets = !batch && row ? [row] : selectedRows.value
@@ -67,7 +67,7 @@ export function useElementCommands(options: {
       const pinned = options.pinned(row.id)
       list.push({ label: pinned ? '取消固定' : '固定', icon: pinned ? IconPinnedOff : IconPin, run: () => options.togglePin(row.id) })
     }
-    if (targets.every(item => permitted(item, 'element:edit')))
+    if (options.permissions().includes('folder:write') && targets.every(item => permitted(item, 'element:edit')))
       list.push({ label: '移动到', icon: IconArrowRight, run: () => options.move(targets) })
     if (targets.every(item => permitted(item, 'element:copy')))
       list.push({ label: '复制到', icon: IconCopy, run: () => options.copy(targets) })

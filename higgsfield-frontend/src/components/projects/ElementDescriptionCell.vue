@@ -14,7 +14,7 @@ const input = ref<HTMLTextAreaElement>()
 const height = ref(0)
 const hovered = ref(false)
 const pointer = ref({ x: 0, y: 0 })
-const editable = computed(() => !props.disabled && (props.row.allowedActions ? props.row.allowedActions.includes('element:edit') : props.canEdit))
+const editable = computed(() => !props.disabled && props.canEdit && props.row.allowedActions?.includes('element:edit'))
 function move(event: MouseEvent) {
   pointer.value = { x: event.clientX, y: event.clientY - 36 }
   height.value = (event.currentTarget as HTMLElement).offsetHeight

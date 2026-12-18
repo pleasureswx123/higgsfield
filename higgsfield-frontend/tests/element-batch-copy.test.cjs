@@ -28,7 +28,7 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
     name: `元素${id}`,
     alias: 'item_' + id, revision: '5', folderId: null,
     currentRevisionId: `90${id}`,
-    allowedActions: ['element:copy'],
+    allowedActions: ['element:copy', 'element:edit', 'element:remove'],
   }))
   runInNewContext(
     ts.transpileModule(
@@ -82,7 +82,7 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
             ],
             total: 2,
           })),
-          readBrief: async () => ({ data: { allowedActions: ['element:create', 'asset:create'] } }),
+          readBrief: async () => ({ data: { allowedActions: ['folder:write', 'element:create', 'asset:create', 'transfer:copy', 'transfer:move'] } }),
         }
       },
     },
@@ -93,11 +93,12 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
         () => permitted.value,
         (ids) => changed.push([...ids]),
         () => visible.value,
+        () => ['folder:write', 'transfer:copy', 'transfer:move'],
       ),
     )
   state.form.value = { validate: async () => true }
   async function open() {
-    await state.open([...sources, sources[0], { id: '3', allowedActions: [] }])
+    await state.open([...sources, sources[0]])
     await tick()
     state.fields.items.forEach((item) => {
       item.alias = `copy-${item.id}`
@@ -120,6 +121,13 @@ function setup(confirm = async () => { throw new Error('取消') }, projectReade
     },
   }
 }
+test('混选无权限元素时整批阻止，不静默跳过', async () => {
+  const h = setup()
+  await h.state.open([...h.sources, { id: '3', allowedActions: [] }])
+  assert.equal(h.state.opened.value, false)
+  assert.equal(h.calls.length, 0)
+  h.close()
+})
 test('跨项目移动携带来源版本和目标目录，切换目标后清除旧目录', async () => {
   const h = setup()
   await h.state.open([h.sources[0]], true)

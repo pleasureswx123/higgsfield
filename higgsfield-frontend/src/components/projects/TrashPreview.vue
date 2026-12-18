@@ -6,7 +6,7 @@ import type { TrashEntry } from '@/api/projectTrash'
 import { useTrashPreview } from '@/composables/useTrashPreview'
 import { formatProjectDate } from '@/utils/projects'
 
-const props = defineProps<{ projectId: string; item: TrashEntry }>()
+const props = defineProps<{ canPurge: boolean; projectId: string; item: TrashEntry }>()
 defineEmits<{ close: []; restore: [item: TrashEntry]; purge: [item: TrashEntry] }>()
 const { detail, url, loading, error, load } = useTrashPreview(props.projectId, props.item)
 const source = props.item.kind === 'asset' ? (props.item.generated ? '生成素材' : '上传素材') :
@@ -65,7 +65,7 @@ const source = props.item.kind === 'asset' ? (props.item.generated ? '生成素�
         <div class="asset-preview-actions">
           <div class="asset-preview-action-row">
             <Button :disabled="!item.canRestore" @click="$emit('restore', item)"><IconArrowBackUp />恢复</Button>
-            <Button variant="outline" class="asset-preview-delete" @click="$emit('purge', item)"><IconTrash />永久删除</Button>
+            <Button v-if="canPurge" variant="outline" class="asset-preview-delete" @click="$emit('purge', item)"><IconTrash />永久删除</Button>
           </div>
         </div>
       </aside>

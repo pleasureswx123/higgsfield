@@ -39,7 +39,7 @@ const props = defineProps<{
   using?: boolean
   useError?: string
 }>()
-const emit = defineEmits<{ use: [elements: ElementRecord[], completed?: () => void] }>()
+const emit = defineEmits<{ transferFolder: [folder: import('@/api/folders').Folder, mode: 'copy' | 'move']; use: [elements: ElementRecord[], completed?: () => void] }>()
 const mover = ref<InstanceType<typeof DirectoryMoveDialog>>()
 const copier = ref<InstanceType<typeof ElementBatchCopyDialog>>()
 const propertiesOpen = ref(false)
@@ -187,8 +187,20 @@ watch(library.error, value => {
   if (value && value !== error.value && props.visible !== false) studioMessage.error(value)
 })
 watch(downloader.message, value => { if (value) studioMessage.info(value) })
+const selectedFolder = computed(() => library.folders.value.find(folder => folder.id === folderId.value))
+function transferFolder(mode: 'copy' | 'move') {
+  const folder = selectedFolder.value
+  if (!folder || !props.actions.includes('folder:write') || (mode === 'move' && !folder.canManage)) return
+  toolbarMenu.value = ''
+  emit('transferFolder', folder, mode)
+}
+defineExpose({ refreshFolders(movedAway: boolean) {
+  if (movedAway) folderId.value = ''
+  void library.loadFolders()
+  void refresh()
+} })
 function removeElement(row: ElementRecord) {
-  if (batchBusy.value) return
+  if (batchBusy.value || !row.allowedActions?.includes('element:remove')) return
   singleDeleteSelection.value = [row.id]
   void singleDelete.execute()
 }
@@ -222,7 +234,7 @@ const commands = useElementCommands({
   copy: items => copier.value?.open(items),
   move: items => {
     const cross = ['element:copy', 'element:remove'].every(code =>
-      props.actions.includes(code) && items.every(row => !row.allowedActions || row.allowedActions.includes(code)))
+      props.actions.includes(code) && items.every(row => row.allowedActions?.includes(code)))
     if (cross) void copier.value?.open(items, true)
     else mover.value?.openMany(items)
   },
@@ -353,6 +365,10 @@ function saved(detail?: ElementDetail) {
                 <ElOption v-for="item in library.folders.value" :key="item.id" :value="item.id"
                   :label="item.name" :style="{ paddingLeft: (12 + item.depth * 16) + 'px' }" />
               </ElSelect>
+              <div v-if="selectedFolder && actions.includes('folder:write')" class="flex gap-2">
+                <Button variant="outline" @click="transferFolder('copy')">复制文件夹到…</Button>
+                <Button v-if="selectedFolder.canManage" variant="outline" @click="transferFolder('move')">移动文件夹到…</Button>
+              </div>
             </template>
             <Button variant="outline" class="element-reset-filter" :disabled="!workStatus && !folderId" @click="workStatus = ''; folderId = ''; filter()">重置筛选</Button></div>
         </StudioPopover>
@@ -423,7 +439,7 @@ function saved(detail?: ElementDetail) {
       /></div>
       </div>
     </div>
-    <ElementBatchCopyDialog
+    <ElementBatchCopyDialog :actions="actions"
       :visible="visible !== false"
       ref="copier"
       :allowed="
@@ -446,7 +462,7 @@ function saved(detail?: ElementDetail) {
       kind="element"
       :can-create-folder="actions.includes('folder:write')"
       :allowed="
-        actions.includes('element:edit') &&
+        actions.includes('folder:write') && actions.includes('element:edit') &&
         !trash &&
         !batchDelete.pending.value &&
         !editorOpen &&

@@ -1,5 +1,11 @@
 import { request } from './client'
 
+export const checkFolderTransfer = (id: string, targetProjectId: string, action: 'move' | 'copy', signal: AbortSignal) =>
+  request<{ code: number; data: { allowed: boolean } }>({
+    url: '/api/v1/folders/' + encodeURIComponent(id) + '/transfer-check',
+    params: { targetProjectId, action }, signal,
+  })
+
 export const readFolder = (id: string, signal?: AbortSignal) =>
   request<{ code: number; data: { folder: Folder; ancestors: Folder[] } }>({
     url: `/api/v1/folders/${encodeURIComponent(id)}`,
@@ -20,6 +26,7 @@ export interface Folder {
   orderNum: number
   revision: string
   hasChildren: boolean
+  canManage: boolean
 }
 export interface RecycleFolder {
   id: string
@@ -82,6 +89,7 @@ export const actOnFolder = (
   data: {
     revision: string
     parentId?: string | null
+    targetProjectId?: string
     targetParentId?: string | null
     name?: string
   },

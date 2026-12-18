@@ -137,11 +137,9 @@ class AssetService:
         try:
             await WriteService.lock(db, user, path, key)
             if cross:
-                for pid in sorted((project_id, target)):
-                    await WorkspaceDao.lock_project(db, pid)
-                await WorkspaceService.authorize(db, user, target, 'folder:write', write=True)
-                await WorkspaceService.authorize(db, user, target, 'asset:create', write=True, owner_id=user.user.user_id)
-            await WorkspaceService.authorize(db, user, project_id, 'folder:write', write=True)
+                await WorkspaceService.require_media_transfer(db, user, project_id, target, moving=not copy)
+            else:
+                await WorkspaceService.authorize(db, user, project_id, 'folder:write', write=True)
             spaces = {}
             for pid in sorted({project_id, target}):
                 spaces[pid] = await FolderDao.space(db, pid, lock=True)
@@ -150,27 +148,22 @@ class AssetService:
             space = spaces[project_id]
             entry = await AssetDao.entry(db, space.space_id, int(payload.entry_id))
             asset = await AssetDao.asset(db, entry.asset_id) if entry and entry.asset_id else None
-            if cross:
-                if not asset or asset.space_id != space.space_id:
-                    cls.fail('RESOURCE_NOT_FOUND', '来源素材不存在或无权访问')
-                for permission in ('asset:read', 'asset:reference'):
-                    await WorkspaceService.authorize(db, user, project_id, permission, owner_id=asset.create_user_id)
-                if not copy:
-                    await WorkspaceService.authorize(
-                        db, user, project_id, 'asset:remove', write=True, owner_id=asset.create_user_id
-                    )
+            if entry is None:
+                cls.fail('RESOURCE_NOT_FOUND', '素材归属不存在或无权访问')
+            if not asset or asset.space_id != space.space_id:
+                cls.fail('RESOURCE_NOT_FOUND', '来源素材不存在或无权访问')
+            from module_higgsfield.service.folder_content_service import FolderContentService
+
+            await FolderContentService.authorize_asset(db, user, project_id, target, asset, not copy)
             replay = await WriteService.replay(db, user, path, key, data)
             if replay:
                 await db.commit()
                 return replay, True
-            if entry is None:
-                cls.fail('RESOURCE_NOT_FOUND', '素材归属不存在或无权访问')
-            if asset is None or asset.del_flag != '0':
+            if asset.del_flag != '0':
                 cls.fail('RESOURCE_REMOVED', '已回收素材不能移动，请先恢复素材')
             WorkspaceService.check_revision(entry, payload.revision)
             folder_id = int(payload.folder_id) if payload.folder_id else None
             await FolderService.check_target(db, spaces[target].space_id, folder_id, 'media')
-            from module_higgsfield.service.folder_content_service import FolderContentService
             if cross:
                 from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
                 from module_higgsfield.service.element_copy_service import ElementCopyService
@@ -191,8 +184,8 @@ class AssetService:
                     asset.update_by, asset.update_time = user.user.user_name, now
                 entry = new_entry
             elif copy:
-                entry = await FolderContentService.copy(
-                    db, user, project_id, space.space_id, entry.folder_id, folder_id, entry_id=entry.entry_id
+                entry, _ = await FolderContentService.copy_asset(
+                    db, user, asset, entry, space.space_id, folder_id, WriteService.audit(user)
                 )
             else:
                 entry.folder_id, entry.revision = folder_id, entry.revision + 1

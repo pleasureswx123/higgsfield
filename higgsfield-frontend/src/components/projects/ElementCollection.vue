@@ -148,8 +148,8 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
                   </template>
                   <template v-else>
                   <DropdownMenuItem @select="emit('view', row)"><IconEye :size="16" aria-hidden="true" />查看元素</DropdownMenuItem>
-                  <DropdownMenuItem v-if="row.allowedActions ? row.allowedActions.includes('element:edit') : canEdit" @select="emit('open', row)"><IconPencil :size="16" aria-hidden="true" />编辑元素</DropdownMenuItem>
-                  <DropdownMenuItem v-if="canRemove && (!row.allowedActions || row.allowedActions.includes('element:remove'))" class="text-destructive" @select="emit('remove', row)"><IconTrash :size="16" aria-hidden="true" />删除元素</DropdownMenuItem>
+                  <DropdownMenuItem v-if="canEdit && row.allowedActions?.includes('element:edit')" @select="emit('open', row)"><IconPencil :size="16" aria-hidden="true" />编辑元素</DropdownMenuItem>
+                  <DropdownMenuItem v-if="canRemove && row.allowedActions?.includes('element:remove')" class="text-destructive" @select="emit('remove', row)"><IconTrash :size="16" aria-hidden="true" />删除元素</DropdownMenuItem>
                   </template>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -169,7 +169,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
         </h3>
         <div v-for="element in column.rows" :key="element.id" class="element-select-card">
           <ElCheckbox v-if="selectable" :model-value="selected?.includes(element.id) || false" :aria-label="`选择元素 ${element.name}`" :disabled="selectionDisabled" @change="emit('select', element.id, Boolean($event))">选择</ElCheckbox>
-          <button v-if="!showProject && (element.allowedActions ? element.allowedActions.includes('element:edit') : canEdit)"
+          <button v-if="!showProject && (canEdit && element.allowedActions?.includes('element:edit'))"
             type="button" class="element-quick-edit" :disabled="selectionDisabled"
             :aria-label="'编辑元素 ' + element.name" data-studio-hint="编辑元素" @click="emit('open', element)">
             <IconPencil :size="16" />
@@ -192,7 +192,7 @@ const tableWidth = computed(() => 376 + textColumns.value.reduce((sum, column) =
   <div v-else class="element-grid">
     <div v-for="element in rows" :key="element.id" class="element-select-card">
           <ElCheckbox v-if="selectable" :model-value="selected?.includes(element.id) || false" :aria-label="`选择元素 ${element.name}`" :disabled="selectionDisabled" @change="emit('select', element.id, Boolean($event))">选择</ElCheckbox>
-          <button v-if="!showProject && (element.allowedActions ? element.allowedActions.includes('element:edit') : canEdit)"
+          <button v-if="!showProject && (canEdit && element.allowedActions?.includes('element:edit'))"
             type="button" class="element-quick-edit" :disabled="selectionDisabled"
             :aria-label="'编辑元素 ' + element.name" data-studio-hint="编辑元素" @click="emit('open', element)">
             <IconPencil :size="16" />

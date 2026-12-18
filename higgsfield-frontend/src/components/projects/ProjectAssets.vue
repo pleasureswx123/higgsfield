@@ -118,6 +118,8 @@ function createdElement(detail?: ElementDetail) {
   } })
 }
 const canCreateElement = computed(() => props.projectActions?.includes('element:create') && props.projectActions?.includes('asset:reference'))
+const canMoveSelection = computed(() => props.canMove && selection.selected.value.every(id =>
+  rows.value.some(entry => entry.asset.id === id && entry.asset.allowedActions?.includes('asset:edit'))))
 const canCopy = computed(() => props.canMove && props.projectActions?.includes('asset:create') && props.projectActions?.includes('asset:reference'))
 import type { LibraryViewSettings, FolderViewSettings } from '@/api/viewPreferences'
 import { groupContentByDate, contentCardWidth, galleryCardWidths } from '@/utils/contentView'
@@ -625,14 +627,14 @@ defineExpose({ includeDescendants, galleryTaskIds })
       <p>请手动复制下方链接，有项目权限的成员可打开。</p>
       <input class="studio-input asset-link-input" aria-label="素材链接" readonly :value="manualLink" @focus="($event.target as HTMLInputElement).select()" />
     </ElDialog>
-    <DirectoryMoveDialog ref="mover" :visible="visible !== false" :project-id="projectId" :can-create-folder="canMove" :allowed="canMove && !batchDelete.pending.value && !batchDownload.pending.value" @changed="moved" />
-    <DirectoryMoveDialog ref="copier" operation="copy" :visible="visible !== false" :project-id="projectId" :can-create-folder="canMove" :allowed="Boolean(canCopy) && !batchDelete.pending.value && !batchDownload.pending.value && !mover?.locked" @changed="(_, summary) => { studioMessage.info(summary); refreshContents() }" />
+    <DirectoryMoveDialog ref="mover" :can-cross="projectActions?.includes('transfer:move') && projectActions.includes('asset:reference')" :visible="visible !== false" :project-id="projectId" :can-create-folder="canMove" :allowed="canMove && !batchDelete.pending.value && !batchDownload.pending.value" @changed="moved" />
+    <DirectoryMoveDialog ref="copier" :can-cross="projectActions?.includes('transfer:copy')" operation="copy" :visible="visible !== false" :project-id="projectId" :can-create-folder="canMove" :allowed="Boolean(canCopy) && !batchDelete.pending.value && !batchDownload.pending.value && !mover?.locked" @changed="(_, summary) => { studioMessage.info(summary); refreshContents() }" />
     <ElementDetailDialog v-if="linked && visible !== false" nested :row="{ id: linked.id, projectId }"
       :initial-version="linked.versionId" :actions="projectActions || []" @close="linked = undefined"
       @edit="id => { linked = undefined; editingLink = id }" @use="useLinked" />
     <ElementEditor v-if="editingLink" :element-id="editingLink" :project-id="projectId"
       :actions="projectActions || []" :visible="visible !== false" @close="editingLink = undefined" @saved="savedLink" />
-    <AssetElementTarget v-if="assignSource && visible !== false" :project-id="projectId"
+    <AssetElementTarget :can-cross="projectActions?.includes('transfer:copy')" v-if="assignSource && visible !== false" :project-id="projectId"
       :asset="assignSource" @assigned="assigned" @close="assignSource = undefined" />
     <ElementEditor v-if="elementSource" :initial-asset="elementSource" :element-id="null" :project-id="projectId" :actions="projectActions || []" :visible="visible !== false" @close="elementSource = null" @saved="createdElement" />
     <header class="asset-toolbar asset-workspace-toolbar" :inert="batchBusy">
@@ -661,7 +663,7 @@ defineExpose({ includeDescendants, galleryTaskIds })
     <div v-if="selection.selected.value.length || batchDelete.pending.value || batchStatus.pending.value" class="asset-toolbar asset-selection-toolbar" :class="{ 'asset-selection-dock': compact }">
       <span class="asset-selection-count"><span v-if="firstSelected" class="asset-selection-thumbnail"><ReferenceThumbnail :version-id="firstSelected.currentVersionId" :alt="firstSelected.name" fill passive /></span><strong>已选 {{ selection.selected.value.length }} 项</strong></span>
       <Button variant="ghost" :disabled="!canDownload || loading || actionsLocked || batchBusy" :data-studio-hint="canDownload ? '下载所选' : '暂无下载权限'" @click="batchDownload.download"><IconDownload :size="18" />下载</Button>
-      <Button variant="ghost" :disabled="!canMove || loading || actionsLocked || batchBusy" @click="mover?.openMany(rows.filter(entry => selection.selected.value.includes(entry.asset.id)))"><IconFolderSymlink :size="18" />移动到</Button>
+      <Button variant="ghost" :disabled="!canMoveSelection || loading || actionsLocked || batchBusy" @click="mover?.openMany(rows.filter(entry => selection.selected.value.includes(entry.asset.id)))"><IconFolderSymlink :size="18" />移动到</Button>
       <Button variant="ghost" :disabled="!canCopy || loading || actionsLocked || batchBusy" @click="copier?.openMany(rows.filter(entry => selection.selected.value.includes(entry.asset.id)))"><IconFolderPlus :size="18" />复制到</Button>
       <Button variant="ghost" class="asset-selection-icon" aria-label="删除所选" :data-studio-hint="deleteCount ? '删除所选' : '暂无删除权限'" :disabled="loading || actionsLocked || batchBusy || !deleteCount" @click="batchDelete.execute"><IconTrash :size="18" /></Button>
       <ElPopover v-model:visible="statusMoreOpen" placement="top-end" trigger="click" :width="220" popper-class="asset-controls-popover asset-batch-more">
@@ -755,7 +757,7 @@ defineExpose({ includeDescendants, galleryTaskIds })
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="actionsLocked || !entry.asset.allowedActions?.includes('asset:edit')" :data-studio-hint="!entry.asset.allowedActions?.includes('asset:edit') ? '暂无重命名权限' : ''" @[menuAction]="edit(entry.asset)"><IconPencil :size="18" />重命名</component>
           <component :is="compact ? DropdownMenuItem : 'button'" v-if="canUpload && entry.asset.allowedActions?.includes('asset:edit')" class="asset-menu-item" :disabled="actionsLocked || batchBusy" @[menuAction]="chooseVersionTarget(entry.asset)"><IconUpload :size="18" />上传新版本</component>
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canDownload || mediaLoading || batchBusy" :data-studio-hint="canDownload ? '' : '暂无下载权限'" @[menuAction]="canDownload && batchDownload.downloadOne(entry.asset)"><IconDownload :size="18" />下载</component>
-          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canMove" :data-studio-hint="canMove ? '' : '暂无移动权限'" @[menuAction]="mover?.open(entry)"><IconFolderSymlink :size="18" />移动到</component>
+          <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canMove || !entry.asset.allowedActions?.includes('asset:edit')" :data-studio-hint="canMove && entry.asset.allowedActions?.includes('asset:edit') ? '' : '暂无移动权限'" @[menuAction]="mover?.open(entry)"><IconFolderSymlink :size="18" />移动到</component>
           <component :is="compact ? DropdownMenuItem : 'button'" class="asset-menu-item" :disabled="!canCopy" :data-studio-hint="canCopy ? '' : '需要目录写入、素材创建及引用权限'" @[menuAction]="copier?.open(entry)"><IconFolderPlus :size="18" />复制到</component>
           <DropdownMenuItem v-if="compact && entry.asset.mediaType === 'image' && canDownload" class="asset-menu-item" :disabled="copying || actionsLocked" @select="copyImage(entry.asset)">
             <IconClipboard />{{ copying ? '正在复制图片…' : '复制图片' }}

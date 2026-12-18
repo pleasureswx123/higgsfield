@@ -77,7 +77,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                 ProjectUpdate(name=name, revision=str(revision)), key or str(uuid4()))
 
     async def test_delete_empty_project_checks_contents_owner_and_replay(self):
-        await self.migrate('20261027_04_folders.py', '20261027_06_assets.py', '20261027_07_elements.py',
+        await self.migrate('20261027_04_folders.py', '20261218_110_folder_creator.py', '20261027_06_assets.py', '20261027_07_elements.py',
                            '20261027_12_drafts.py', '20261027_27_budgets.py', '20261027_29_jobs_outbox.py',
                            '20261028_66_element_imports.py')
         key = str(uuid4())
@@ -270,6 +270,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             brief = await WorkspaceService.get_brief(db, self.owner, self.identity)
             self.assertIn('project:manage', brief['allowedActions'])
             self.assertNotIn('project:edit', brief['allowedActions'])
+            self.assertNotIn('element:copy', brief['allowedActions'])
             with self.assertRaises(ServiceWarning):
                 await WorkspaceService.authorize(db, self.owner, self.identity, 'project:edit', write=True)
         with self.assertRaises(ServiceWarning):

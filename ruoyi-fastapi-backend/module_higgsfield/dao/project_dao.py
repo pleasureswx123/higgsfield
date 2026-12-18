@@ -37,12 +37,22 @@ class ProjectDao:
         )
 
     @classmethod
-    async def list_projects(cls, db: AsyncSession, user_id, query):
+    async def transfer_candidates(cls, db, user_id):
+        from module_higgsfield.entity.do.project_permission_do import HfProjectPermissionConfig
+        query = cls.visible_query(user_id).add_columns(HfProjectPermissionConfig).outerjoin(
+            HfProjectPermissionConfig, HfProjectPermissionConfig.project_id == HfProject.project_id
+        ).where(HfProject.status == '0', HfProjectRole.code.in_(['producer', 'admin', 'owner']))
+        return (await db.execute(query)).all()
+
+    @classmethod
+    async def list_projects(cls, db: AsyncSession, user_id, query, targets=None):
         preference = HfUserProjectPreference
         statement = cls.visible_query(user_id).outerjoin(preference,
             (preference.project_id == HfProject.project_id) & (preference.user_id == user_id)
         ).add_columns(preference)
         statement = statement.where(func.coalesce(preference.is_hidden, 'N') == ('Y' if query.hidden else 'N'))
+        if targets is not None:
+            statement = statement.where(HfProject.project_id.in_(targets))
         if query.pinned is not None:
             statement = statement.where(func.coalesce(preference.is_pinned, 'N') == ('Y' if query.pinned else 'N'))
         if query.collection_id is not None:

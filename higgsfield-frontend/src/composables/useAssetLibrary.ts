@@ -6,7 +6,7 @@ import {
   type Asset,
   type LibraryEntry,
 } from '@/api/assets'
-import { assetExtension, type AssetFileType } from '@/utils/assetFormats'
+import { assetDownloadName, type AssetFileType } from '@/utils/assetFormats'
 import { useAuthStore } from '@/stores/auth'
 import { canRetainList } from '@/utils/listFeedback'
 import { libraryWindow } from '@/utils/libraryWindow'
@@ -170,11 +170,8 @@ export function useAssetLibrary(
       mediaUrl.value = URL.createObjectURL(blob)
       if (download) {
         const anchor = document.createElement('a')
-        const extension = assetExtension(asset.file.mimeType)
         anchor.href = mediaUrl.value
-        anchor.download = asset.name.toLowerCase().endsWith(extension)
-          ? asset.name
-          : asset.name + extension
+        anchor.download = assetDownloadName(asset.name, asset.file.mimeType)
         anchor.click()
       }
     } catch (cause) {

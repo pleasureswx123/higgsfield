@@ -34,14 +34,14 @@ class ProjectPermissionTests(unittest.IsolatedAsyncioTestCase):
         pid = int(result['data']['id'])
         async with self.sessions() as db:
             await ProjectPermissionService.save(db, self.owner, pid,
-                ProjectPermissionUpdate(revision='0', overrides={'viewer': {'asset:edit': 'project'},
-                    'producer': {'asset:edit': 'none'}, 'admin': {'asset:edit': 'own'}}), str(uuid4()))
+                ProjectPermissionUpdate(revision='0', overrides={'viewer': {'element:configure': 'project'},
+                    'producer': {'element:configure': 'none'}, 'admin': {'element:configure': 'own'}}), str(uuid4()))
             previous = {}
             ranks = {'own': 1, 'project': 2}
             for role in ('viewer', 'producer', 'admin', 'owner'):
                 current = await WorkspaceDao.permission_scopes(db, role, pid)
                 self.assertEqual(current['asset:download'], 'project')
-                self.assertEqual(current['asset:edit'], 'project')
+                self.assertEqual(current['element:configure'], 'project')
                 self.assertNotIn('generation:cancel', current)
                 for code, scope in previous.items():
                     self.assertGreaterEqual(ranks[current[code]], ranks[scope])

@@ -10,7 +10,7 @@ import DialogHeading from '@/components/shared/DialogHeading.vue'
 import { ElDialog, ElForm, ElFormItem, ElInput, ElPagination } from 'element-plus'
 import Button from '@/components/ui/Button.vue'
 import { useElementBatchCopy } from '@/composables/useElementBatchCopy'
-const props = defineProps<{ allowed: boolean; visible?: boolean; canCreateFolder?: boolean }>()
+const props = defineProps<{ actions: string[]; allowed: boolean; visible?: boolean; canCreateFolder?: boolean }>()
 const emit = defineEmits<{ changed: [ids: string[]]; local: [items: ElementRecord[]] }>()
 const {
   active,
@@ -38,6 +38,7 @@ const {
   () => props.allowed,
   (ids) => emit('changed', ids),
   () => props.visible !== false,
+  () => props.actions,
 )
 const sources = shallowRef<ElementRecord[]>([])
 const title = computed(() => moving.value ? '将元素移动到' : '将元素复制到')

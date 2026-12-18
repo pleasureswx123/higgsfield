@@ -7,13 +7,17 @@ import { readProjectPermissions, saveProjectPermissions, type PermissionMatrix, 
 export function useProjectPermissions(id: string, changed: () => void) {
   const matrix = ref<PermissionMatrix>(), draft = ref<Record<string, Record<string, PermissionScope>>>({})
   const loading = ref(false), saving = ref(false), error = ref(''), notice = ref('')
-  const baseline = ref(''), dirty = computed(() => JSON.stringify(draft.value) !== baseline.value && !!matrix.value)
+  const allowCrossCopy = ref(true), allowCrossMove = ref(true)
+  const snapshot = () => JSON.stringify([draft.value, allowCrossCopy.value, allowCrossMove.value])
+  const baseline = ref(''), dirty = computed(() => snapshot() !== baseline.value && !!matrix.value)
   const groups = computed(() => [...new Set(matrix.value?.rows.map(row => row.group) ?? [])])
   let controller: AbortController | undefined, alive = true, epoch = 0, key = '', previousPayload = ''
   function apply(data: PermissionMatrix) {
     matrix.value = data
     draft.value = Object.fromEntries(data.roles.map(role => [role.code, Object.fromEntries(data.rows.map(row => [row.code, role.permissions[row.code] ?? 'none']))]))
-    baseline.value = JSON.stringify(draft.value)
+    allowCrossCopy.value = data.allowCrossCopy ?? true
+    allowCrossMove.value = data.allowCrossMove ?? true
+    baseline.value = snapshot()
   }
   async function load() {
     if (saving.value) return
@@ -30,6 +34,7 @@ export function useProjectPermissions(id: string, changed: () => void) {
   }
   function reset() {
     if (!matrix.value?.canEdit || saving.value) return
+    allowCrossCopy.value = allowCrossMove.value = true
     for (const role of matrix.value.roles) {
       if (role.code === 'owner') continue
       for (const row of matrix.value.rows.filter(row => row.editable)) draft.value[role.code]![row.code] = role.defaults[row.code] ?? 'none'
@@ -38,6 +43,10 @@ export function useProjectPermissions(id: string, changed: () => void) {
   }
   function changePermission(role: string, code: string, value: PermissionScope) {
     if (!matrix.value?.canEdit || saving.value) return
+    if (['asset:edit', 'element:edit'].includes(code) && role === 'admin') return
+    if (['asset:edit', 'element:edit', 'asset:remove', 'element:remove', 'content:review'].includes(code) &&
+        (role === 'viewer' || (role === 'producer' && value === 'project'))) return
+    if (role === 'viewer' && ['folder:write', 'element:copy', 'asset:create', 'element:create', 'asset:upload'].includes(code)) return
     const roles = ['viewer', 'producer', 'admin'], ranks = { none: 0, own: 1, project: 2 }
     const index = roles.indexOf(role)
     if (index < 0) return
@@ -51,8 +60,19 @@ export function useProjectPermissions(id: string, changed: () => void) {
   }
   async function save() {
     if (!matrix.value?.canEdit || saving.value || !dirty.value) return
-    const overrides = Object.fromEntries(matrix.value.roles.filter(role => role.code !== 'owner').map(role => [role.code, Object.fromEntries(matrix.value!.rows.filter(row => row.editable).map(row => [row.code, draft.value[role.code]?.[row.code] ?? 'none']))]))
-    const payload = { revision: matrix.value.revision, overrides }
+    // 只提交修改项，切换跨项目开关时保留角色原有的权限继承关系。
+    const overrides: Record<string, Record<string, PermissionScope>> = {}
+    for (const role of matrix.value.roles) {
+      if (role.code === 'owner') continue
+      for (const row of matrix.value.rows) {
+        const scope = draft.value[role.code]?.[row.code] ?? 'none'
+        if (row.editable && scope !== (role.permissions[row.code] ?? 'none')) {
+          const changes = overrides[role.code] ??= {}
+          changes[row.code] = scope
+        }
+      }
+    }
+    const payload = { revision: matrix.value.revision, allowCrossCopy: allowCrossCopy.value, allowCrossMove: allowCrossMove.value, overrides }
     const serialized = JSON.stringify(payload)
     if (serialized !== previousPayload) { key = crypto.randomUUID(); previousPayload = serialized }
     const stamp = epoch; saving.value = true; error.value = ''; notice.value = ''
@@ -74,5 +94,5 @@ export function useProjectPermissions(id: string, changed: () => void) {
   window.addEventListener('beforeunload', unload)
   onBeforeUnmount(() => { alive = false; controller?.abort(); window.removeEventListener('beforeunload', unload) })
   void load()
-  return { matrix, draft, groups, dirty, loading, saving, error, notice, load, reset, save, changePermission }
+  return { matrix, allowCrossCopy, allowCrossMove, draft, groups, dirty, loading, saving, error, notice, load, reset, save, changePermission }
 }

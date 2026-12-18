@@ -19,6 +19,24 @@ test('单个素材下载只读取目标文件并保留列表选择，重复点�
   assert.deepEqual([...h.selected.value], before)
   h.close()
 })
+function utility(name) {
+  const exports = {}
+  runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/utils', name + '.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, TextEncoder, require: id => id === './assetFormats' ? formats : require(id) })
+  return exports
+}
+const formats = utility('assetFormats')
+test('保留 JPEG 原后缀，去掉重复扩展名', async () => {
+  const h = setup()
+  for (const [name, expected] of [['图.jpeg', '图.jpeg'], ['图.JPG', '图.JPG'], ['图.jpeg.jpg', '图.jpg'], ['图.v1.png', '图.v1.jpg'], ['图.png.jpg', '图.jpg'], ['图', '图.jpg']]) {
+    const run = h.state.downloadOne({ ...h.rows.value[0], name, file: { mimeType: 'image/jpeg' } })
+    h.calls.at(-1).resolve({ type: 'image/jpeg' })
+    await run
+    assert.equal(h.anchors.at(-1).download, expected)
+  }
+  h.close()
+})
 function setup() {
   const exports = {}, calls = [], anchors = [], revoked = [], timers = new Map(), hooks = {}
   const auth = vue.reactive({ token: 'one', user: { permissions: ['asset:download'] } }), allowed = vue.ref(true)
@@ -32,7 +50,7 @@ function setup() {
       if (id === 'vue') return { ...vue, onActivated: fn => { hooks.activate = fn }, onDeactivated: fn => { hooks.deactivate = fn }, onBeforeUnmount: fn => { hooks.close = fn } }
       if (id === 'vue-router') return { onBeforeRouteLeave: fn => { hooks.leave = fn }, onBeforeRouteUpdate: fn => { hooks.update = fn } }
       if (id.includes('stores/auth')) return { useAuthStore: () => auth }
-      if (id.includes('assetFormats')) return { assetExtension: () => '.png' }
+      if (id.includes('assetFormats')) return formats
       return { readMedia: (...args) => new Promise((resolve, reject) => calls.push({ args, resolve, reject })) }
     },
   })

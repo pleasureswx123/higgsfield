@@ -78,7 +78,7 @@ export function useProjectTrash(projectId: string, actions: () => string[], visi
     batch.selected.value = [item.id]
     return batch.restore()
   }
-  watch([visible, () => auth.token, () => kinds.value.join(',')], () => {
+  watch([visible, () => auth.token, () => kinds.value.join(','), () => actions().includes('trash:purge')], () => {
     controller?.abort()
     for (const kind of ['asset', 'element', 'folder'] as TrashKind[]) { records[kind] = []; pages[kind] = 0; totals[kind] = 0; errors[kind] = '' }
     loading.value = false

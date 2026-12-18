@@ -13,6 +13,7 @@ import { moveLibraryEntry, copyLibraryEntry, type LibraryTransfer, type Asset } 
 import { moveElement } from '@/api/elements'
 
 export interface MovableEntry {
+  allowedActions?: string[]
   asset?: Pick<Asset, 'revision' | 'allowedActions'>
   id: string
   name: string

@@ -34,6 +34,14 @@ folder_controller = APIRouterPro(
 )
 
 
+@folder_controller.get('/folders/{folder_id}/transfer-check', summary='检查整棵文件夹的复制或移动权限')
+async def check_transfer(request: Request, folder_id: ProjectId, target_project_id: Annotated[int, Query(alias='targetProjectId', gt=0, le=9223372036854775807)],
+                         action: Literal['copy', 'move'], db: Db, user: User):
+    return ResponseUtil.success(data=await FolderService.check_transfer(
+        db, user, folder_id, target_project_id, action == 'move'
+    ))
+
+
 @folder_controller.get('/folders/{folder_id}', summary='读取目录及授权面包屑')
 async def detail(request: Request, folder_id: ProjectId, db: Db, user: User):
     return ResponseUtil.success(data=await FolderService.detail(db, user, folder_id))

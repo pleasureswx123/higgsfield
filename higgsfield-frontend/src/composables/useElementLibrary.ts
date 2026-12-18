@@ -18,7 +18,7 @@ export function useElementLibrary(projectId: string, rows: Ref<ElementRecord[]>,
     displayRows.value = rows.value.map(row => {
       const cached = previous.get(row.id)
       return cached?.currentRevisionId === row.currentRevisionId && cached?.media
-        ? { ...row, allowedActions: cached.allowedActions, mediaType: cached.mediaType, media: cached.media } : row
+        ? { ...row, mediaType: cached.mediaType, media: cached.media } : row
     })
     if (!visible()) return
     const current = controller = new AbortController()

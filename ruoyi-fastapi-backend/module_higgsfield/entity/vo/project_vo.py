@@ -73,6 +73,9 @@ class ProjectQuery(BaseModel):
     hidden: bool = False
     pinned: bool | None = None
     collection_id: BigId | None = None
+    transfer_source: BigId | None = None
+    transfer_action: Literal['copy', 'move'] | None = None
+    transfer_kind: Literal['media', 'element'] | None = None
 
 
 class ProjectPreferenceModel(BaseModel):

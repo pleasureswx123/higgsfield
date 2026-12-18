@@ -9,7 +9,7 @@ import ElementMediaThumbnail from './ElementMediaThumbnail.vue'
 import AssetProjectTarget from './AssetProjectTarget.vue'
 import Button from '@/components/ui/Button.vue'
 
-const props = defineProps<{ projectId: string; asset: Asset }>()
+const props = defineProps<{ projectId: string; asset: Asset; canCross?: boolean }>()
 const emit = defineEmits<{ assigned: [detail: Pick<ElementDetail, 'element' | 'currentRevision'>]; close: [] }>()
 const { q, rows, page, total, busy, error, retry, project, category, emptyOnly, selected, saving, failure, submit } =
   useAssetElementTargets(props.projectId, props.asset)
@@ -39,7 +39,7 @@ async function confirm() {
     <div class="picker">
       <div class="filters">
         <div class="project">
-          <AssetProjectTarget :source="projectId" :target="project" :disabled="saving" allow-transfer
+          <AssetProjectTarget :source="projectId" :target="project" :disabled="saving" :allow-transfer="!!canCross"
             @choose="project = $event" @browsing="browsing = $event" />
         </div>
         <ElCheckbox v-model="emptyOnly" :disabled="saving">仅显示空元素</ElCheckbox>

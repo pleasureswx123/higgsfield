@@ -92,6 +92,8 @@ class MemberQuery(WorkspaceInput):
 
 
 class ProjectPermissionUpdate(WorkspaceInput):
+    allow_cross_copy: bool | None = Field(default=None, strict=True)
+    allow_cross_move: bool | None = Field(default=None, strict=True)
     revision: Annotated[str, Field(pattern=r'^(0|[1-9][0-9]{0,18})$'), AfterValidator(valid_bigint)]
     overrides: dict[str, dict[str, Literal['none', 'own', 'project']]] = Field(max_length=3)
 

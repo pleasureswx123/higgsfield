@@ -21,6 +21,8 @@ import {
   type FormRules,
 } from 'element-plus'
 import { IconFolder, IconPlus, IconTrash, IconSearch, IconSparkles, IconSortDescending, IconCheck, IconX } from '@tabler/icons-vue'
+import AssetProjectTarget from './AssetProjectTarget.vue'
+import { useFolderTransferCheck } from '@/composables/useFolderTransferCheck'
 import { useFolders } from '@/composables/useFolders'
 import type { FolderColor, FolderSort } from '@/api/folders'
 import FolderTreeNode from './FolderTreeNode.vue'
@@ -39,7 +41,7 @@ const props = defineProps<{
   canGenerate?: boolean
   useAsset?: UsePreviewAsset
 }>()
-const emit = defineEmits<{ useElements: [items: import('@/api/elements').ElementRecord[], completed: () => void]; create: []; selectionChange: [count: number]; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
+const emit = defineEmits<{ elementFoldersChanged: [movedAway: boolean]; useElements: [items: import('@/api/elements').ElementRecord[], completed: () => void]; create: []; selectionChange: [count: number]; emptyChange: [state: { folderId: string | null; empty: boolean }] }>()
 const destinationTreeBusy = ref(false)
 const folderQuery = ref('')
 const searchInput = ref<InstanceType<typeof ElInput>>()
@@ -99,6 +101,7 @@ const {
   remove,
   destinationSource,
   destinationOpen,
+  destinationProject, chooseDestinationProject,
   destinationMode,
   destinationCrumbs,
   destinationLoading,
@@ -106,8 +109,18 @@ const {
   startDestination,
   startDestinationCreate,
   createInDestination,
-  transfer,
-} = useFolders(props.projectId, () => props.visible !== false, props.sidebar ? 'createdDesc' : 'nameAsc')
+  transfer: submitTransfer,
+} = useFolders(props.projectId, () => props.visible !== false, props.sidebar ? 'createdDesc' : 'nameAsc',
+  (folder, movedAway) => { if (folder.folderKind === 'element') emit('elementFoldersChanged', movedAway) })
+const { allowed: treeAllowed, checking: treeChecking, error: treeError } = useFolderTransferCheck(
+  () => active.value && destinationOpen.value && props.canWrite ? destinationSource.value?.id : undefined,
+  () => destinationProject.value.id, () => destinationMode.value,
+)
+const canCross = computed(() => Boolean(props.projectActions?.includes('transfer:' + destinationMode.value)))
+const sameProject = computed(() => destinationProject.value.id === props.projectId)
+function transfer() {
+  if (treeAllowed.value && props.canWrite && (sameProject.value || canCross.value)) void submitTransfer()
+}
 watch(error, value => { if (value && !trash.value && props.visible !== false) studioMessage.error(value) })
 const personal = useFolderPresentation(expanded, loadTree)
 const orderedRoots = computed(() => personal.arrange(roots.value))
@@ -139,7 +152,7 @@ async function refreshGenerated(folders: (string | null)[]) {
   if (folders.includes(currentId.value) || assetPanel.value?.includeDescendants) assetRefreshKey.value++
   await refreshCounts()
 }
-defineExpose({ refreshAll, refreshGenerated, galleryTaskIds: computed(() => assetPanel.value?.galleryTaskIds) })
+defineExpose({ startDestination, refreshAll, refreshGenerated, galleryTaskIds: computed(() => assetPanel.value?.galleryTaskIds) })
 watch(pending, (value, before) => {
   if (before && !value) assetRefreshKey.value++
 })
@@ -302,10 +315,10 @@ const rules: FormRules = {
             ><small>{{ folder.description || '文件夹' }}</small>
           </button>
           <div v-if="canWrite" class="folder-actions">
-            <button :disabled="pending" @click="startEdit(folder)">编辑</button>
-            <button :disabled="pending" @click="startDestination(folder, 'move')">移动</button>
+            <button v-if="folder.canManage" :disabled="pending" @click="startEdit(folder)">编辑</button>
+            <button v-if="folder.canManage" :disabled="pending" @click="startDestination(folder, 'move')">移动</button>
             <button :disabled="pending" @click="startDestination(folder, 'copy')">复制</button>
-            <button :disabled="pending" @click="remove(folder)">删除</button>
+            <button v-if="folder.canManage" :disabled="pending" @click="remove(folder)">删除</button>
           </div>
         </div>
         <div v-if="!rows.length && search" class="folder-empty">
@@ -420,15 +433,21 @@ const rules: FormRules = {
       <template #header="{ titleId, titleClass }">
         <DialogHeading :title-id="titleId" :title-class="titleClass" :title="destinationMode === 'move' ? '移动到' : '复制到'" />
       </template>
-      <FolderDestinationTree v-if="active && destinationOpen" :project-id="projectId" :kind="destinationSource?.folderKind || 'media'" :path="destinationCrumbs" :operation="destinationMode" :exclude-id="destinationSource?.id" :disabled="pending" @select="chooseDestination" @busy="destinationTreeBusy = $event" />
+      <AssetProjectTarget v-if="active && destinationOpen" :source="projectId" :target="destinationProject"
+        :operation="destinationMode" :kind="destinationSource?.folderKind" :disabled="pending || transferUncertain || dialog"
+        :allow-transfer="canCross" @choose="chooseDestinationProject" />
+      <p v-if="treeChecking" class="muted" role="status">正在检查文件夹及内部内容的权限…</p>
+      <p v-else-if="treeError" role="alert" class="project-error">{{ treeError }}</p>
+      <p v-if="!sameProject && destinationMode === 'move'" class="muted">移动成功后，原文件夹及内部内容将移入来源项目回收站。</p>
+      <FolderDestinationTree v-if="active && destinationOpen" :key="destinationProject.id" :project-id="destinationProject.id" :kind="destinationSource?.folderKind || 'media'" :path="destinationCrumbs" :operation="destinationMode" :exclude-id="destinationSource?.id" :disabled="pending" @select="chooseDestination" @busy="destinationTreeBusy = $event" />
       <Button v-if="canWrite" variant="ghost" class="destination-create-link" :disabled="pending || destinationLoading || destinationTreeBusy" @click="startDestinationCreate">＋ 新建文件夹</Button>
-      <p v-if="destinationMode === 'move' && (destinationCrumbs.at(-1)?.id ?? null) === destinationSource?.parentId" class="muted">此文件夹已在所选位置。</p>
+      <p v-if="sameProject && destinationMode === 'move' && (destinationCrumbs.at(-1)?.id ?? null) === destinationSource?.parentId" class="muted">此文件夹已在所选位置。</p>
       <p v-if="transferUncertain" role="status">目录移动或复制结果尚未确认，请重试原请求；确认前暂不能更换目标或关闭。</p>
       <p v-if="saveUncertain" role="status">目录保存结果尚未确认，请重试原请求，确认前暂不能修改或关闭。</p>
       <p v-if="dialogError" class="project-error" role="alert">{{ dialogError }}</p>
       <template #footer
         ><Button variant="ghost" :disabled="pending" @click="destinationOpen = false">取消</Button>
-        <Button :disabled="writing || saveUncertain || destinationLoading || destinationTreeBusy || !canWrite || (!transferUncertain && destinationMode === 'move' && (destinationCrumbs.at(-1)?.id ?? null) === destinationSource?.parentId)" @click="transfer">{{
+        <Button :disabled="!treeAllowed || writing || saveUncertain || destinationLoading || destinationTreeBusy || !canWrite || (!sameProject && !canCross) || (!transferUncertain && sameProject && destinationMode === 'move' && (destinationCrumbs.at(-1)?.id ?? null) === destinationSource?.parentId)" @click="transfer">{{
           writing ? '处理中…' : transferUncertain ? '重试确认原请求' : destinationMode === 'move' ? '移动到此处' : '复制到此处'
         }}</Button></template
       >

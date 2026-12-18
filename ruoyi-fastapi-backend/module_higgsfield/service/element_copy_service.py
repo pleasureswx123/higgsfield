@@ -26,158 +26,177 @@ class ElementCopyService:
             data = payload.model_dump(by_alias=True)
         try:
             await WriteService.lock(db, user, path, key)
-            source_project = await ElementDao.project_id(db, element_id)
-            target_project = int(payload.target_project_id)
-            if source_project is None:
-                cls.fail('RESOURCE_NOT_FOUND', '来源元素不存在或无权访问')
-            for project_id in sorted({source_project, target_project}):
-                await WorkspaceDao.lock_project(db, project_id)
-            moving = payload.move_revision is not None
-            source, _, _ = await ElementService.authorized(db, user, element_id, 'element:read', include_deleted=moving)
-            if moving:
-                if source_project == target_project:
-                    cls.fail('INVALID_TARGET', '同项目请使用目录移动')
-                for permission in ('element:edit', 'element:remove'):
-                    await WorkspaceService.authorize(db, user, source_project, permission, write=True,
-                                                     owner_id=source.create_user_id)
-            await WorkspaceService.authorize(db, user, source_project, 'element:copy', owner_id=source.create_user_id)
-            await WorkspaceService.authorize(
-                db, user, target_project, 'element:create', write=True, owner_id=user.user.user_id
-            )
-            revision = await ElementDao.revision(db, int(payload.source_revision_id))
-            if revision is None or revision.element_id != element_id:
-                cls.fail('REFERENCE_UNAVAILABLE', '指定修订不属于来源元素')
-            content_data = await ElementContentService.result(db, revision)
-            content = RevisionContent(
-                description=revision.description,
-                isFictionalPerson=revision.is_fictional_person,
-                propertyValues=content_data['propertyValues'],
-                media=content_data['media'],
-            )
-            # 每次重放仍复核来源媒体使用权，不能借旧响应绕过撤权。
-            await ElementContentService.validate(db, user, source_project, source.space_id, content)
-            sources = await ElementDao.media_sources(db, [int(item.asset_version_id) for item in content.media])
-            for _, asset, _ in sources:
-                for permission in ('asset:read', 'asset:reference'):
-                    await WorkspaceService.authorize(
-                        db, user, source_project, permission, owner_id=asset.create_user_id
-                    )
-            if sources and target_project != source_project:
-                await WorkspaceService.authorize(
-                    db, user, target_project, 'asset:create', write=True, owner_id=user.user.user_id
-                )
-            replay = await WriteService.replay(db, user, path, key, data)
+            copied, replay = await cls.copy_in_transaction(db, user, element_id, payload, path, key, data)
             if replay:
                 await db.commit()
                 return replay, True
-            if moving:
-                WorkspaceService.check_revision(source, payload.move_revision)
-                if source.current_revision_id != revision.revision_id or source.del_flag != '0':
-                    cls.fail('REFERENCE_UNAVAILABLE', '来源元素已变化，请刷新后重试')
-            # 项目锁已按序持有，空间锁也按序取得。
-            spaces = {}
-            for project_id in sorted({source_project, target_project}):
-                spaces[project_id] = await FolderDao.space(db, project_id, lock=True)
-            target_space = spaces[target_project]
-            folder_id = int(payload.target_folder_id) if payload.target_folder_id else None
-            if folder_id:
-                await FolderService.check_target(db, target_space.space_id, folder_id, 'element')
-            alias = payload.alias
-            if payload.auto_alias:
-                alias = (await ElementService.suggest_alias(db, user, target_project, alias))['alias']
-            elif await ElementDao.alias_exists(db, target_space.space_id, alias):
-                cls.fail('ALIAS_CONFLICT', '目标项目已使用该别名')
-            audit, version_map = WriteService.audit(user), {}
-            if source_project != target_project:
-                for version, asset, file in sources:
-                    copied_asset = await ElementDao.add(
-                        db,
-                        HfAsset,
-                        space_id=target_space.space_id,
-                        asset_name=asset.asset_name,
-                        media_type=asset.media_type,
-                        create_user_id=user.user.user_id,
-                        **audit,
-                    )
-                    copied_version = await ElementDao.add(
-                        db,
-                        HfAssetVersion,
-                        asset_id=copied_asset.asset_id,
-                        version_no=1,
-                        file_id=file.file_id,
-                        source_asset_version_id=version.version_id,
-                        media_metadata=version.media_metadata,
-                        create_user_id=user.user.user_id,
-                        **audit,
-                    )
-                    copied_asset.current_version_id = copied_version.version_id
-                    await ElementDao.add(
-                        db, HfFolderEntry, space_id=target_space.space_id, asset_id=copied_asset.asset_id, **audit
-                    )
-                    version_map[str(version.version_id)] = str(copied_version.version_id)
-                    await cls.evidence(
-                        db, user, 'asset', source_project, version.version_id, target_project, copied_version.version_id
-                    )
-                values = []
-                for snapshot in revision.property_snapshot:
-                    definition = await cls.target_definition(db, user, target_space.space_id, source_project, snapshot)
-                    values.append(
-                        {
-                            'definitionId': str(definition.property_id),
-                            'definitionVersion': definition.version_no,
-                            'value': snapshot['value'],
-                        }
-                    )
-                content.property_values = RevisionContent(propertyValues=values).property_values
-                for media in content.media:
-                    media.asset_version_id = version_map[media.asset_version_id]
-            # 新媒体均来自已授权的源版本；不额外要求目标下载或全项目读取权限。
-            snapshots = revision.property_snapshot
-            if source_project != target_project:
-                snapshots = []
-                for value in content.property_values:
-                    definition = await ElementDao.definition(db, int(value.definition_id))
-                    snapshots.append(
-                        {
-                            'definitionId': str(definition.property_id),
-                            'definitionVersion': definition.version_no,
-                            'propertyKey': definition.property_key,
-                            'name': definition.property_name,
-                            'valueType': definition.value_type,
-                            'options': definition.options,
-                            'value': value.value,
-                        }
-                    )
-                snapshots.sort(key=lambda item: item['propertyKey'])
-            copied = await ElementDao.add(
-                db,
-                HfElement,
-                space_id=target_space.space_id,
-                element_name=payload.name or source.element_name,
-                alias=alias,
-                folder_id=folder_id,
-                category=source.category,
-                create_user_id=user.user.user_id,
-                **audit,
-            )
-            copied_revision = await ElementContentService.append(
-                db, user, copied, content, snapshots, content_data['label']
-            )
-            await cls.evidence(
-                db, user, 'element', source_project, revision.revision_id, target_project, copied_revision.revision_id
-            )
-            if moving:
-                now = TimezoneUtil.utc_now()
-                await ElementService.recycle_in_transaction(db, user, source, source_project, now)
-                source.revision += 1
-                source.update_by, source.update_time = user.user.user_name, now
-                await db.flush()
+            target_project = int(payload.target_project_id)
             return await WriteService.finish(
                 db, user, path, key, data, ElementService.result(copied, target_project), 'element', copied.element_id
             )
         except Exception:
             await db.rollback()
             raise
+
+    @classmethod
+    async def copy_in_transaction(cls, db, user, element_id, payload, path=None, key=None, data=None, *, check_only=False):
+        """文件夹整体操作复用逐个元素的授权和复制，锁、幂等及提交由外层统一管理。"""
+        nested = path is None
+        source_project = await ElementDao.project_id(db, element_id)
+        target_project = int(payload.target_project_id)
+        if source_project is None:
+            cls.fail('RESOURCE_NOT_FOUND', '来源元素不存在或无权访问')
+        moving = payload.move_revision is not None
+        if not nested:
+            for project_id in sorted({source_project, target_project}):
+                await WorkspaceDao.lock_project(db, project_id)
+            await WorkspaceService.require_transfer(db, user, source_project, target_project, moving)
+        source, _, _ = await ElementService.authorized(db, user, element_id, 'element:read', include_deleted=moving)
+        if source_project != target_project or payload.target_folder_id is not None:
+            await WorkspaceService.authorize(db, user, target_project, 'folder:write', write=True)
+        if moving:
+            await WorkspaceService.authorize(db, user, source_project, 'folder:write', write=True)
+            if source_project == target_project:
+                cls.fail('INVALID_TARGET', '同项目请使用目录移动')
+            for permission in ('element:edit', 'element:remove'):
+                await WorkspaceService.authorize(db, user, source_project, permission, write=True,
+                                                 owner_id=source.create_user_id)
+        await WorkspaceService.authorize(db, user, source_project, 'element:copy', owner_id=source.create_user_id)
+        await WorkspaceService.authorize(
+            db, user, target_project, 'element:create', write=True, owner_id=user.user.user_id
+        )
+        revision = await ElementDao.revision(db, int(payload.source_revision_id))
+        if revision is None or revision.element_id != element_id:
+            cls.fail('REFERENCE_UNAVAILABLE', '指定修订不属于来源元素')
+        content_data = await ElementContentService.result(db, revision)
+        content = RevisionContent(
+            description=revision.description,
+            isFictionalPerson=revision.is_fictional_person,
+            propertyValues=content_data['propertyValues'],
+            media=content_data['media'],
+        )
+        # 每次重放仍复核来源媒体使用权，不能借旧响应绕过撤权。
+        await ElementContentService.validate(db, user, source_project, source.space_id, content)
+        sources = await ElementDao.media_sources(db, [int(item.asset_version_id) for item in content.media])
+        for _, asset, _ in sources:
+            for permission in ('asset:read', 'asset:reference'):
+                await WorkspaceService.authorize(
+                    db, user, source_project, permission, owner_id=asset.create_user_id
+                )
+        if sources and target_project != source_project:
+            await WorkspaceService.authorize(
+                db, user, target_project, 'asset:create', write=True, owner_id=user.user.user_id
+            )
+        if check_only:
+            return None, None
+        if not nested:
+            replay = await WriteService.replay(db, user, path, key, data)
+            if replay:
+                return None, replay
+        if moving:
+            WorkspaceService.check_revision(source, payload.move_revision)
+            if source.current_revision_id != revision.revision_id or source.del_flag != '0':
+                cls.fail('REFERENCE_UNAVAILABLE', '来源元素已变化，请刷新后重试')
+        # 项目锁已按序持有，空间锁也按序取得。
+        spaces = {}
+        for project_id in sorted({source_project, target_project}):
+            spaces[project_id] = await FolderDao.space(db, project_id, lock=True)
+        target_space = spaces[target_project]
+        folder_id = int(payload.target_folder_id) if payload.target_folder_id else None
+        if folder_id:
+            await FolderService.check_target(db, target_space.space_id, folder_id, 'element')
+        alias = payload.alias
+        if payload.auto_alias:
+            alias = (await ElementService.suggest_alias(db, user, target_project, alias))['alias']
+        elif await ElementDao.alias_exists(db, target_space.space_id, alias):
+            cls.fail('ALIAS_CONFLICT', '目标项目已使用该别名')
+        audit, version_map = WriteService.audit(user), {}
+        if source_project != target_project:
+            for version, asset, file in sources:
+                copied_asset = await ElementDao.add(
+                    db,
+                    HfAsset,
+                    space_id=target_space.space_id,
+                    asset_name=asset.asset_name,
+                    media_type=asset.media_type,
+                    is_fictional_person=asset.is_fictional_person,
+                    create_user_id=user.user.user_id,
+                    **audit,
+                )
+                copied_version = await ElementDao.add(
+                    db,
+                    HfAssetVersion,
+                    asset_id=copied_asset.asset_id,
+                    version_no=1,
+                    file_id=file.file_id,
+                    source_asset_version_id=version.version_id,
+                    media_metadata=version.media_metadata,
+                    create_user_id=user.user.user_id,
+                    **audit,
+                )
+                copied_asset.current_version_id = copied_version.version_id
+                await ElementDao.add(
+                    db, HfFolderEntry, space_id=target_space.space_id, asset_id=copied_asset.asset_id, **audit
+                )
+                version_map[str(version.version_id)] = str(copied_version.version_id)
+                await cls.evidence(
+                    db, user, 'asset', source_project, version.version_id, target_project, copied_version.version_id
+                )
+            values = []
+            for snapshot in revision.property_snapshot:
+                definition = await cls.target_definition(db, user, target_space.space_id, source_project, snapshot)
+                values.append(
+                    {
+                        'definitionId': str(definition.property_id),
+                        'definitionVersion': definition.version_no,
+                        'value': snapshot['value'],
+                    }
+                )
+            content.property_values = RevisionContent(propertyValues=values).property_values
+            for media in content.media:
+                media.asset_version_id = version_map[media.asset_version_id]
+        # 新媒体均来自已授权的源版本；不额外要求目标下载或全项目读取权限。
+        snapshots = revision.property_snapshot
+        if source_project != target_project:
+            snapshots = []
+            for value in content.property_values:
+                definition = await ElementDao.definition(db, int(value.definition_id))
+                snapshots.append(
+                    {
+                        'definitionId': str(definition.property_id),
+                        'definitionVersion': definition.version_no,
+                        'propertyKey': definition.property_key,
+                        'name': definition.property_name,
+                        'valueType': definition.value_type,
+                        'options': definition.options,
+                        'value': value.value,
+                    }
+                )
+            snapshots.sort(key=lambda item: item['propertyKey'])
+        copied = await ElementDao.add(
+            db,
+            HfElement,
+            space_id=target_space.space_id,
+            element_name=payload.name or source.element_name,
+            alias=alias,
+            folder_id=folder_id,
+            category=source.category,
+            create_user_id=user.user.user_id,
+            **audit,
+        )
+        copied_revision = await ElementContentService.append(
+            db, user, copied, content, snapshots, content_data['label']
+        )
+        await cls.evidence(
+            db, user, 'element', source_project, revision.revision_id, target_project, copied_revision.revision_id
+        )
+        if moving:
+            now = TimezoneUtil.utc_now()
+            await ElementService.recycle_in_transaction(db, user, source, source_project, now)
+            source.revision += 1
+            source.update_by, source.update_time = user.user.user_name, now
+            await db.flush()
+        return copied, None
 
     @staticmethod
     async def evidence(db, user, kind, source_project, source_version, target_project, target_version):

@@ -68,7 +68,7 @@ test('目标内新建校验后保留父路径，失败重试同一键且不自�
 })
 
 test('目标搜索排序分页重置，选中平铺结果恢复真实祖先并拒绝源子树', async () => {
-  const h = harness(), source = { id: '7', revision: '1', folderKind: 'media' }
+  const h = harness(), source = { id: '7', canManage: true, revision: '1', folderKind: 'media' }
   h.state.startDestination(source, 'move')
   h.calls[0].resolve({ rows: [], hasNext: false }); await new Promise(setImmediate)
   h.state.destinationSearch.value = '目标'; h.state.destinationSort.value = 'updatedDesc'
@@ -96,7 +96,7 @@ test('目标搜索排序分页重置，选中平铺结果恢复真实祖先并�
 test('退出清理树且取消请求，确认对话框跨账号后不发送删除', async () => {
   const h = harness(), loading = h.state.loadTree('1')
   h.state.expanded.add('1'); h.state.roots.value = [{ id: '1' }]
-  const deleting = h.state.remove({ id: '1', name: '目录', revision: '1' })
+  const deleting = h.state.remove({ id: '1', name: '目录', canManage: true, revision: '1' })
   h.auth.token = ''
   assert.equal(h.calls[0].args[2].aborted, true)
   h.calls[0].resolve({ rows: [{ id: 'old' }], hasNext: false }); await loading
@@ -108,7 +108,7 @@ test('退出清理树且取消请求，确认对话框跨账号后不发送删�
 
 
 test('目录删除确认锁定重复点击，外部对象变化不改变确认时修订', async () => {
- const h=harness(), folder={id:'7',name:'原目录',revision:'1'}
+ const h=harness(), folder={id:'7',name:'原目录',canManage: true, revision:'1'}
  h.api.listFolders=async()=>({rows:[],total:0,hasNext:false})
  const first=h.state.remove(folder); assert.equal(h.state.pending.value,true)
  await h.state.remove(folder); assert.equal(h.confirmations.length,1)
@@ -118,7 +118,7 @@ test('目录删除确认锁定重复点击，外部对象变化不改变确认�
 })
 
 test('目录编辑独立快照，校验期间改字段或关闭不能发起保存', async () => {
- const h=harness(), folder={id:'7',name:'原目录',revision:'1',description:'',color:'lime'}
+ const h=harness(), folder={id:'7',name:'原目录',canManage: true, revision:'1',description:'',color:'lime'}
  let resolve, writes=0
  h.api.updateFolder=async()=>{writes++; return {data:folder}}
  h.state.startEdit(folder); folder.revision='9'; assert.equal(h.state.editing.value.revision,'1')
@@ -143,7 +143,7 @@ test('目录创建未知结果固定原父级字段与键，确认后解除锁�
 test('目录编辑明确拒绝解锁，账号切换隔离未知写入的迟到成功', async () => {
  const h=harness(); h.api.listFolders=async()=>({rows:[],total:0,hasNext:false})
  h.api.updateFolder=async()=>{throw new ApiError('冲突',601,'REVISION_CONFLICT')}
- h.state.startEdit({id:'7',revision:'1',name:'旧名',description:'',color:'lime'}); h.state.fields.name='保留'; h.state.form.value={validate:async()=>true}
+ h.state.startEdit({id:'7',canManage: true, revision:'1',name:'旧名',description:'',color:'lime'}); h.state.fields.name='保留'; h.state.form.value={validate:async()=>true}
  await h.state.save(); assert.equal(h.state.saveLocked.value,false); assert.equal(h.state.fields.name,'保留')
  let resolve; h.api.updateFolder=()=>new Promise(done=>{resolve=done})
  const pending=h.state.save(); await new Promise(setImmediate); h.auth.token='two'; resolve({data:{id:'private',name:'旧账号'}}); await pending
@@ -155,7 +155,7 @@ test('目录移动复制未知结果固定源修订方向目标及键，成功�
   const h=harness(), writes=[]
   h.api.listFolders=async()=>({rows:[],total:0,hasNext:false})
   h.api.actOnFolder=async(...args)=>{writes.push(args); if(writes.length===1)throw new Error('中断'); return {data:{}}}
-  h.state.startDestination({id:'7',revision:'1',folderKind:'media'},mode); await new Promise(setImmediate)
+  h.state.startDestination({id:'7',canManage: true, revision:'1',folderKind:'media'},mode); await new Promise(setImmediate)
   h.state.chooseDestination([{id:'target'}]); await new Promise(setImmediate); await h.state.transfer()
   assert.equal(h.state.transferUncertain.value,true)
   h.state.chooseDestination([{id:'other'}]); h.state.startDestination({id:'other',revision:'9'},'copy')
@@ -209,7 +209,7 @@ test('目录写请求遇权限变化后不恢复旧表单或未知意图', async
 test('目录关闭确认保留当前表单，旧确认不能关闭重新打开的编辑', async () => {
  const h=harness(); h.state.startCreate(null); h.state.fields.name='未保存'; h.state.fields.description='描述'; h.state.fields.color='pink'
  const closing=h.state.closeEditor(); assert.equal(h.confirmations.length,1); assert.equal(h.state.dialog.value,true)
- h.state.startEdit({id:'new',revision:'1',name:'新的表单',description:'',color:'lime'})
+ h.state.startEdit({id:'new',canManage: true, revision:'1',name:'新的表单',description:'',color:'lime'})
  h.confirmations[0](); await closing; assert.equal(h.state.dialog.value,true); assert.equal(h.state.fields.name,'新的表单')
  h.state.fields.name='修改后的表单'; const confirmed=h.state.closeEditor(); h.confirmations[1](); await confirmed
  assert.equal(h.state.dialog.value,false); h.close()
@@ -275,7 +275,7 @@ test('目录页签初始隐藏不读取，v-show显隐保留筛选且与KeepAliv
 
 test('v-show隐藏目录页时，未完成删除确认不能发请求', async () => {
  const h=harness(); h.api.listFolders=async()=>({rows:[],total:0,hasNext:false})
- const deleting=h.state.remove({id:'7',revision:'1',name:'目录'})
+ const deleting=h.state.remove({id:'7',canManage: true, revision:'1',name:'目录'})
  h.visible.value=false; h.visible.value=true; h.confirmations[0](); await deleting
  assert.equal(h.actions.length,0); assert.equal(h.state.pending.value,false); h.close()
 })
@@ -296,7 +296,7 @@ test('仅刷新素材数量不读取目录树，账号变化后拒绝迟到计�
 })
 
 test('删除当前目录后返回父目录，不再读取已删除目录', async () => {
-  const h=harness(), parent={id:'20',name:'父目录',projectId:'9007199254740993'}, child={id:'21',name:'子目录',revision:'1'}
+  const h=harness(), parent={id:'20',name:'父目录',projectId:'9007199254740993'}, child={id:'21',name:'子目录',canManage: true, revision:'1'}
   const loaded=[]
   h.api.listFolders=async (_id,params)=>{loaded.push(params.parentId);return {rows:[],total:0,hasNext:false}}
   h.api.readFolder=async ()=>({data:{ancestors:[],folder:parent}})
@@ -312,7 +312,7 @@ test('删除当前目录后返回父目录，不再读取已删除目录', async
 
 test('删除当前根目录返回全部素材，移动当前目录也不被写入锁拦截', async () => {
   for (const operation of ['delete','move']) {
-    const h=harness(), folder={id:'21',name:'目录',revision:'1',folderKind:'media'}
+    const h=harness(), folder={id:'21',name:'目录',canManage: true, revision:'1',folderKind:'media'}
     h.api.listFolders=async ()=>({rows:[],total:0,hasNext:false})
     h.state.crumbs.value=[folder]
     if (operation==='delete') {
@@ -329,7 +329,7 @@ test('删除当前根目录返回全部素材，移动当前目录也不被写�
 })
 
 test('成功跳转后的刷新仍保持写入锁，阻止重复删除', async () => {
-  const h=harness(), folder={id:'21',name:'目录',revision:'1'}
+  const h=harness(), folder={id:'21',name:'目录',canManage: true, revision:'1'}
   h.state.crumbs.value=[folder]
   const removing=h.state.remove(folder);h.confirmations[0]()
   await new Promise(setImmediate)
@@ -338,4 +338,56 @@ test('成功跳转后的刷新仍保持写入锁，阻止重复删除', async ()
   h.close()
   for (const call of h.calls) call.resolve({rows:[],total:0,hasNext:false})
   await removing
+})
+
+test('非本人目录不发起编辑、移动和删除', async () => {
+  const h = harness()
+  const folder = { id: '42', revision: '1', canManage: false }
+  h.state.startEdit(folder)
+  h.state.startDestination(folder, 'move')
+  await h.state.remove(folder)
+  assert.equal(h.state.editing.value, undefined)
+  assert.equal(h.state.destinationOpen.value, false)
+  assert.equal(h.confirmations.length, 0)
+  assert.equal(h.actions.length, 0)
+})
+
+test('跨项目复制元素目录时读取目标目录并携带目标项目编号', async () => {
+  const h = harness()
+  h.api.listFolders = async (...args) => {
+    h.calls.push({ args })
+    return { rows: [], total: 0, hasNext: false }
+  }
+  h.state.startDestination({ id: '18', folderKind: 'element', revision: '2', canManage: false }, 'copy')
+  await new Promise(setImmediate)
+  h.state.chooseDestinationProject({ id: '73', name: '目标' })
+  await new Promise(setImmediate)
+  assert.equal(h.calls.at(-1).args[0], '73')
+  assert.equal(h.calls.at(-1).args[1].folderKind, 'element')
+  await h.state.transfer()
+  assert.equal(h.actions[0][2].targetProjectId, '73')
+  assert.equal(h.actions[0][2].targetParentId, null)
+  h.close()
+})
+
+test('整棵目录校验期间禁用提交，忽略切换项目前的迟到授权', async () => {
+  const exports = {}, reads = [], target = vue.ref('2')
+  runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useFolderTransferCheck.ts'), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports, AbortController, Error, require(name) {
+      if (name === 'vue') return vue
+      if (name === '@/stores/auth') return { useAuthStore: () => ({ token: 'one' }) }
+      return { checkFolderTransfer: () => new Promise((resolve, reject) => reads.push({ resolve, reject })) }
+    }
+  })
+  const scope = vue.effectScope()
+  const state = scope.run(() => exports.useFolderTransferCheck(() => '1', () => target.value, () => 'move'))
+  assert.equal(state.allowed.value, false)
+  target.value = '3'
+  reads[1].reject(new Error('包含他人素材'))
+  reads[0].resolve({ data: { allowed: true } })
+  await new Promise(setImmediate)
+  assert.equal(state.allowed.value, false)
+  assert.equal(state.error.value, '包含他人素材')
+  scope.stop()
 })

@@ -4,13 +4,14 @@ import { ElPopover, ElInput, ElPagination } from 'element-plus'
 import { IconCheck, IconChevronDown, IconFolder, IconSearch } from '@tabler/icons-vue'
 import { useAssetProjectTargets } from '@/composables/useAssetTargets'
 
-const props = defineProps<{ source: string; target: { id: string; name: string }; disabled: boolean; allowTransfer: boolean }>()
+const props = defineProps<{ source: string; target: { id: string; name: string }; disabled: boolean; allowTransfer: boolean; operation?: "move" | "copy"; kind?: "media" | "element" }>()
 const emit = defineEmits<{ browsing: [value: boolean]; choose: [project: { id: string; name: string }] }>()
 const open = ref(false)
 watch(open, value => emit('browsing', value), { flush: 'sync' })
 const { q, page, rows, total, busy, pending, error, retry, select } = useAssetProjectTargets(
   props.source, () => open.value && !props.disabled && props.allowTransfer,
   project => { emit('choose', project); open.value = false },
+  () => props.operation ?? 'copy', () => props.kind ?? 'media',
 )
 </script>
 <template>
@@ -18,7 +19,7 @@ const { q, page, rows, total, busy, pending, error, retry, select } = useAssetPr
     :disabled="disabled || !allowTransfer" :teleported="false">
     <template #reference>
       <button class="target-project" type="button" aria-label="选择目标项目" :disabled="disabled || !allowTransfer"
-        :data-studio-hint="allowTransfer ? '切换目标项目' : '跨项目移动需要来源素材移除权限'">
+        :data-studio-hint="allowTransfer ? '切换目标项目' : '当前权限或项目设置不允许跨项目操作'">
         <IconFolder :size="16" /><span>{{ target.name }}</span><IconChevronDown :size="16" />
       </button>
     </template>

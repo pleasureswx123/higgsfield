@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElSwitch } from 'element-plus'
 import LoadingState from '@/components/shared/LoadingState.vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { IconChevronDown, IconInfoCircle } from '@tabler/icons-vue'
@@ -8,7 +9,11 @@ import Button from '@/components/ui/Button.vue'
 import { useProjectPermissions } from '@/composables/useProjectPermissions'
 const props = defineProps<{ projectId: string }>()
 const emit = defineEmits<{ changed: [] }>()
-const { matrix, draft, groups, dirty, loading, saving, error, notice, load, reset, save, changePermission } = useProjectPermissions(props.projectId, () => emit('changed'))
+function lockedScope(role: string, code: string) {
+  return (role === 'viewer' && ['asset:remove', 'element:remove', 'element:edit', 'asset:edit', 'content:review', 'element:copy', 'asset:create', 'element:create', 'asset:upload', 'folder:write'].includes(code))
+    || (role === 'admin' && ['asset:edit', 'element:edit'].includes(code))
+}
+const { matrix, allowCrossCopy, allowCrossMove, draft, groups, dirty, loading, saving, error, notice, load, reset, save, changePermission } = useProjectPermissions(props.projectId, () => emit('changed'))
 </script>
 <template>
   <section class="permission-panel" aria-label="角色和权限">
@@ -40,6 +45,12 @@ const { matrix, draft, groups, dirty, loading, saving, error, notice, load, rese
     <p v-if="error" class="project-error" role="alert">{{ error }} <Button variant="ghost" :disabled="saving" @click="load">重新加载</Button></p>
     <LoadingState v-if="loading">正在加载权限…</LoadingState>
     <template v-if="matrix">
+      <section class="permission-group transfer-policy">
+        <h3>跨项目复制与移动</h3>
+        <p class="muted">适用于素材、元素和文件夹。来源和目标项目都需开启对应操作，项目内操作不受影响。</p>
+        <label>允许跨项目复制 <ElSwitch v-model="allowCrossCopy" aria-label="允许跨项目复制" :disabled="!matrix.canEdit || saving" /></label>
+        <label>允许跨项目移动 <ElSwitch v-model="allowCrossMove" aria-label="允许跨项目移动" :disabled="!matrix.canEdit || saving" /></label>
+      </section>
       <section v-for="group in groups" :key="group" class="permission-group">
         <h3>{{ group }}</h3>
         <div class="permission-table-wrap"><table class="permission-table">
@@ -47,8 +58,8 @@ const { matrix, draft, groups, dirty, loading, saving, error, notice, load, rese
           <tbody><tr v-for="row in matrix.rows.filter(row => row.group === group)" :key="row.code">
             <th scope="row">{{ row.label }}</th>
             <td v-for="role in matrix.roles" :key="role.code">
-              <Checkbox :model-value="!!draft[role.code]?.[row.code] && draft[role.code]?.[row.code] !== 'none'" :disabled="!matrix.canEdit || !row.editable || role.code === 'owner' || saving" :aria-label="`${role.code === 'owner' ? '项目所有者' : role.name}：${row.label}`" @update:model-value="value => changePermission(role.code, row.code, value === true ? (row.scoped ? 'own' : 'project') : 'none')" />
-              <StudioSelect v-if="row.scoped && draft[role.code]?.[row.code] && draft[role.code]?.[row.code] !== 'none'" :model-value="draft[role.code]![row.code]" @change="value => { if (value === 'own' || value === 'project') changePermission(role.code, row.code, value) }" :disabled="!matrix.canEdit || !row.editable || role.code === 'owner' || saving" :aria-label="`${role.code === 'owner' ? '项目所有者' : role.name}：${row.label}范围`" class="permission-scope" :options="[{ label: '本人', value: 'own' }, { label: '全项目', value: 'project' }]" />
+              <Checkbox :model-value="!!draft[role.code]?.[row.code] && draft[role.code]?.[row.code] !== 'none'" :disabled="!matrix.canEdit || !row.editable || role.code === 'owner' || lockedScope(role.code, row.code) || saving" :aria-label="`${role.code === 'owner' ? '项目所有者' : role.name}：${row.label}`" @update:model-value="value => changePermission(role.code, row.code, value === true ? (row.scoped ? 'own' : 'project') : 'none')" />
+              <StudioSelect v-if="row.scoped && draft[role.code]?.[row.code] && draft[role.code]?.[row.code] !== 'none'" :model-value="draft[role.code]![row.code]" @change="value => { if (value === 'own' || value === 'project') changePermission(role.code, row.code, value) }" :disabled="!matrix.canEdit || !row.editable || role.code === 'owner' || lockedScope(role.code, row.code) || (role.code === 'producer' && ['asset:remove', 'element:remove', 'element:edit', 'asset:edit', 'content:review'].includes(row.code)) || saving" :aria-label="`${role.code === 'owner' ? '项目所有者' : role.name}：${row.label}范围`" class="permission-scope" :options="[{ label: '本人', value: 'own' }, { label: '全项目', value: 'project' }]" />
             </td>
           </tr></tbody>
         </table></div>
@@ -57,6 +68,8 @@ const { matrix, draft, groups, dirty, loading, saving, error, notice, load, rese
   </section>
 </template>
 <style scoped>
+.transfer-policy label { display:flex; align-items:center; justify-content:space-between; padding:4px 12px; font-size:13px; }
+.transfer-policy p { margin:6px 12px; font-size:12px; }
 .permission-panel { max-width: 1080px; margin: 0 auto; padding: 28px 24px; }
 .permission-unsaved { display:inline-block; margin-left:8px; padding:3px 8px; border-radius:999px; background:var(--surface-hover); color:var(--muted-foreground); font-size:12px; font-weight:400; vertical-align:middle; }
 .permission-notice { display:flex; align-items:flex-start; gap:8px; margin:16px 0; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--foreground); font-size:13px; line-height:20px; }

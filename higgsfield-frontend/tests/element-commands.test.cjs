@@ -19,7 +19,7 @@ function setup() {
       : { useEventListener() {} },
   })
   const selected = vue.ref(['a', 'c'])
-  const rows = ['a', 'b', 'c', 'd'].map(id => ({ id }))
+  const rows = ['a', 'b', 'c', 'd'].map(id => ({ id, allowedActions: ['element:remove', 'element:copy', 'element:edit'] }))
   const calls = []
   const scope = vue.effectScope()
   const dock = scope.run(() => exports.useElementCommands({
@@ -68,5 +68,29 @@ test('已选行与悬浮栏操作相同，范围选择覆盖中间项，权限�
   assert.deepEqual([...selected.value], ['a', 'b', 'c', 'd'])
   rows[1].allowedActions = []
   assert.equal(menu.items(rows[0]).some(item => item.danger), false)
+  scope.stop()
+})
+
+test('混选无删除权限的元素或权限未返回时隐藏删除命令', () => {
+  const { rows, menu, scope } = setup()
+  rows[2].allowedActions = []
+  assert.equal(menu.items(rows[0]).some(item => item.danger), false)
+  delete rows[1].allowedActions
+  assert.equal(menu.items(rows[1]).some(item => item.danger), false)
+  scope.stop()
+})
+
+test('制作人仅能编辑和移动本人元素，缺少对象授权或混选时禁用', () => {
+  const { rows, menu, selected, scope } = setup()
+  const editable = row => menu.items(row).some(item => item.label === '编辑元素')
+  rows[2].allowedActions = []
+  assert.equal(menu.items(rows[0]).some(item => item.label === '移动到'), false)
+  selected.value = []
+  assert.equal(editable(rows[0]), true)
+  assert.equal(menu.items(rows[0]).some(item => item.label === '移动到'), false)
+  assert.equal(editable(rows[2]), false)
+  delete rows[1].allowedActions
+  assert.equal(editable(rows[1]), false)
+  assert.equal(menu.items(rows[1]).some(item => item.label === '复制到'), false)
   scope.stop()
 })

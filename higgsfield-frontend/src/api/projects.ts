@@ -23,6 +23,9 @@ export interface ProjectPage {
   hasNext: boolean
 }
 export interface ProjectQuery {
+  transferSource?: string
+  transferKind?: 'media' | 'element'
+  transferAction?: 'copy' | 'move'
   pageNum: number
   pageSize: number
   q?: string

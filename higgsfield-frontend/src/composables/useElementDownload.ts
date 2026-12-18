@@ -3,6 +3,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { readElement, type ElementRecord } from '@/api/elements'
 import { readMedia } from '@/api/assets'
 import { assetExtension } from '@/utils/assetFormats'
+import { archiveMediaName, batchArchiveName, createElementArchive, elementFolder } from '@/utils/elementArchive'
 import { useAuthStore } from '@/stores/auth'
 
 /** 下载已保存修订的全部媒体；每个版本仍由媒体接口独立鉴权。 */
@@ -19,7 +20,6 @@ export function useElementDownload(
     epoch = 0,
     stopped = false,
     reader: AbortController | undefined
-  const delivered = new Map<string, Set<string>>()
   const urls = new Map<string, ReturnType<typeof setTimeout>>()
   function release(url: string) {
     clearTimeout(urls.get(url))
@@ -37,97 +37,83 @@ export function useElementDownload(
     message.value = ''
     currentName.value = ''
     loadedBytes.value = 0
-    delivered.clear()
     for (const url of urls.keys()) release(url)
   }
   async function download(values: ElementRecord[]) {
     if (!active || !auth.token || !allowed() || pending.value) return
     const items = [...new Map(values.map((item) => [item.id, { ...item }])).values()]
     if (!items.length) return
-    const ticket = epoch,
-      failures: string[] = [],
-      done: string[] = []
-    const valid = () => ticket === epoch && active && !stopped && !!auth.token && allowed()
-    let count = 0, includesAv = false
+    const ticket = epoch
+    const controller = new AbortController()
+    reader = controller
+    const valid = () => ticket === epoch && active && !stopped && !controller.signal.aborted && !!auth.token && allowed()
     stopped = false
     pending.value = true
     message.value = ''
+    const folders = new Set<string>()
+    let archive: Awaited<ReturnType<typeof createElementArchive>> | undefined
+    let file: Blob | undefined
+    let filename = ''
     try {
       for (const item of items) {
-        if (!valid()) break
-        const controller = (reader = new AbortController())
-        const key = `${item.id}:${item.currentRevisionId}`
+        if (!valid()) return
         currentName.value = item.name
         loadedBytes.value = 0
-        try {
-          const { data } = await readElement(item.id, controller.signal)
-          if (!valid() || controller.signal.aborted) break
-          if (
-            data.element.projectId !== item.projectId ||
-            data.currentRevision.id !== item.currentRevisionId
-          )
-            throw new Error('元素已变化，请刷新后重新选择')
-          const media = [
-            ...new Map(
-              data.currentRevision.media.map((image) => [image.assetVersionId, { ...image }]),
-            ).values(),
-          ].sort((a, b) => a.ordinal - b.ordinal)
-          if (!media.length) throw new Error('此修订没有可下载图片')
-          const sent = delivered.get(key) || new Set<string>()
-          delivered.set(key, sent)
-          for (const [index, image] of media.entries()) {
-            if (!valid() || controller.signal.aborted) break
-            if (sent.has(image.assetVersionId)) continue
-            currentName.value = `${item.name}（${index + 1}/${media.length}）`
-            loadedBytes.value = 0
-            try {
-              const blob = await readMedia(
-                image.assetVersionId,
-                true,
-                controller.signal,
-                (bytes) => {
-                  if (valid() && !controller.signal.aborted) loadedBytes.value = bytes
-                }, undefined, data.currentRevision.id,
-              )
-              if (!valid() || controller.signal.aborted) break
-              const kind = data.currentRevision.mediaType || 'image'
-              if (!['image', 'audio', 'video'].includes(kind) || !blob.type.startsWith(kind + '/'))
-                throw new Error(kind === 'image' ? '返回内容不是图片，未触发下载' : '返回文件与媒体类型不符，未触发下载')
-              if (kind !== 'image') includesAv = true
-              const url = URL.createObjectURL(blob),
-                anchor = document.createElement('a')
-              urls.set(
-                url,
-                setTimeout(() => release(url), 60000),
-              )
-              const name = item.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 120)
-              anchor.href = url
-              anchor.download = `${name}-${index + 1}-${image.assetVersionId}${assetExtension(blob.type)}`
-              anchor.click()
-              sent.add(image.assetVersionId)
-              count++
-            } catch (cause) {
-              if (!valid() || controller.signal.aborted) break
-              failures.push(
-                `${item.name} 第 ${index + 1} 项：${cause instanceof Error ? cause.message : '读取失败'}`,
-              )
-            }
+        const { data } = await readElement(item.id, controller.signal)
+        if (!valid()) return
+        const revision = data.currentRevision
+        if (data.element.id !== item.id || data.element.projectId !== item.projectId || revision.id !== item.currentRevisionId)
+          throw new Error('元素已变化，请刷新后重新选择')
+        const media = [...new Map(revision.media.map(row => [row.assetVersionId, row])).values()]
+          .sort((a, b) => a.ordinal - b.ordinal)
+        if (!media.length) throw new Error('此元素没有可下载素材')
+        const folder = elementFolder(data.element.alias, folders)
+        if (!archive && (items.length > 1 || media.length > 1)) {
+          archive = await createElementArchive()
+          filename = items.length > 1 ? batchArchiveName() : folder + '.zip'
+        }
+        for (const [index, row] of media.entries()) {
+          if (!valid()) return
+          currentName.value = item.name + '（' + (index + 1) + '/' + media.length + '）'
+          loadedBytes.value = 0
+          const blob = await readMedia(row.assetVersionId, true, controller.signal, bytes => {
+            if (valid()) loadedBytes.value = bytes
+          }, undefined, revision.id)
+          if (!valid()) return
+          const kind = revision.mediaType || 'image'
+          const mime = blob.type.split(';')[0]!.toLowerCase()
+          if (!blob.size || !mime.startsWith(kind + '/') || !assetExtension(mime))
+            throw new Error('文件为空或媒体类型不符，请检查素材')
+          if (archive) {
+            const source = revision.sourceAssets?.[row.assetVersionId]?.name
+            await archive.add(folder + '/' + archiveMediaName(index, source, mime), blob, controller.signal)
+          } else {
+            filename = folder + '_01' + assetExtension(mime)
+            file = blob
           }
-          if (!valid() || controller.signal.aborted) break
-          if (media.every((image) => sent.has(image.assetVersionId))) {
-            delivered.delete(key)
-            done.push(item.id)
-          }
-        } catch (cause) {
-          if (!valid() || controller.signal.aborted) break
-          failures.push(`${item.name}：${cause instanceof Error ? cause.message : '元素读取失败'}`)
         }
       }
-      if (ticket !== epoch) return
-      if (done.length) completed(done)
-      message.value = `本次已交给浏览器 ${count} 个${includesAv ? '媒体' : '图片'}文件，${done.length} 个元素已完成交付。${items.length - done.length} 个元素未全部完成。${failures.join('；')}${stopped ? '；已停止。' : ''}请在浏览器下载列表确认保存结果；多文件下载可能需要浏览器允许。失败项重试会跳过本会话已交付的同修订文件。`
+      if (!valid()) return
+      if (archive) {
+        currentName.value = '正在完成打包'
+        file = await archive.close()
+      }
+      if (!valid() || !file) return
+      // 整包成功才触发一次下载并清除选择，失败或取消不交付残缺的压缩包。
+      const url = URL.createObjectURL(file)
+      urls.set(url, setTimeout(() => release(url), 60000))
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = filename
+      anchor.click()
+      completed(items.map(item => item.id))
+      message.value = '已提交浏览器下载，请在下载列表中查看 ' + filename
+    } catch (cause) {
+      if (valid()) message.value = currentName.value + ' 下载失败：' + (cause instanceof Error ? cause.message : '请重试')
     } finally {
       if (ticket === epoch) {
+        if (stopped) message.value = '已停止下载'
+        reader = undefined
         pending.value = false
         currentName.value = ''
         loadedBytes.value = 0

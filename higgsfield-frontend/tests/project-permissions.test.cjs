@@ -25,6 +25,7 @@ test('恢复默认没有改动时不产生脏状态，调整后恢复默认',asy
 test('保存错误保留草稿和幂等键以便重试',async()=>{
  const calls=[];const c=setup({saveProjectPermissions:async(...args)=>{calls.push(args);throw Error('网络故障')}});await tick()
  c.state.draft.value.producer['asset:edit']='own';await c.state.save();await c.state.save()
+ assert.equal(calls[0][1].overrides.producer['asset:edit'], 'own')
  assert.equal(calls.length,2);assert.equal(calls[0][2],calls[1][2]);assert.equal(c.state.dirty.value,true);assert.equal(c.state.error.value,'网络故障');c.close()
 })
 test('账号切换后的迟到保存不回填旧矩阵',async()=>{
@@ -35,14 +36,52 @@ test('账号切换后的迟到保存不回填旧矩阵',async()=>{
 
 test('低级角色授权向上同步，高级角色不能缩小继承范围',async()=>{
  const c=setup();await tick()
- c.state.draft.value.viewer={'asset:edit':'none'}
- c.state.draft.value.admin={'asset:edit':'none'}
- c.state.changePermission('viewer','asset:edit','own')
- assert.equal(c.state.draft.value.producer['asset:edit'],'own')
- assert.equal(c.state.draft.value.admin['asset:edit'],'own')
- c.state.changePermission('producer','asset:edit','project')
- assert.equal(c.state.draft.value.admin['asset:edit'],'project')
- c.state.changePermission('admin','asset:edit','own')
- assert.equal(c.state.draft.value.admin['asset:edit'],'project')
+ c.state.draft.value.viewer={'element:configure':'none'}
+ c.state.draft.value.admin={'element:configure':'none'}
+ c.state.changePermission('viewer','element:configure','own')
+ assert.equal(c.state.draft.value.producer['element:configure'],'own')
+ assert.equal(c.state.draft.value.admin['element:configure'],'own')
+ c.state.changePermission('producer','element:configure','project')
+ assert.equal(c.state.draft.value.admin['element:configure'],'project')
+ c.state.changePermission('admin','element:configure','own')
+ assert.equal(c.state.draft.value.admin['element:configure'],'project')
  c.close()
+})
+
+test('元素编辑不能授予查看者、扩大到制作人全项目或缩小负责人范围', async () => {
+  const c = setup()
+  await tick()
+  const code = 'element:edit'
+  const { draft, changePermission } = c.state
+  draft.value.viewer = { [code]: 'none' }
+  draft.value.producer = { [code]: 'own' }
+  draft.value.admin = { [code]: 'project' }
+  changePermission('viewer', code, 'own')
+  changePermission('producer', code, 'project')
+  changePermission('admin', code, 'own')
+  assert.equal(draft.value.viewer[code], 'none')
+  assert.equal(draft.value.producer[code], 'own')
+  assert.equal(draft.value.admin[code], 'project')
+  c.close()
+})
+
+test('两个跨项目开关独立保存，恢复默认同时开启', async () => {
+  let submitted
+  const c = setup({ saveProjectPermissions: async (_, data) => {
+    submitted = data
+    return { data: { ...c.data, ...data } }
+  } })
+  await tick()
+  assert.equal(c.state.allowCrossCopy.value, true)
+  c.state.allowCrossMove.value = false
+  assert.equal(c.state.dirty.value, true)
+  await c.state.save()
+  assert.equal(Object.keys(submitted.overrides).length, 0)
+  assert.equal(submitted.allowCrossMove, false)
+  assert.equal(submitted.allowCrossCopy, true)
+  assert.equal(c.state.dirty.value, false)
+  c.state.reset()
+  assert.equal(c.state.allowCrossMove.value, true)
+  assert.equal(c.state.dirty.value, true)
+  c.close()
 })

@@ -24,10 +24,11 @@ const props = defineProps<{ projectId: string; actions: string[]; visible: boole
 const { category, kinds, shownKinds, rows, allTotal, hasMore, errors, loading, batch, load, refresh, restore, snapshot } =
   useProjectTrash(props.projectId, () => props.actions, () => props.visible, () => props.refreshRelated())
 const { selected, pending, message, uncertainCount } = batch
+const canPurge = computed(() => props.actions.includes('trash:purge'))
 const previewId = ref('')
 const preview = computed(() => rows.value.find(item => item.id === previewId.value))
 const { open, intent, pending: deleting, error, result, ask, confirm, cancel } = useTrashPurge(
-  props.projectId, () => props.visible && kinds.value.length > 0, snapshot, async () => {
+  props.projectId, () => props.visible && canPurge.value && kinds.value.length > 0, snapshot, async () => {
     selected.value = []
     message.value = ''
     await load()
@@ -92,7 +93,7 @@ function restoreSelected() {
     <header>
       <h2>回收站</h2>
       <span>条目可在 30 天内恢复到此项目。</span>
-      <Button class="clear" :disabled="busy || !allTotal || !!uncertainCount" @click="ask()">清空回收站</Button>
+      <Button v-if="canPurge" class="clear" :disabled="busy || !allTotal || !!uncertainCount" @click="ask()">清空回收站</Button>
     </header>
     <div class="toolbar">
       <Tabs v-model="category">
@@ -109,7 +110,7 @@ function restoreSelected() {
     <div v-if="rows.length" ref="galleryHost" class="trash-cards" :class="layout === 'masonry' ? 'asset-masonry' : 'asset-filmstrip'"
       :style="{ '--asset-card-width': contentCardWidth(cardSize) + 'px', '--asset-row-height': rowHeight + 'px' }">
       <TransitionGroup name="gallery-change" @before-leave="pinLeavingCard">
-      <TrashCard v-for="(item, index) in rows" :key="item.id" :item="item" :project-id="projectId" :now="now"
+      <TrashCard :can-purge="canPurge" v-for="(item, index) in rows" :key="item.id" :item="item" :project-id="projectId" :now="now"
         :style="{ '--media-ratio': ratios[index], width: widths[index] ? widths[index] - 0.05 + 'px' : undefined }"
         :selected="selected.includes(item.id)" :busy="busy" @select="batch.toggle(item.id, $event)"
         @preview="previewId = item.id" @restore="result = ''; restore(item)" @purge="ask([item.id])" />
@@ -127,10 +128,10 @@ function restoreSelected() {
       <strong>已选择 {{ selected.length }} 项</strong>
       <Button variant="ghost" :disabled="busy" @click="batch.selectAll(!batch.allSelected.value)">{{ batch.allSelected.value ? '取消全选' : '全选' }}</Button>
       <Button variant="outline" :disabled="busy" @click="restoreSelected"><IconArrowBackUp />{{ pending ? '恢复中…' : '恢复' }}</Button>
-      <Button variant="outline" aria-label="永久删除所选" data-studio-hint="永久删除" :disabled="busy || !!uncertainCount" @click="ask(selected)"><IconTrash /></Button>
+      <Button v-if="canPurge" variant="outline" aria-label="永久删除所选" data-studio-hint="永久删除" :disabled="busy || !!uncertainCount" @click="ask(selected)"><IconTrash /></Button>
       <Button variant="ghost" :disabled="busy" aria-label="取消选择" @click="batch.selectAll(false)"><IconX /></Button>
     </div>
-    <TrashPreview v-if="visible && preview" :key="preview.id" :item="preview" :project-id="projectId"
+    <TrashPreview :can-purge="canPurge" v-if="visible && preview" :key="preview.id" :item="preview" :project-id="projectId"
       @close="previewId = ''" @restore="item => { previewId = ''; result = ''; restore(item) }"
       @purge="item => { previewId = ''; ask([item.id]) }" />
     <Dialog :open="open" @update:open="value => { if (!value) cancel() }">

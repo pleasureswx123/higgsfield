@@ -86,6 +86,7 @@ const creationVisible = computed(() =>
 )
 const emptyFolderState = ref<{ folderId: string | null; empty: boolean }>({ folderId: null, empty: false })
 const folderLanding = computed(() => tab.value === 'folders' && route.query.folderView !== 'trash' && emptyFolderState.value.empty && emptyFolderState.value.folderId === (typeof route.query.folder === 'string' ? route.query.folder : null))
+const elementWorkspace = ref<InstanceType<typeof ProjectElements>>()
 const folderWorkspace = ref<InstanceType<typeof ProjectFolders>>()
 const useError = ref('')
 async function useElements(items: ElementRecord[], completed?: () => void) {
@@ -238,7 +239,7 @@ watch(
   />
 
   </TabsContent>
-  <ProjectFolders :generations="activity.rows.value" @use-elements="useElements" @empty-change="emptyFolderState = $event" ref="folderWorkspace" @selection-change="selectedAssetCount = $event"
+  <ProjectFolders @element-folders-changed="elementWorkspace?.refreshFolders($event)" :generations="activity.rows.value" @use-elements="useElements" @empty-change="emptyFolderState = $event" ref="folderWorkspace" @selection-change="selectedAssetCount = $event"
     v-if="brief?.allowedActions.includes('asset:read')"
     v-show="tab === 'folders'"
     :visible="route.params.id === projectId"
@@ -254,7 +255,7 @@ watch(
     :can-generate="brief.allowedActions.includes('generation:create')"
     @create="tab = 'creation'" :use-asset="creation?.useAsset"
   />
-  <ProjectElements
+  <ProjectElements ref="elementWorkspace" @transfer-folder="(folder, mode) => folderWorkspace?.startDestination(folder, mode)"
     :visible="tab === 'elements'"
     v-if="brief?.allowedActions.includes('element:read')"
     v-show="tab === 'elements'"

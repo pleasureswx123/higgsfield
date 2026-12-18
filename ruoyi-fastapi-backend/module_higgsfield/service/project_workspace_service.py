@@ -4,8 +4,10 @@ from hashlib import sha256
 
 from common.vo import PageModel
 from exceptions.exception import PermissionException, ServiceWarning
+from module_higgsfield.dao.project_permission_dao import ProjectPermissionDao
 from module_higgsfield.dao.project_dao import ProjectDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
+from module_higgsfield.project_permissions import CREATOR_ACTIONS, TRASH_MANAGERS
 from utils.response_util import ResponseUtil
 from utils.time_util import TimezoneUtil
 
@@ -49,10 +51,58 @@ class WorkspaceService:
             'allowedActions': sorted(allowed),
         }
 
+    @staticmethod
+    def transfer_settings(config):
+        # 使用权限配置的独立键，与角色覆盖共享修订和事务，默认双向开启。
+        settings = config.overrides.get('_transfer', {}) if config else {}
+        return {key: settings.get(key, True) is True for key in ('allowCrossCopy', 'allowCrossMove')}
+
+    @classmethod
+    async def require_media_transfer(cls, db, user, source, target, moving):
+        """素材和归档作品跨项目写入时，按固定顺序锁定项目，再核对双方开关和目录权限。"""
+        if source == target:
+            return
+        for project_id in sorted((source, target)):
+            await WorkspaceDao.lock_project(db, project_id)
+        await cls.require_transfer(db, user, source, target, moving)
+        for project_id in (source, target):
+            await cls.authorize(db, user, project_id, 'folder:write', write=True)
+
+    @classmethod
+    async def require_transfer(cls, db, user, source, target, moving):
+        if source == target:
+            return
+        key = 'allowCrossMove' if moving else 'allowCrossCopy'
+        operation = '移动' if moving else '复制'
+        for project_id, label in ((source, '来源'), (target, '目标')):
+            _, role, _ = await cls.authorize(db, user, project_id, 'project:read', write=True)
+            if role not in TRASH_MANAGERS and role != 'producer':
+                raise PermissionException(message=f'没有{label}项目的跨项目{operation}权限')
+            if not cls.transfer_settings(await ProjectPermissionDao.get(db, project_id))[key]:
+                raise PermissionException(message=f'{label}项目已关闭跨项目{operation}')
+
+    @classmethod
+    async def brief_actions(cls, db, user, project_id, role, allowed):
+        # 入口可见不代表拥有全项目权限，具体对象仍由各自的创建人校验。
+        if role in TRASH_MANAGERS:
+            allowed = allowed | {'trash:purge'}
+        if role in TRASH_MANAGERS or role == 'producer':
+            settings = cls.transfer_settings(await ProjectPermissionDao.get(db, project_id))
+            if settings['allowCrossCopy']:
+                allowed = allowed | {'transfer:copy'}
+            if settings['allowCrossMove']:
+                allowed = allowed | {'transfer:move'}
+            if not CREATOR_ACTIONS.issubset(allowed):
+                _, _, own = await cls.authorize(db, user, project_id, 'project:read', owner_id=user.user.user_id)
+                allowed = allowed | (own & CREATOR_ACTIONS)
+        return allowed
+
     @classmethod
     async def get_brief(cls, db, user, project_id):
-        project, _, allowed = await cls.authorize(db, user, project_id, 'project:read')
-        if project.status != '0':
+        project, role, allowed = await cls.authorize(db, user, project_id, 'project:read')
+        if project.status == '0':
+            allowed = await cls.brief_actions(db, user, project_id, role, allowed)
+        else:
             allowed = allowed - {
                 'project:edit',
                 'member:manage',
@@ -62,6 +112,7 @@ class WorkspaceService:
                 'asset:edit',
                 'asset:remove',
                 'element:create',
+                'element:copy',
                 'element:edit',
                 'element:remove',
                 'element:configure',
@@ -205,7 +256,7 @@ class WorkspaceService:
                 brief.revision += 1
                 brief.update_user_id = user.user.user_id
                 brief.update_by, brief.update_time = user.user.user_name, now
-                result = cls.brief_result(brief, allowed)
+                result = cls.brief_result(brief, await cls.brief_actions(db, user, project_id, actor_role, allowed))
             else:
                 if actor_role not in ('owner', 'admin'):
                     raise PermissionException(message='仅项目负责人可以授予或移除成员角色')

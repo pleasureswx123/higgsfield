@@ -2,6 +2,10 @@
 
 from uuid import uuid4
 
+from exceptions.exception import PermissionException
+from module_higgsfield.project_permissions import TRASH_MANAGERS
+from module_higgsfield.service.folder_service import FolderService
+
 from module_higgsfield.dao.folder_dao import FolderDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
 from module_higgsfield.entity.vo.asset_formats import asset_media_type
@@ -28,7 +32,9 @@ class TrashService:
             WorkspaceService.conflict('RESOURCE_NOT_FOUND', '回收内容不可用')
         target = targets[0]
         if kind == 'folder':
-            await WorkspaceService.authorize(db, user, project_id, 'folder:write')
+            _, role, _ = await WorkspaceService.authorize(db, user, project_id, 'folder:write')
+            if not FolderService.can_manage(role, user, target):
+                raise PermissionException(message='无权查看此回收目录')
             return entry, target, None
         for action in ('remove', 'read'):
             await WorkspaceService.authorize(db, user, project_id, f'{kind}:{action}', owner_id=target.create_user_id)
@@ -82,7 +88,9 @@ class TrashService:
         ids = {int(value) for value in payload.entry_ids}
         try:
             await WriteService.lock(db, user, path, key)
-            await WorkspaceService.authorize(db, user, project_id, 'project:read', write=True)
+            _, role, _ = await WorkspaceService.authorize(db, user, project_id, 'project:read', write=True)
+            if role not in TRASH_MANAGERS:
+                raise PermissionException(message='仅项目所有者和负责人可以永久删除或清空回收站')
             replay = await WriteService.replay(db, user, path, key, data)
             if replay:
                 await db.commit()
@@ -99,7 +107,7 @@ class TrashService:
                 if len(rows) != len(targets):
                     WorkspaceService.conflict('TRASH_CHANGED', '回收对象已变化，请刷新后重试')
                 # 只有整组都属于本人时才允许使用本人范围权限。
-                own = kind != 'folder' and all(row.create_user_id == user.user.user_id for row in rows)
+                own = all(row.create_user_id == user.user.user_id for row in rows)
                 await WorkspaceService.authorize(
                     db, user, project_id, permission, owner_id=user.user.user_id if own else None
                 )

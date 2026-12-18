@@ -27,7 +27,8 @@ class AssetCopyTests(unittest.IsolatedAsyncioTestCase):
              patch.object(AssetDao, 'add', side_effect=insert), \
              patch.object(WorkspaceService, 'authorize', AsyncMock()) as authorize, \
              patch.object(WriteService, 'audit', return_value={}):
-            result = await FolderContentService.copy(None, user, 3, 1, 2, 5, entry_id=7)
+            await FolderContentService.authorize_asset(None, user, 3, 3, source, False)
+            result, _ = await FolderContentService.copy_asset(None, user, source, entry, 1, 5, {})
         self.assertEqual(entry.folder_id, 2)
         self.assertEqual(source.current_version_id, 9)
         self.assertTrue(created[0][1]['is_fictional_person'])
@@ -42,7 +43,7 @@ class AssetCopyTests(unittest.IsolatedAsyncioTestCase):
              patch.object(WorkspaceService, 'authorize', AsyncMock(side_effect=RuntimeError('无权限'))), \
              patch.object(AssetDao, 'add', AsyncMock()) as add:
             with self.assertRaises(RuntimeError):
-                await FolderContentService.copy(None, NS(user=NS(user_id=4)), 3, 1, 2, 5, entry_id=7)
+                await FolderContentService.authorize_asset(None, NS(user=NS(user_id=4)), 3, 3, NS(create_user_id=4), False)
             add.assert_not_awaited()
 
 
@@ -63,7 +64,9 @@ class CrossProjectAssetTests(unittest.IsolatedAsyncioTestCase):
         def mock(cls, method, value=None):
             return self.enterContext(patch.object(cls, method, AsyncMock(return_value=value)))
         self.locks = mock(WorkspaceDao, 'lock_project')
-        self.auth = mock(WorkspaceService, 'authorize')
+        from module_higgsfield.dao.project_permission_dao import ProjectPermissionDao
+        mock(ProjectPermissionDao, 'get')
+        self.auth = mock(WorkspaceService, 'authorize', (NS(status='0'), 'owner', set()))
         mock(FolderDao, 'space').side_effect = lambda db, pid, lock: NS(space_id=pid * 10)
         mock(AssetDao, 'entry', NS(asset_id=9, folder_id=1, revision=3))
         mock(AssetDao, 'asset', self.asset)
@@ -120,11 +123,25 @@ class CrossProjectAssetTests(unittest.IsolatedAsyncioTestCase):
         self.copy.assert_not_awaited()
         self.assertEqual(self.asset.del_flag, '0')
 
+    async def test_local_replay_rechecks_read_and_reference(self):
+        self.payload.target_project_id = None
+        self.replay.return_value = {'entryId': '20'}
+        for copying, denied in ((False, 'asset:read'), (True, 'asset:reference'), (True, 'asset:create')):
+            async def authorize(db, user, pid, permission, **kwargs):
+                if permission == denied:
+                    raise PermissionError()
+            self.auth.side_effect = authorize
+            with self.assertRaises(PermissionError):
+                await self.move(copy=copying)
+        self.replay.assert_not_awaited()
+        self.copy.assert_not_awaited()
+
     async def test_replay_rechecks_source_removal_right(self):
         self.replay.return_value = {'entryId': '20'}
         async def authorize(db, user, pid, permission, **kwargs):
             if pid == 4 and permission == 'asset:remove':
                 raise PermissionError()
+            return NS(status='0'), 'owner', set()
         self.auth.side_effect = authorize
         with self.assertRaises(PermissionError):
             await self.move()

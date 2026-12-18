@@ -53,7 +53,7 @@ class ProjectDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await conn.execute(
                 text(
                     'CREATE TABLE sys_user (user_id bigint PRIMARY KEY, status char(1), '
-                    'del_flag char(1), user_name text, nick_name text)'
+                    'del_flag char(1), user_name text, nick_name text, create_time timestamptz DEFAULT now())'
                 )
             )
             await conn.execute(

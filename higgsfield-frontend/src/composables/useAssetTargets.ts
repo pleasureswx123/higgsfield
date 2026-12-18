@@ -36,9 +36,10 @@ function useTargets<T>(enabled: () => string, load: (key: string, q: string, pag
   return { q, rows, page, total, busy, error, retry: () => refresh.value++ }
 }
 
-export function useAssetProjectTargets(source: string, enabled: () => boolean, choose: (value: { id: string; name: string }) => void) {
+export function useAssetProjectTargets(source: string, enabled: () => boolean, choose: (value: { id: string; name: string }) => void,
+  operation: () => 'copy' | 'move' = () => 'copy', kind: () => 'media' | 'element' = () => 'media') {
   const search = useTargets(() => enabled() ? source : '', (_, q, pageNum, signal) =>
-    getProjects({ q, pageNum, pageSize: 10, status: 'active' }, signal))
+    getProjects({ q, pageNum, pageSize: 10, status: 'active', transferSource: source, transferKind: kind(), transferAction: operation() }, signal))
   const pending = ref('')
   let task: AbortController | undefined
   const auth = useAuthStore()
@@ -55,8 +56,12 @@ export function useAssetProjectTargets(source: string, enabled: () => boolean, c
     try {
       const { data } = await readBrief(project.id, controller.signal)
       if (controller.signal.aborted) return
-      if (!['folder:write','asset:create'].every(code => data.allowedActions.includes(code))) {
-        search.error.value = '此项目没有目录写入或素材创建权限，请选择其他项目。'
+      if (!data.allowedActions.includes('transfer:' + operation())) {
+        search.error.value = '目标项目不允许该跨项目操作，请选择其他项目。'
+        return
+      }
+      if (!['folder:write', kind() === 'media' ? 'asset:create' : 'element:create'].every(code => data.allowedActions.includes(code))) {
+        search.error.value = '此项目没有目录写入或内容创建权限，请选择其他项目。'
         return
       }
       choose(project)

@@ -70,6 +70,109 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             self.source = element['data']
             self.asset.update(self.source['primaryAssetPortrait'])
 
+    async def test_tree_cross_project_permissions_and_rollback(self):
+        from module_higgsfield.entity.vo.folder_vo import FolderCreate
+        from module_higgsfield.entity.vo.project_workspace_vo import ProjectPermissionUpdate
+        from module_higgsfield.entity.vo.project_vo import ProjectQuery
+        from module_higgsfield.service.folder_service import FolderService
+        from module_higgsfield.service.project_permission_service import ProjectPermissionService
+        from module_higgsfield.service.project_service import ProjectService
+        from tests.migration_fixture import apply_migrations
+
+        await apply_migrations(self.engine, '20261218_111_element_copy.py')
+        project, target = int(self.project_id), int(self.target_id)
+        async with self.sessions() as db:
+            async def folder(name, parent=None, kind='media'):
+                item, _ = await FolderService.mutate(
+                    db, self.owner, 'create', FolderCreate(name=name, parentId=parent, folderKind=kind).model_dump(by_alias=True),
+                    str(uuid4()), project_id=project)
+                return item['data']['id']
+
+            async def transfer(source, action, dest=target, key=None):
+                payload = {'targetProjectId': str(dest), 'revision': '1',
+                           'parentId' if action == 'move' else 'targetParentId': None}
+                return await FolderService.mutate(db, self.owner, action, payload, key or str(uuid4()), folder_id=int(source))
+
+            async def switches(pid, rev, copy, move):
+                await ProjectPermissionService.save(db, self.owner, pid, ProjectPermissionUpdate(
+                    revision=str(rev), overrides={}, allowCrossCopy=copy, allowCrossMove=move), str(uuid4()))
+
+            root = await folder('素材树')
+            child = await folder('子目录', root)
+            element_folder = await folder('角色', kind='element')
+            await db.execute(text('UPDATE hf_folder_entry SET folder_id=:id'), {'id': int(child)})
+            await db.execute(text('UPDATE hf_element SET folder_id=:id'), {'id': int(element_folder)})
+            await db.commit()
+            await FolderService.check_transfer(db, self.owner, int(element_folder), target, False)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_content_copy')), 0)
+            await switches(project, 0, False, True)
+            with self.assertRaises(PermissionException):
+                await transfer(root, 'copy')
+            with self.assertRaises(PermissionException):
+                await ElementCopyService.copy(db, self.owner, int(self.source['element']['id']), self.payload(), str(uuid4()))
+            local, _ = await transfer(root, 'copy', project)
+            self.assertEqual(local['data']['name'], '素材树_2')
+            await switches(project, 1, True, True)
+            await switches(target, 0, True, False)
+            query = ProjectQuery(transferAction='move', transferSource=str(project), transferKind='media')
+            options = await ProjectService.list_projects(db, self.owner, query)
+            self.assertNotIn(str(target), [item.id for item in options.rows])
+            with self.assertRaises(PermissionException):
+                await transfer(root, 'move')
+            key = str(uuid4())
+            copied, _ = await transfer(element_folder, 'copy', key=key)
+            self.assertEqual(copied['data']['projectId'], str(target))
+            _, replay = await transfer(element_folder, 'copy', key=key)
+            self.assertTrue(replay)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_content_copy')), 2)
+            await switches(target, 1, True, True)
+            await db.execute(text("UPDATE hf_project_member SET role_id=(SELECT role_id FROM hf_project_role WHERE code='producer') WHERE project_id=:pid"), {'pid': project})
+            await db.execute(text("UPDATE hf_asset SET create_user_id=2 WHERE asset_id=:id"), {'id': int(self.asset['id'])})
+            await db.execute(text("""INSERT INTO hf_project_role_permission(role_id,permission_code,data_scope)
+                SELECT role_id, perm, 'project' FROM hf_project_role
+                CROSS JOIN unnest(ARRAY['asset:edit','asset:read','asset:remove','asset:reference','folder:write']) AS perm
+                WHERE code='producer' ON CONFLICT DO NOTHING"""))
+            await db.commit()
+            count = await db.scalar(text('SELECT count(*) FROM hf_folder'))
+            for dest in (project, target):
+                with self.assertRaises(PermissionException):
+                    await FolderService.check_transfer(db, self.owner, int(root), dest, True)
+                with self.assertRaises(PermissionException):
+                    await transfer(root, 'move', dest)
+                self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_folder')), count)
+            await transfer(root, 'copy')
+            await db.execute(text("UPDATE hf_asset SET create_user_id=1 WHERE asset_id=:id"), {'id': int(self.asset['id'])})
+            await db.commit()
+            moved, _ = await transfer(root, 'move')
+            self.assertEqual(moved['data']['name'], '素材树_2')
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_recycle_entry WHERE project_id=:id"), {'id': project}), 3)
+
+    async def test_element_move_and_copy_require_folder_write(self):
+        from module_higgsfield.entity.vo.element_vo import ElementMove
+        from module_higgsfield.service.project_workspace_service import WorkspaceService
+
+        element = self.source['element']
+        element_id = int(element['id'])
+        async with self.sessions() as db:
+            await db.execute(text("""UPDATE hf_project_member SET role_id=(
+                SELECT role_id FROM hf_project_role WHERE code='producer') WHERE project_id IN (:src, :dst)"""),
+                {'src': int(self.project_id), 'dst': int(self.target_id)})
+            await db.execute(text("""INSERT INTO hf_project_permission_config
+                (project_id, revision, overrides, create_by, update_by, create_time, update_time)
+                VALUES (:pid, 1, '{"producer":{"folder:write":"none","element:read":"project",
+                "element:edit":"own","element:create":"project","element:copy":"project"}}', 'test', 'test', now(), now())"""),
+                [{'pid': int(pid)} for pid in (self.project_id, self.target_id)])
+            await db.commit()
+            await WorkspaceService.authorize(db, self.owner, int(self.project_id), 'element:edit',
+                                             owner_id=self.owner.user.user_id)
+            await WorkspaceService.authorize(db, self.owner, int(self.target_id), 'element:create')
+            with self.assertRaises(PermissionException):
+                await ElementService.mutate(db, self.owner, element_id, 'move',
+                                            ElementMove(revision=element['revision'], folderId=None), str(uuid4()))
+            with self.assertRaises(PermissionException):
+                await ElementCopyService.copy(db, self.owner, element_id, self.payload(), str(uuid4()))
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_element')), 1)
+
     async def test_move_with_media_and_replay(self):
         from module_higgsfield.entity.vo.folder_vo import FolderCreate
         from module_higgsfield.service.folder_service import FolderService

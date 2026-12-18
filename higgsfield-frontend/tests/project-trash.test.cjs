@@ -88,3 +88,41 @@ test('统一恢复按类型调用原接口，并原样保留目标ID、修订和
   assert.deepEqual(calls.slice(0, 2), [['asset', '9007199254740993', '7', true, 'same-key'], ['element', '9007199254740993', '7', true, 'same-key']])
   assert.equal(JSON.stringify(calls[2]), JSON.stringify(['folder', '9007199254740993', 'restore', { revision: '7' }, 'same-key']))
 })
+
+test('撤销永久删除权限时关闭确认框，禁止继续提交或清空', async () => {
+  const exports = {}, allowed = vue.ref(true)
+  let calls = 0
+  runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useTrashPurge.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  }).outputText, {
+    exports, crypto: require('node:crypto'), require(id) {
+      if (id === 'vue') return { ...vue, onBeforeUnmount() {} }
+      if (id === '@/stores/auth') return { useAuthStore: () => ({ token: 'one' }) }
+      return { purgeProjectTrash: async () => { calls++; return { data: { count: 1 } } } }
+    },
+  })
+  const scope = vue.effectScope()
+  const state = scope.run(() => exports.useTrashPurge('2', () => allowed.value, async () => ['1'], async () => {}))
+  await state.ask(['1'])
+  assert.equal(state.open.value, true)
+  allowed.value = false
+  assert.equal(state.open.value, false)
+  await state.ask()
+  await state.confirm()
+  assert.equal(calls, 0)
+  scope.stop()
+})
+
+test('负责人降为制作人时立即清除旧回收站记录并重新加载本人范围', async () => {
+  let manager = true
+  const c = setup(async (_id, kind) => ({ rows: [row(kind, manager ? 'other' : 'own')], total: 1 }))
+  c.actions.value = [...c.actions.value, 'trash:purge']
+  await tick()
+  assert.equal(c.state.rows.value[0].id, 'other')
+  manager = false
+  c.actions.value = c.actions.value.filter(code => code !== 'trash:purge')
+  assert.equal(c.state.rows.value.length, 0)
+  await tick()
+  assert.equal(c.state.rows.value[0].id, 'own')
+  c.close()
+})

@@ -1,5 +1,6 @@
 """固定项目角色的权限矩阵，授权变更限定到当前项目。"""
 from exceptions.exception import PermissionException
+from module_higgsfield.project_permissions import limit_scope
 from module_higgsfield.dao.project_permission_dao import ProjectPermissionDao
 from module_higgsfield.dao.project_workspace_dao import WorkspaceDao
 from module_higgsfield.service.project_workspace_service import WorkspaceService
@@ -20,12 +21,12 @@ CATALOG = [
     ('内容操作', 'asset:remove', '移除与恢复素材', True, True),
     ('内容操作', 'asset:download', '下载素材', True, False),
     ('内容操作', 'element:create', '创建元素', True, False),
-    ('内容操作', 'element:edit', '编辑元素', True, True),
+    ('内容操作', 'element:edit', '编辑元素（制作人仅限本人创建）', True, True),
     ('内容操作', 'element:remove', '移除与恢复元素', True, True),
     ('内容操作', 'element:configure', '配置元素属性', True, True),
-    ('内容操作', 'element:copy', '跨项目复制元素', True, False),
+    ('内容操作', 'element:copy', '复制元素', True, False),
     ('内容操作', 'element:import', '导入元素', True, False),
-    ('内容操作', 'folder:write', '管理项目目录', True, False),
+    ('内容操作', 'folder:write', '管理目录（制作人仅管理本人目录）', True, False),
     ('内容操作', 'content:review', '审核内容状态', True, True),
     ('内容操作', 'output:archive', '重试作品归档', True, True),
     ('评论', 'comment:read', '查看评论', True, False),
@@ -51,7 +52,7 @@ class ProjectPermissionService:
             defaults = await WorkspaceDao.permission_scopes(db, item.code)
             current = await WorkspaceDao.permission_scopes(db, item.code, project_id)
             roles.append({'code': item.code, 'name': item.role_name, 'defaults': defaults, 'permissions': current})
-        return {'revision': str(config.revision) if config else '0', 'roles': sorted(roles, key=lambda item: ['owner', 'admin', 'producer', 'viewer'].index(item['code'])),
+        return {**WorkspaceService.transfer_settings(config), 'revision': str(config.revision) if config else '0', 'roles': sorted(roles, key=lambda item: ['owner', 'admin', 'producer', 'viewer'].index(item['code'])),
                 'canEdit': role == 'owner' and 'member:manage' in allowed and project.status == '0',
                 'rows': [{'group': group, 'code': code, 'label': label, 'scoped': scoped,
                           'editable': editable and (role == 'owner' or code in user.permissions or '*:*:*' in user.permissions)}
@@ -62,9 +63,9 @@ class ProjectPermissionService:
         editable = {code: scoped for _, code, _, enabled, scoped in CATALOG if enabled}
         if set(overrides) - {'admin', 'producer', 'viewer'}:
             raise PermissionException(message='不支持的项目角色')
-        for values in overrides.values():
+        for role, values in overrides.items():
             for code, scope in values.items():
-                if code not in editable or (scope == 'own' and not editable[code]):
+                if limit_scope(role, code, scope) != scope or code not in editable or (scope == 'own' and not editable[code]):
                     raise PermissionException(message='不能修改此权限或范围')
                 if code not in permissions and '*:*:*' not in permissions:
                     raise PermissionException(message='不能配置超出本人系统授权的权限')
@@ -88,6 +89,11 @@ class ProjectPermissionService:
             cls.validate(payload.overrides, ['*:*:*'])
             # 请求按可配置项合并；无系统授权的既有配置不由当前用户覆盖。
             merged = {role: dict(values) for role, values in (config.overrides if config else {}).items()}
+            settings = WorkspaceService.transfer_settings(config)
+            for name in settings:
+                if data.get(name) is not None:
+                    settings[name] = data[name]
+            merged['_transfer'] = settings
             for role, values in payload.overrides.items():
                 merged.setdefault(role, {}).update(values)
             await ProjectPermissionDao.save(db, project_id, config, merged, WriteService.audit(user))

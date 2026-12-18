@@ -25,7 +25,7 @@ const hovered = ref(false)
 const pointer = ref({ x: 0, y: 0 })
 const height = ref(0)
 const { saving, error, save, saveFields } = useElementCellEdit()
-const editable = computed(() => !props.disabled && (props.row.allowedActions ? props.row.allowedActions.includes('element:edit') : props.canEdit) && (!isStatus.value || (props.row.allowedActions ? props.row.allowedActions.includes('content:review') : props.canReview)))
+const editable = computed(() => !props.disabled && props.canEdit && props.row.allowedActions?.includes('element:edit') && (!isStatus.value || (props.row.allowedActions ? props.row.allowedActions.includes('content:review') : props.canReview)))
 function move(event: MouseEvent) {
   pointer.value = { x: event.clientX, y: event.clientY - 36 }
   height.value = (event.currentTarget as HTMLElement).offsetHeight

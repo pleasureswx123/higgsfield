@@ -119,6 +119,7 @@ const {
   canReview,
   allowed,
   selectedVersion,
+  detail,
   mediaRevision,
   previewUrl,
   previewKind,
@@ -492,7 +493,7 @@ async function removeSelectedImage() {
     >
     <ElementImageLightbox v-if="previewExpanded && previewUrl && previewKind === 'image'"
       :url="previewUrl" :download-disabled="!actions.includes('asset:download') || previewDownload.pending.value || previewDownload.resolving.value"
-      @close="previewExpanded = false" @download="previewDownload.download(selectedVersion, mediaRevision(selectedVersion), fields.name)" />
+      @close="previewExpanded = false" @download="previewDownload.download(selectedVersion, mediaRevision(selectedVersion), detail?.currentRevision.sourceAssets?.[selectedVersion]?.name || fields.name)" />
     <ElDialog v-if="previewKind === 'video'" v-model="previewExpanded" title="视频放大预览" fullscreen append-to-body class="element-video-lightbox" :show-close="true">
       <video v-if="previewExpanded" :src="previewUrl" controls />
     </ElDialog>

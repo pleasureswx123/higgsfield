@@ -25,3 +25,19 @@ export function assetExtension(mime: string): string {
   for (const [extension, value] of Object.entries(documentFormats)) formats[value] = extension
   return formats[mime] ? '.' + formats[mime] : ''
 }
+
+// 统一处理素材卡片、详情预览及元素压缩包的扩展名，保留等价的原始后缀。
+export function assetDownloadName(name: string, mime: string) {
+  const format = mime.split(';')[0]!.trim().toLowerCase()
+  const extension = assetExtension(format)
+  if (!extension) return name
+  const suffix = extension === '.jpg' ? /\.jpe?g$/i : new RegExp('\\' + extension + '$', 'i')
+  const last = name.match(suffix)?.[0]
+  // 上传新版本后格式可能已变化，只替换同类媒体后缀，保留名称中的版本号等内容。
+  const mediaSuffix = format.startsWith('image/') ? /\.(?:png|jpe?g|webp|heic|heif)$/i
+    : format.startsWith('video/') ? /\.(?:mp4|webm|mov)$/i
+      : format.startsWith('audio/') ? /\.(?:mp3|wav)$/i : suffix
+  let stem = name
+  while (mediaSuffix.test(stem)) stem = stem.replace(mediaSuffix, '')
+  return (stem || '素材') + (last ?? extension)
+}
