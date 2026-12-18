@@ -35,18 +35,40 @@ class AssetDao:
 
     @staticmethod
     async def matching_version(db, space_id, source_version_id, *, current_only=False):
-        """只认直接复制关系及相同归档文件，不能凭同名或相同文件推断业务版本。"""
+        """只复用具有共同跨项目来源的同一文件版本，项目内主动副本独立计算。"""
         source = aliased(HfAssetVersion)
+        # 仅从来源版本及目标空间的同文件候选向上追溯，不遍历其他项目的副本。
+        seeds = (
+            select(HfAssetVersion.version_id.label('candidate'), HfAssetVersion.version_id,
+                   HfAssetVersion.source_asset_version_id, HfAssetVersion.file_id, HfAsset.space_id)
+            .join(HfAsset, HfAsset.asset_id == HfAssetVersion.asset_id)
+            .join(source, source.file_id == HfAssetVersion.file_id)
+            .where(source.version_id == source_version_id,
+                   (HfAssetVersion.version_id == source_version_id) |
+                   ((HfAsset.space_id == space_id) & (HfAsset.del_flag == '0')))
+        )
+        if current_only:
+            seeds = seeds.where((HfAssetVersion.version_id == source_version_id) |
+                                (HfAsset.current_version_id == HfAssetVersion.version_id))
+        chain = seeds.cte('copy_chain', recursive=True)
+        # 同空间复制在这里截断。UNION 去重也可避免异常循环导致无限递归。
+        chain = chain.union(
+            select(chain.c.candidate, HfAssetVersion.version_id, HfAssetVersion.source_asset_version_id,
+                   HfAssetVersion.file_id, HfAsset.space_id)
+            .select_from(chain)
+            .join(HfAssetVersion, HfAssetVersion.version_id == chain.c.source_asset_version_id)
+            .join(HfAsset, HfAsset.asset_id == HfAssetVersion.asset_id)
+            .where(HfAsset.space_id != chain.c.space_id, HfAssetVersion.file_id == chain.c.file_id)
+        )
+        origins = select(chain.c.version_id).where(chain.c.candidate == source_version_id)
+        matches = select(chain.c.candidate).where(chain.c.version_id.in_(origins))
         query = (
             select(HfAssetVersion, HfAsset, HfFolderEntry)
             .join(HfAsset, HfAsset.asset_id == HfAssetVersion.asset_id)
             .join(HfFolderEntry, HfFolderEntry.asset_id == HfAsset.asset_id)
-            .join(source, source.file_id == HfAssetVersion.file_id)
-            .join(HfStoredFile, HfStoredFile.file_id == source.file_id)
+            .join(HfStoredFile, HfStoredFile.file_id == HfAssetVersion.file_id)
             .where(
-                source.version_id == source_version_id,
-                (HfAssetVersion.source_asset_version_id == source.version_id)
-                | (source.source_asset_version_id == HfAssetVersion.version_id),
+                HfAssetVersion.version_id.in_(matches),
                 HfAsset.space_id == space_id, HfFolderEntry.space_id == space_id,
                 HfAsset.del_flag == '0', HfStoredFile.state == '1',
             )

@@ -1,6 +1,8 @@
 """跨项目复制双向授权与固定来源证据。"""
 
+import asyncio
 import os
+from itertools import permutations
 import unittest
 from uuid import uuid4
 from unittest.mock import AsyncMock, patch
@@ -324,6 +326,134 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(result['data']['reused'])
                 ids.add(result['data']['entryId'])
             self.assertEqual(len(ids), 3)
+
+    async def transfer_asset(self, db, source, target, asset_id, *, copy=True):
+        asset = await AssetDao.asset(db, int(asset_id))
+        entry = await AssetDao.asset_entry(db, asset.asset_id)
+        payload = LibraryMove(entryId=str(entry.entry_id), revision=str(entry.revision),
+                              assetRevision=str(asset.revision), folderId=None, targetProjectId=str(target))
+        result, _ = await AssetService.move(db, self.owner, int(source), payload, str(uuid4()), copy=copy)
+        space = await FolderDao.space(db, int(target))
+        copied = await AssetDao.entry(db, space.space_id, int(result['data']['entryId']))
+        return copied.asset_id
+
+    async def test_indirect_copy_and_sibling_routes_preserve_local_identity(self):
+        middle = (await self.create(name='中间项目'))[0]['data']['id']
+        a, b, c = self.project_id, middle, self.target_id
+        async with self.sessions() as db:
+            original = int(self.asset['id'])
+            via_b = await self.transfer_asset(db, a, b, original)
+            in_c = await self.transfer_asset(db, b, c, via_b)
+            self.assertEqual(await self.copy_character(db), in_c)
+            self.assertEqual(await self.transfer_asset(db, a, c, original), in_c)
+            self.assertEqual(await self.transfer_asset(db, c, a, in_c), original)
+            local = await self.transfer_asset(db, a, a, original)
+            other_c = await self.transfer_asset(db, a, c, local)
+            self.assertNotEqual(other_c, in_c)
+            other_b = await self.transfer_asset(db, a, b, local)
+            self.assertEqual(await self.transfer_asset(db, b, c, other_b), other_c)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_asset')), 6)
+
+    async def test_all_six_copy_orders_and_repeated_requests(self):
+        """主动复制到根目录的保留位置，只有元素自动带入的素材随整夹归位。"""
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            for order in permutations(('asset', 'element', 'folder')):
+                with self.subTest(order=order):
+                    self.target_id = (await self.create(name='顺序' + '-'.join(order)))[0]['data']['id']
+                    space = await FolderDao.space(db, int(self.target_id))
+                    for operation in order:
+                        if operation == 'asset':
+                            await self.move_source_asset(db, copy=True)
+                        elif operation == 'folder':
+                            await self.copy_tree(db)
+                        else:
+                            asset_id = await self.copy_character(db)
+                        self.assertEqual(await db.scalar(text(
+                            "SELECT count(*) FROM hf_asset WHERE space_id=:space AND del_flag='0'"
+                        ), {'space': space.space_id}), 1)
+                    entry = await AssetDao.asset_entry(db, asset_id)
+                    location = entry.folder_id
+                    self.assertEqual(location is None, order[0] == 'asset')
+                    await self.copy_tree(db)
+                    await self.move_source_asset(db, copy=True)
+                    await self.assert_linked(db)
+                    self.assertEqual((await AssetDao.asset_entry(db, asset_id)).folder_id, location)
+
+    async def test_concurrent_element_asset_and_folder_copy(self):
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+
+        async def transfer(operation):
+            async with self.sessions() as db:
+                return await operation(db)
+
+        await asyncio.wait_for(asyncio.gather(
+            transfer(self.copy_tree), transfer(self.copy_character),
+            transfer(lambda db: self.move_source_asset(db, copy=True)),
+        ), timeout=30)
+        async with self.sessions() as db:
+            await self.assert_linked(db)
+
+    async def test_deleted_target_is_not_reused_or_restored(self):
+        from module_higgsfield.entity.vo.asset_vo import AssetAction
+        from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
+
+        async with self.sessions() as db:
+            original = int(self.asset['id'])
+            old = await self.transfer_asset(db, self.project_id, self.target_id, original)
+            await AssetLifecycleService.mutate(db, self.owner, old, 'delete', AssetAction(revision='1'), str(uuid4()))
+            active = await self.copy_character(db)
+            self.assertNotEqual(old, active)
+            self.assertEqual(await self.transfer_asset(db, self.project_id, self.target_id, original), active)
+            self.assertEqual((await AssetDao.asset(db, old)).del_flag, '2')
+            await self.assert_linked(db)
+
+    async def test_target_role_and_ownership_checked_for_folder_relocation(self):
+        from module_higgsfield.service.project_workspace_service import WorkspaceService
+        await apply_migrations(self.engine, '20261218_111_element_copy.py')
+        a, b = int(self.project_id), int(self.target_id)
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            asset_id = await self.copy_character(db)
+            for project, role in ((a, 'admin'), (b, 'viewer')):
+                role_id = await db.scalar(text('SELECT role_id FROM hf_project_role WHERE code=:role'), {'role': role})
+                await WorkspaceService.mutate(db, self.owner, project, 'add',
+                    {'userId': '2', 'roleId': str(role_id)}, str(uuid4()), None)
+            for role in ('viewer', 'producer', 'admin'):
+                await db.execute(text("""UPDATE hf_project_member
+                    SET role_id=(SELECT role_id FROM hf_project_role WHERE code=:role)
+                    WHERE project_id=:project AND user_id=2"""), {'role': role, 'project': b})
+                await db.commit()
+                if role == 'admin':
+                    result = await FolderService.check_transfer(db, self.other, self.root, b, False)
+                    self.assertEqual(result['relocateCount'], 1)
+                else:
+                    with self.assertRaises(PermissionException):
+                        await FolderService.check_transfer(db, self.other, self.root, b, False)
+                    with self.assertRaises(PermissionException):
+                        await FolderService.mutate(db, self.other, 'copy', {
+                            'targetProjectId': str(b), 'revision': '1', 'targetParentId': None,
+                        }, str(uuid4()), folder_id=self.root)
+                    self.assertIsNone((await AssetDao.asset_entry(db, asset_id)).folder_id)
+
+    async def test_folder_move_first_then_move_element(self):
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            await FolderService.mutate(db, self.owner, 'move', {
+                'targetProjectId': self.target_id, 'revision': '1', 'parentId': None,
+            }, str(uuid4()), folder_id=self.root)
+            await self.move_source_element(db)
+            await self.assert_linked(db)
+
+    async def test_element_move_first_then_move_folder(self):
+        async with self.sessions() as db:
+            await self.prepare_tree(db)
+            await self.move_source_element(db)
+            await FolderService.mutate(db, self.owner, 'move', {
+                'targetProjectId': self.target_id, 'revision': '1', 'parentId': None,
+            }, str(uuid4()), folder_id=self.root)
+            await self.assert_linked(db)
 
     async def test_asset_first_reuses_exact_version(self):
         async with self.sessions() as db:
