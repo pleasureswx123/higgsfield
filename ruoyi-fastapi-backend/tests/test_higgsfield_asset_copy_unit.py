@@ -76,7 +76,7 @@ class CrossProjectAssetTests(unittest.IsolatedAsyncioTestCase):
         self.target = mock(FolderService, 'check_target')
         mock(WriteService, 'lock')
         self.replay = mock(WriteService, 'replay')
-        mock(WriteService, 'finish')
+        self.finish = mock(WriteService, 'finish')
         self.copy = mock(FolderContentService, 'copy_asset', (NS(entry_id=20, revision=1), NS(version_id=29)))
         self.evidence = mock(ElementCopyService, 'evidence')
 
@@ -100,6 +100,20 @@ class CrossProjectAssetTests(unittest.IsolatedAsyncioTestCase):
         self.copy.assert_not_awaited()
         self.evidence.assert_not_awaited()
 
+    async def test_copy_preserves_existing_folder_and_checks_owner(self):
+        entry = NS(entry_id=22, folder_id=12, revision=3)
+        self.match.return_value = (NS(version_id=26), NS(create_user_id=99), entry)
+        await self.move(copy=True)
+        self.match.assert_awaited_once_with(self.db, 20, 15, current_only=True)
+        self.assertEqual(self.finish.await_args.args[5], {
+            'entryId': '22', 'folderId': '12', 'revision': '3', 'reused': True,
+        })
+        self.assertEqual((entry.folder_id, entry.revision, self.asset.del_flag), (12, 3, '0'))
+        self.assertEqual([c.args[3] for c in self.auth.await_args_list if c.kwargs.get('owner_id') == 99],
+                         ['asset:read', 'asset:reference'])
+        self.copy.assert_not_awaited()
+        self.evidence.assert_not_awaited()
+
     async def test_replay_denied_after_target_reference_revoked(self):
         self.replay.return_value = {'entryId': '20'}
 
@@ -111,6 +125,8 @@ class CrossProjectAssetTests(unittest.IsolatedAsyncioTestCase):
         self.auth.side_effect = authorize
         with self.assertRaises(PermissionError):
             await self.move()
+        with self.assertRaises(PermissionError):
+            await self.move(copy=True)
         self.replay.assert_not_awaited()
 
     async def test_move(self):

@@ -9,7 +9,7 @@ const tick = async () => {
   await vue.nextTick()
   await new Promise((resolve) => setImmediate(resolve))
 }
-function harness(kind = 'media', confirm = async () => {}) {
+function harness(kind = 'media', confirm = async () => {}, operation = 'move') {
   const exports = {},
     calls = [],
     creates = [],
@@ -82,6 +82,8 @@ function harness(kind = 'media', confirm = async () => {}) {
             new Promise((resolve, reject) => calls.push({ args, resolve, reject })),
           moveLibraryEntry: (...args) =>
             new Promise((resolve, reject) => calls.push({ args, resolve, reject })),
+          copyLibraryEntry: (...args) =>
+            new Promise((resolve, reject) => calls.push({ args, resolve, reject })),
         }
       },
     },
@@ -98,6 +100,7 @@ function harness(kind = 'media', confirm = async () => {}) {
         kind,
         () => canCreate.value,
         () => visible.value,
+        operation,
       ),
     )
   return {
@@ -122,6 +125,48 @@ function harness(kind = 'media', confirm = async () => {}) {
     },
   }
 }
+test('跨项目批量复制分别报告新增和复用的素材', async () => {
+  const h = harness('media', undefined, 'copy')
+  h.state.openMany(['11', '12'].map(id => ({ id, revision: '3', asset: { revision: '5' }, folderId: null })))
+  await tick()
+  h.state.chooseProject({ id: '2', name: '目标' })
+  await tick()
+  const request = h.state.save()
+  assert.equal(h.calls[0].args[1].targetProjectId, '2')
+  h.calls[0].resolve({ data: { reused: true, folderId: '99' } })
+  await tick()
+  h.calls[1].resolve({ data: { reused: false } })
+  await request
+  assert.equal(h.changes[0].ids.length, 2)
+  assert.match(h.changes[0].summary, /新复制 1 项，复用 1 项/)
+  h.close()
+})
+
+test('跨项目复制缺少查看或引用权限时不能选择目标', async () => {
+  const exports = {}
+  let chosen = 0
+  const actions = ['folder:write', 'asset:create', 'transfer:copy']
+  runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useAssetTargets.ts'), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports, AbortController, Error, setTimeout, clearTimeout, require(name) {
+      if (name === 'vue') return vue
+      if (name.includes('stores/auth')) return { useAuthStore: () => ({ token: 'one' }) }
+      return { readBrief: async () => ({ data: { allowedActions: actions } }) }
+    }
+  })
+  const scope = vue.effectScope()
+  const state = scope.run(() => exports.useAssetProjectTargets('1', () => true, () => chosen++))
+  for (const code of ['asset:read', 'asset:reference']) {
+    await state.select({ id: '2' })
+    assert.equal(chosen, 0)
+    assert.match(state.error.value, /查看或引用/)
+    actions.push(code)
+  }
+  await state.select({ id: '2' })
+  assert.equal(chosen, 1)
+  scope.stop()
+})
+
 test('素材移动冻结目录归属修订和幂等键，不确定结果只重试原请求', async () => {
   const h = harness(),
     entry = { id: '9007199254740995', revision: '7', folderId: '4', name: '素材' }

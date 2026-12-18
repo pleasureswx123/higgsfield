@@ -106,7 +106,7 @@ export interface LibraryTransfer {
 export const moveLibraryEntry = (projectId: string, data: LibraryTransfer, key: string, signal: AbortSignal) =>
   request<Result<{ entryId: string; folderId: string | null; revision: string }>>({ url: `/api/v1/projects/${projectId}/library/move`, method: 'POST', data, headers: { 'Idempotency-Key': key }, signal })
 export const copyLibraryEntry = (projectId: string, data: LibraryTransfer, key: string, signal: AbortSignal) =>
-  request<Result<{ entryId: string; folderId: string | null; revision: string }>>({ url: `/api/v1/projects/${projectId}/library/copy`, method: 'POST', data, headers: { 'Idempotency-Key': key }, signal })
+  request<Result<{ entryId: string; folderId: string | null; revision: string; reused?: boolean }>>({ url: `/api/v1/projects/${projectId}/library/copy`, method: 'POST', data, headers: { 'Idempotency-Key': key }, signal })
 export const readAsset = (id: string, signal: AbortSignal) =>
   request<Result<Asset>>({ url: `/api/v1/assets/${id}`, signal })
 export const outputToAsset = (

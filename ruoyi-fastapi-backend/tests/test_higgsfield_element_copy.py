@@ -118,6 +118,9 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             query = ProjectQuery(transferAction='move', transferSource=str(project), transferKind='media')
             options = await ProjectService.list_projects(db, self.owner, query)
             self.assertNotIn(str(target), [item.id for item in options.rows])
+            copy_query = ProjectQuery(transferAction='copy', transferSource=str(project), transferKind='media')
+            copy_options = await ProjectService.list_projects(db, self.owner, copy_query)
+            self.assertIn(str(target), [item.id for item in copy_options.rows])
             with self.assertRaises(PermissionException):
                 await transfer(root, 'move')
             key = str(uuid4())
@@ -204,6 +207,30 @@ class ElementCopyTests(unittest.IsolatedAsyncioTestCase):
             await self.assert_linked(db)
             self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_asset WHERE del_flag='0'")), 2)
             self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_element WHERE del_flag='0'")), 2)
+
+    async def test_copy_asset_after_element_preserves_reference_and_entry(self):
+        async with self.sessions() as db:
+            await ElementCopyService.copy(db, self.owner, int(self.source['element']['id']), self.payload(), str(uuid4()))
+            first, _ = await self.move_source_asset(db, copy=True)
+            second, _ = await self.move_source_asset(db, copy=True)
+            self.assertTrue(first['data']['reused'])
+            self.assertEqual(first['data'], second['data'])
+            await self.assert_linked(db)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM hf_asset WHERE del_flag='0'")), 2)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM hf_content_copy')), 2)
+
+    async def test_local_asset_copy_always_creates_independent_entries(self):
+        async with self.sessions() as db:
+            entry = await AssetDao.asset_entry(db, int(self.asset['id']))
+            payload = LibraryMove(entryId=str(entry.entry_id), revision=str(entry.revision), folderId=None)
+            ids = {str(entry.entry_id)}
+            for _ in range(2):
+                result, _ = await AssetService.move(
+                    db, self.owner, int(self.project_id), payload, str(uuid4()), copy=True
+                )
+                self.assertFalse(result['data']['reused'])
+                ids.add(result['data']['entryId'])
+            self.assertEqual(len(ids), 3)
 
     async def test_asset_first_reuses_exact_version(self):
         async with self.sessions() as db:

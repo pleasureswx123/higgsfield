@@ -382,6 +382,7 @@ export function useDirectoryMove(
     const current = epoch,
       moved: string[] = [],
       failures: string[] = []
+    let reused = 0
     saving.value = true
     uncertain.value = true
     error.value = ''
@@ -394,7 +395,10 @@ export function useDirectoryMove(
           if (kind === 'element') {
             const { entryId, folderId, revision } = intent.data
             await moveElement(entryId, { folderId, revision }, intent.key, writer.signal)
-          } else await (operation === 'copy' ? copyLibraryEntry : moveLibraryEntry)(projectId, intent.data, intent.key, writer.signal)
+          } else if (operation === 'copy') {
+            const result = await copyLibraryEntry(projectId, intent.data, intent.key, writer.signal)
+            if (result.data.reused) reused++
+          } else await moveLibraryEntry(projectId, intent.data, intent.key, writer.signal)
           if (current !== epoch) return
           intents.delete(item.id)
           moved.push(item.id)
@@ -411,7 +415,11 @@ export function useDirectoryMove(
       }
       if (current !== epoch) return
       const remaining = items.length - moved.length - failures.length
-      report.value = `本次已${operation === 'copy' ? '复制' : '移动'} ${moved.length} 项。${sameFolder.length ? `${sameFolder.length} 项已在目标目录，未重复移动。` : ''}${remaining ? `${remaining} 项尚未执行。` : ''}`
+      const summary = reused
+        ? `新复制 ${moved.length - reused} 项，复用 ${reused} 项。已复用的素材位置不变。`
+        : `本次已${operation === 'copy' ? '复制' : '移动'} ${moved.length} 项。`
+      report.value = summary + (sameFolder.length ? `${sameFolder.length} 项已在目标目录，未重复移动。` : '') +
+        (remaining ? `${remaining} 项尚未执行。` : '')
       uncertain.value = intents.size > 0
       error.value =
         failures.join('；') +

@@ -120,7 +120,8 @@ function createdElement(detail?: ElementDetail) {
 const canCreateElement = computed(() => props.projectActions?.includes('element:create') && props.projectActions?.includes('asset:reference'))
 const canMoveSelection = computed(() => props.canMove && selection.selected.value.every(id =>
   rows.value.some(entry => entry.asset.id === id && entry.asset.allowedActions?.includes('asset:edit'))))
-const canCopy = computed(() => props.canMove && props.projectActions?.includes('asset:create') && props.projectActions?.includes('asset:reference'))
+const canCopy = computed(() => props.canMove &&
+  ['asset:read', 'asset:create', 'asset:reference'].every(code => props.projectActions?.includes(code)))
 import type { LibraryViewSettings, FolderViewSettings } from '@/api/viewPreferences'
 import { groupContentByDate, contentCardWidth, galleryCardWidths } from '@/utils/contentView'
 const commentCanvasHost = ref<HTMLElement>()

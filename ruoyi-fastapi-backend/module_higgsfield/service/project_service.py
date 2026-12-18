@@ -52,6 +52,8 @@ class ProjectService:
                 continue
             scopes = WorkspaceDao.resolve_scopes(defaults, role, config)
             required = {'folder:write', 'element:create' if query.transfer_kind == 'element' else 'asset:create'}
+            if query.transfer_kind == 'media':
+                required.update({'asset:read', 'asset:reference'})
             if required.issubset(scopes) and (role == 'owner' or '*:*:*' in user.permissions
                                               or required.issubset(user.permissions)):
                 targets.append(project.project_id)

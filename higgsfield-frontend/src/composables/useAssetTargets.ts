@@ -60,7 +60,7 @@ export function useAssetProjectTargets(source: string, enabled: () => boolean, c
         search.error.value = '目标项目不允许该跨项目操作，请选择其他项目。'
         return
       }
-      if (kind() === 'media' && operation() === 'move' &&
+      if (kind() === 'media' &&
         !['asset:read', 'asset:reference'].every(code => data.allowedActions.includes(code))) {
         search.error.value = '目标项目缺少查看或引用素材权限，请选择其他项目。'
         return

@@ -155,7 +155,7 @@ class AssetService:
             from module_higgsfield.service.folder_content_service import FolderContentService
 
             await FolderContentService.authorize_asset(db, user, project_id, target, asset, not copy)
-            if cross and not copy:
+            if cross:
                 # 重放也要核对目标项目的素材访问权，不向已撤权的成员返回历史条目。
                 for code in ('asset:read', 'asset:reference'):
                     await WorkspaceService.authorize(db, user, target, code)
@@ -164,10 +164,11 @@ class AssetService:
                 await db.commit()
                 return replay, True
             if asset.del_flag != '0':
-                cls.fail('RESOURCE_REMOVED', '已回收素材不能移动，请先恢复素材')
+                cls.fail('RESOURCE_REMOVED', '已回收素材不能复制或移动，请先恢复素材')
             WorkspaceService.check_revision(entry, payload.revision)
             folder_id = int(payload.folder_id) if payload.folder_id else None
             await FolderService.check_target(db, spaces[target].space_id, folder_id, 'media')
+            reused = False
             if cross:
                 from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
                 from module_higgsfield.service.element_copy_service import ElementCopyService
@@ -176,8 +177,16 @@ class AssetService:
                     cls.fail('REVISION_CONFLICT', '请刷新后重新选择来源素材')
                 WorkspaceService.check_revision(asset, payload.asset_revision)
                 audit = WriteService.audit(user)
-                new_entry = None
-                if not copy:
+                if copy:
+                    # 复制只复用可见的当前版本，不移动已有素材，也不回退其版本。
+                    match = await FolderContentService.matching_asset(
+                        db, user, target, spaces[target].space_id, asset.current_version_id, current_only=True
+                    )
+                    new_entry = match[2] if match else None
+                    reused = new_entry is not None
+                    if reused:
+                        folder_id = new_entry.folder_id
+                else:
                     new_entry = await FolderContentService.reuse_moved_asset(
                         db, user, target, spaces[target].space_id, asset, folder_id, audit
                     )
@@ -208,7 +217,12 @@ class AssetService:
                 path,
                 key,
                 data,
-                {'entryId': str(entry.entry_id), 'folderId': payload.folder_id, 'revision': str(entry.revision)},
+                {
+                    'entryId': str(entry.entry_id),
+                    'folderId': str(folder_id) if folder_id is not None else None,
+                    'revision': str(entry.revision),
+                    **({'reused': reused} if copy else {}),
+                },
                 'folder_entry',
                 entry.entry_id,
             )

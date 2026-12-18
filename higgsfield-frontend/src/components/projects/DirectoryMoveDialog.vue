@@ -156,7 +156,7 @@ defineExpose({ open, openMany, locked })
     </div>
     <p v-if="error" class="project-error" role="alert">{{ error }}</p>
     <p v-if="kind === 'media'" class="transfer-note">{{ crossProject
-      ? operation === 'copy' ? '复制当前版本，原素材保留在来源项目。' : '移动当前版本，原素材将进入来源项目回收站。'
+      ? operation === 'copy' ? '目标项目已有对应的当前版本时直接复用，位置不变。仅将缺少的素材复制到所选目录。' : '移动当前版本，原素材将进入来源项目回收站。'
       : '可选择项目根目录或下方的文件夹。' }}</p>
     <template #footer
       ><Button variant="ghost" :disabled="locked" @click="close">取消</Button
