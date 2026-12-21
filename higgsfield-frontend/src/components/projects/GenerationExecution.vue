@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { archiveFailureText } from '@/utils/archiveProgress'
+import { copyText } from '@/utils/clipboard'
 import { studioMessage } from '@/utils/studioMessage'
 import GenerationStepStatus from './GenerationStepStatus.vue'
 import { generationSteps } from '@/utils/generationSteps'
@@ -10,19 +11,7 @@ import { computed } from 'vue'
 import { Button } from '@/components/ui/button'
 async function copyCurl(command: string) {
   try {
-    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(command)
-    else {
-      const field = document.createElement('textarea')
-      field.value = command
-      field.style.position = 'fixed'
-      field.style.opacity = '0'
-      const parent = document.activeElement?.parentElement ?? document.body
-      parent.appendChild(field)
-      try {
-        field.select()
-        if (!document.execCommand('copy')) throw new Error()
-      } finally { field.remove() }
-    }
+    await copyText(command)
     studioMessage.success('已复制 cURL')
   } catch {
     studioMessage.info('请选中下方命令并手动复制')
