@@ -106,13 +106,31 @@ class ImageSubmitHandlerTests(unittest.IsolatedAsyncioTestCase):
             if self.mode == 'url':
                 body = json.dumps({'id': 'image-http-result', 'data': [{'url': self.result_url}],
                                    'usage': {'input_tokens': 12, 'output_tokens': 34}}).encode()
-            writer.write(f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
+            status = '200 OK'
+            if self.mode == 'safety':
+                status = '400 Bad Request'
+                body = json.dumps({'created': 0, 'base_resp': {
+                    'status_code': 400, 'status_msg': 'Your request was rejected by the content safety system.',
+                }}).encode()
+            writer.write(f'HTTP/1.1 {status}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
             await writer.drain()
         except Exception as error:
             self.errors.append(type(error).__name__)
         finally:
             writer.close()
             await writer.wait_closed()
+
+    async def test_safety_rejection_finishes_job_without_retry(self):
+        self.mode = 'safety'
+        self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')
+        self.assertEqual(self.errors, [])
+        async with self.sessions() as db:
+            row = (await db.execute(text(
+                'SELECT orchestration_state, upstream_state, next_action_time, acceptance, business_code '
+                'FROM hf_creation_job JOIN hf_provider_call USING (job_id)'
+            ))).one()
+            self.assertEqual(tuple(row), ('5', '4', None, 'rejected', 'IMAGE_CONTENT_SAFETY_REJECTED'))
+        self.assertEqual(len(self.requests), 1)
 
     async def test_complete_image_is_stored_and_usage_is_preserved(self):
         self.assertEqual((await self.worker.run_once())[0]['status'], 'handled')

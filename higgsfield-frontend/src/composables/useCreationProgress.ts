@@ -12,7 +12,7 @@ export function useCreationProgress(activity: GenerationActivityState, accepted:
   const observed = new Map<string, GenerationSummary>(), notified = new Set<string>(), submitted = new Set<string>()
   const readyCounts = new Map<string, number>()
   const running = computed(() => rows.value.find(row => !['submission_unknown', 'blocked', 'finished'].includes(row.orchestrationState) && !['failed', 'cancelled'].includes(row.upstreamState)))
-  const uncertain = computed(() => rows.value.find(row => row.orchestrationState === 'submission_unknown'))
+  const uncertain = computed(() => rows.value.find(row => row.orchestrationState === 'submission_unknown' && !row.submissionIssue))
   const awaitingAccepted = computed(() => Boolean(requestedAccepted.value && !rows.value.some(row => row.id === requestedAccepted.value)))
   watch(activity.epoch, () => {
     requestedAccepted.value = undefined

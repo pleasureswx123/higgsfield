@@ -44,7 +44,11 @@ watch(() => props.rows, rows => {
 watch(() => props.acceptedId, () => { notice.value = undefined })
 watch(() => route.params.id, () => { known.clear(); initialized = false; notice.value = undefined; opened.value = false })
 const title = (row: GenerationSummary) => row.promptExcerpt || `${row.kind === 'video' ? '视频' : '图片'}创作`
-const action = (row: GenerationSummary) => row.archiveSummary.ready ? '查看结果' : row.orchestrationState === 'submission_unknown' ? '核查详情' : ['failed', 'cancelled'].includes(row.upstreamState) || row.orchestrationState === 'blocked' ? '查看原因' : '查看任务'
+function action(row: GenerationSummary) {
+  if (row.archiveSummary.ready) return '查看结果'
+  if (row.submissionIssue || ['failed', 'cancelled'].includes(row.upstreamState) || row.orchestrationState === 'blocked') return '查看原因'
+  return row.orchestrationState === 'submission_unknown' ? '核查详情' : '查看任务'
+}
 function view(row: GenerationSummary) { emit('detail', row.id) }
 function history() { opened.value = false; void router.push({ path: route.path, query: { ...route.query, tab: 'generations' } }) }
 </script>
@@ -85,6 +89,7 @@ function history() { opened.value = false; void router.push({ path: route.path, 
           <p class="task-meta">{{ date(row.createTime) }} · #{{ row.id }}</p>
           <p class="task-result">{{ label(row) }}</p>
           <p v-if="category(row) === 'active'" class="task-meta">{{ queued(row) ? '等待可用名额，可以继续创作。' : '后台处理中，离开页面不会取消任务。' }}</p>
+          <p v-else-if="row.submissionIssue" class="task-meta">{{ row.submissionIssue.message }}</p>
           <p v-else-if="row.orchestrationState === 'submission_unknown'" class="task-meta">未取得完整结果，请管理员核查。不会自动重新生成。</p>
           <div class="task-card-bottom"><button type="button" class="task-action" @click="view(row)">{{ action(row) }} <IconArrowUpRight :size="14" /></button></div>
         </article>

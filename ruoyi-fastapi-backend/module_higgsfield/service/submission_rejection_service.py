@@ -7,6 +7,10 @@ from module_higgsfield.service.video_reference_padding import SEEDANCE_25
 
 class SubmissionRejectionService:
     REASONS = {
+        'IMAGE_CONTENT_SAFETY_REJECTED': (
+            '生成失败 · 内容安全审核未通过',
+            '供应商判定生成的图片可能不符合内容政策，已拒绝本次请求。请检查提示词和参考图，调整后再提交。',
+        ),
         'INPUT_TEXT_PROMPT_REQUIRED': ('缺少文本提示词', '供应商未收到文本提示词。请补充提示词，若已填写，请联系管理员核对模型参数。'),
         'INPUT_IMAGE_PRIVACY_REJECTED': ('输入图片未通过隐私审核', '请检查图片是否涉及真人隐私，更换符合要求的图片后再提交。'),
         'INPUT_VIDEO_PRIVACY_REJECTED': ('输入视频未通过隐私审核', '请检查视频是否涉及真人隐私，更换符合要求的视频后再提交。'),
@@ -167,6 +171,11 @@ class SubmissionRejectionService:
             ):
                 return 'INPUT_IMAGE_ASPECT_RATIO'
         if image and http_status in (400, 401, 403, 422, 429) and body.get('id') in (None, ''):
+            base = body.get('base_resp')
+            if (http_status == 400 and isinstance(base, dict) and base.get('status_code') == 400
+                    and body.get('created') == 0 and isinstance(base.get('status_msg'), str)
+                    and base['status_msg'].startswith('Your request was rejected by the content safety system.')):
+                return 'IMAGE_CONTENT_SAFETY_REJECTED'
             if isinstance(error, dict) and any(error.get(key) for key in ('code', 'message', 'type')):
                 return SubmissionRejectionService.fallback(http_status)
             if isinstance(error, str) and error.strip():
@@ -205,7 +214,7 @@ class SubmissionRejectionService:
             if code in cls.REASONS:
                 return code
             return cls.fallback(call.http_status)
-        if (call.acceptance != 'unknown' or call.operation != 'video_submit'
+        if (call.acceptance != 'unknown'
                 or getattr(call, 'response_id', None) or getattr(call, 'upstream_task_id', None)):
             return None
         metadata = getattr(call, 'response_metadata', None) or {}
@@ -216,4 +225,7 @@ class SubmissionRejectionService:
         if (not latest.get('finishedAt') or latest.get('transport') != 'response'
                 or latest.get('httpStatus') != call.http_status):
             return None
-        return cls.classify(call.http_status, latest.get('response'), native=call.request_metadata.get('nativeVideo') is True)
+        return cls.classify(
+            call.http_status, latest.get('response'), image=call.operation == 'image',
+            native=call.operation == 'video_submit' and call.request_metadata.get('nativeVideo') is True,
+        )

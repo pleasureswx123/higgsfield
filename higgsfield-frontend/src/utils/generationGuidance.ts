@@ -9,7 +9,9 @@ export interface GenerationGuidance {
 /** 仅解释已确认的状态，不从网络错误推断供应商是否受理或收费。 */
 export function generationGuidance(task: GenerationSnapshot): GenerationGuidance[] {
   const items: GenerationGuidance[] = []
-  if (task.orchestrationState === 'submission_unknown' || task.upstreamState === 'unknown') {
+  if (task.submissionIssue && (task.orchestrationState === 'submission_unknown' || task.upstreamState === 'failed')) {
+    items.push(task.submissionIssue)
+  } else if (task.orchestrationState === 'submission_unknown' || task.upstreamState === 'unknown') {
     items.push({ code: 'unknown', title: '提交结果待核查',
       message: '目前无法确认供应商是否已受理或完成，无需停留页面等待。请保留任务编号并联系管理员核查；刷新只查询当前任务。不要重复生成来试探结果，以免产生另一笔费用。' })
   } else if (task.upstreamState === 'failed') {

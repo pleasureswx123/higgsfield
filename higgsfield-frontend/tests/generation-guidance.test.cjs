@@ -22,6 +22,16 @@ const render = changes => renderToString(vue.createSSRApp(component, { detail: {
   outputsVisibility: 'visible', outputs: [], archiveSummary: { total: 1, ready: 1, failed: 0, pending: 0 }, ...changes,
 } }))
 
+test('图片审核拒绝在历史记录和新任务中均展示明确原因', async () => {
+  const submissionIssue = { code: 'IMAGE_CONTENT_SAFETY_REJECTED', title: '生成失败 · 内容安全审核未通过', message: '请检查提示词和参考图' }
+  for (const [orchestrationState, upstreamState] of [['submission_unknown', 'unknown'], ['finished', 'failed']]) {
+    const html = await render({ orchestrationState, upstreamState, submissionIssue })
+    assert.match(html, /生成失败 · 内容安全审核未通过/)
+    assert.match(html, /请检查提示词和参考图/)
+    assert.doesNotMatch(html, /待核查|无法确认|未提供可核实/)
+  }
+})
+
 test('提交未知优先说明核查，不把编排阻塞当作确认失败，不渲染内部错误', async () => {
   const html = await render({ orchestrationState: 'blocked', upstreamState: 'unknown', internalError: 'secret-token' })
   assert.match(html, /无法确认供应商是否已受理/)

@@ -63,6 +63,36 @@ class SubmissionRejectionTests(unittest.TestCase):
             self.call.request_metadata['exchanges']['b'] = {'startedAt': started}
             self.assertNotIn('submissionIssue', self.context())
 
+    def test_image_safety_rejection_new_and_historical(self):
+        self.call.operation = 'image'
+        body = {'created': 0, 'trace_id': 'private', 'base_resp': {
+            'status_code': 400, 'status_msg': 'Your request was rejected by the content safety system. '
+            'The generated image may not comply with the content policy — please modify your prompt '
+            'and try again. (request id: private)'}}
+        self.exchange['response'] = body
+        classify = SubmissionRejectionService.classify
+        code = classify(400, body, image=True)
+        self.assertEqual(code, 'IMAGE_CONTENT_SAFETY_REJECTED')
+        issue = self.context()['submissionIssue']
+        self.assertEqual(issue['title'], '生成失败 · 内容安全审核未通过')
+        self.assertNotIn('private', str(issue))
+        self.assertIsNone(classify(400, body))
+        for status in (200, 504):
+            self.assertIsNone(classify(status, body, image=True))
+        for change in ({'id': 'task'}, {'data': []}, {'created': 123}, {'task_id': 'task'},
+                       {'base_resp': {'status_code': 400, 'status_msg': 'Unknown error'}}):
+            self.assertIsNone(classify(400, body | change, image=True))
+        self.exchange['finishedAt'] = None
+        self.assertNotIn('submissionIssue', self.context())
+        self.exchange['finishedAt'] = '02'
+        self.call.response_id = 'existing'
+        self.assertNotIn('submissionIssue', self.context())
+        self.call.response_id = None
+        self.call.state, self.call.acceptance, self.call.business_code = '2', 'rejected', code
+        self.job.orchestration_state, self.job.upstream_state = '5', '4'
+        self.call.request_metadata = {}
+        self.assertEqual(self.context()['submissionIssue'], issue)
+
     def test_image_errors_require_evidence(self):
         for error in (None, '', ' ', {}, []):
             self.assertIsNone(SubmissionRejectionService.classify(400, {'error': error}, image=True))
