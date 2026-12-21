@@ -22,19 +22,20 @@ test('切换 Eva 和 Nova 丢弃迟到响应，预览开关只控制地址展示
   const modules = {
     vue,
     '@/stores/auth': { useAuthStore: () => ({ token: 'test' }) },
-    '@/api/generations': { referenceStatus: (payload, signal, includeUrls) => new Promise(resolve => calls.push({ payload, signal, includeUrls, resolve })) },
+    '@/api/generations': { referenceStatus: (payload, signal, includeUrls) => new Promise((resolve, reject) => calls.push({ payload, signal, includeUrls, resolve, reject })) },
   }
   vm.runInNewContext(ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports: result, require: name => modules[name], AbortController,
     Date: class extends Date { static now() { return now } },
-    setTimeout: fn => timers.push(fn), clearTimeout: () => {} })
+    setTimeout: fn => { timers.push(fn); return fn },
+    clearTimeout: fn => { const index = timers.indexOf(fn); if (index >= 0) timers.splice(index, 1) } })
   const refs = [{ ordinal: 0, assetVersionId: '144' }, { ordinal: 1, assetVersionId: '194' }]
   const input = vue.ref({ modelVersionId: 'eva', references: refs })
   const show = vue.ref(false), download = vue.ref(true)
-  let renewals = 0
+  let renewals = 0, preparing = false
   const scope = vue.effectScope()
-  const state = scope.run(() => result.usePreparedReferencePreview(() => input.value, () => false, () => download.value, () => show.value, () => { renewals++ }))
+  const state = scope.run(() => result.usePreparedReferencePreview(() => input.value, () => preparing, () => download.value, () => show.value, () => { renewals++ }))
   const first = timers.shift()()
   input.value = { modelVersionId: 'nova', references: refs }
   show.value = true
@@ -86,6 +87,68 @@ test('切换 Eva 和 Nova 丢弃迟到响应，预览开关只控制地址展示
     await check
     assert.ok(state.status.value)
   }
+  const material = { ...refs[0], referenceKey: 'video', elementRevisionId: '74' }
+  const label = result.identifyReference('第 1 项参考素材，查询超时', [refs[1], material],
+    new Map([['video', 'cha_GRAY_v1 (PERFORMANCE REFERENCE)']]), {})
+  assert.equal(label, '第 1 项参考素材（@cha_GRAY_v1 (PERFORMANCE REFERENCE)），查询超时')
+  const beforeManual = renewals
+  state.refresh()
+  preparing = true
+  state.refresh()
+  const pendingManual = timers.shift()()
+  calls.at(-1).resolve(response(ready))
+  await pendingManual
+  assert.equal(renewals, beforeManual + 1)
+  assert.equal(state.confirmed.value, false)
+  assert.equal(state.label.value, '正在核验素材…')
+  preparing = false
+  const doneManual = timers.shift()()
+  calls.at(-1).resolve(response(ready))
+  await doneManual
+  assert.equal(state.confirmed.value, true)
+  const previousRenewals = renewals
+  state.recheckStatus()
+  const denied = timers.shift()()
+  calls.at(-1).reject({ code: 403 })
+  await denied
+  assert.equal(timers.length, 0)
+  state.recheckStatus()
+  const unavailable = timers.shift()()
+  calls.at(-1).reject({ code: 503 })
+  await unavailable
+  const expired = timers.shift()()
+  calls.at(-1).resolve(response([{ ...refs[0], state: 'expired' }, ready[1]]))
+  await expired
+  assert.equal(state.retryable.value, true)
+  assert.equal(timers.length, 0)
+  assert.equal(renewals, previousRenewals)
+  preparing = true
+  state.refresh()
+  state.refresh()
+  assert.equal(state.label.value, '正在核验素材…')
+  assert.equal(timers.length, 1)
+  assert.equal(renewals, previousRenewals)
+  preparing = false
+  state.recheckStatus()
+  for (let i = 0; i < 3; i++) {
+    const checking = timers.shift()()
+    calls.at(-1).resolve(response([ready[0], { ...refs[1], state: 'unknown', reason: '供应商素材状态查询超时' }]))
+    await checking
+    assert.equal(state.retryable.value, i === 2)
+    assert.equal(state.confirmed.value, false)
+  }
+  assert.match(state.status.value, /第 2 项参考素材.*查询超时/)
+  assert.equal(timers.length, 0)
+  state.recheckStatus()
+  const incomplete = timers.shift()()
+  calls.at(-1).resolve(response([]))
+  await incomplete
+  const recovered = timers.shift()()
+  calls.at(-1).resolve(response(ready))
+  await recovered
+  assert.equal(state.status.value, '')
+  assert.equal(state.confirmed.value, true)
+  assert.equal(renewals, previousRenewals)
   download.value = true
   const loaded = timers.shift()()
   calls.at(-1).resolve(response([{ ...ready[0], validUntil: new Date(now + 30 * 86400000).toISOString() }, ready[1]]))

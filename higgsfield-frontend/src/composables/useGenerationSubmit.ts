@@ -22,6 +22,7 @@ export function useGenerationSubmit(
     submitting = ref(false),
     uncertain = ref(false)
   const generating = ref(false)
+  const referenceError = ref('')
   const error = ref(''),
     acceptedId = ref<string>()
   const quote = ref<GenerationValidation>()
@@ -62,7 +63,7 @@ export function useGenerationSubmit(
     restoreAttempt()
     if (!alive || !active || !auth.token || locked.value) return
     invalidate()
-    error.value = ''
+    error.value = referenceError.value = ''
     const payload = input()
     if (!payload) {
       error.value = '请先选择可用模型'
@@ -134,8 +135,12 @@ export function useGenerationSubmit(
         invalidate()
         // 仅刷新素材状态，绝不重放本次生成。
         const reason = (cause as { errorCode?: string }).errorCode
-        if (reason && ['REFERENCE_NOT_READY', 'REFERENCE_CHECK_FAILED', 'REFERENCE_ROUTE_CHANGED'].includes(reason))
-          onReferenceRejected?.()
+        if (onReferenceRejected && reason &&
+          ['REFERENCE_NOT_READY', 'REFERENCE_CHECK_FAILED', 'REFERENCE_ROUTE_CHANGED'].includes(reason)) {
+          referenceError.value = cause instanceof Error ? cause.message : '请重新检查参考素材'
+          onReferenceRejected()
+          return
+        }
       }
       error.value = cause instanceof Error ? cause.message : '提交失败，请重试'
     } finally {
@@ -163,6 +168,7 @@ export function useGenerationSubmit(
       submitting.value = false
       uncertain.value = false
       acceptedId.value = undefined
+      referenceError.value = ''
       error.value = ''
       restoreAttempt()
     },
@@ -189,5 +195,5 @@ export function useGenerationSubmit(
     invalidate()
     window.removeEventListener('beforeunload', beforeUnload)
   })
-  return { sameAsAccepted, generate, generating, checking, submitting, uncertain, locked, quote, visibleEstimate, error, acceptedId, check, submit, invalidate }
+  return { referenceError, sameAsAccepted, generate, generating, checking, submitting, uncertain, locked, quote, visibleEstimate, error, acceptedId, check, submit, invalidate }
 }

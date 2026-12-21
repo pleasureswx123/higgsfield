@@ -31,6 +31,7 @@ export interface ProjectQuery {
   q?: string
   status?: ProjectStatus
   sort?: 'created_desc' | 'created_asc' | 'name_asc'
+  archivedLast?: boolean
   hidden?: boolean
   pinned?: boolean
   collectionId?: string

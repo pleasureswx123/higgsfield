@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict')
 const {readFileSync}=require('node:fs'),{join}=require('node:path'),{runInNewContext}=require('node:vm')
 const ts=require('typescript'),vue=require('vue')
-function setup(){
+function setup(options){
  const exports={},calls=[],hooks={},auth=vue.reactive({token:'one',user:{user:{userId:1},permissions:['generation:create']}})
  const project=vue.ref('3'),disabled=vue.ref(false)
  runInNewContext(ts.transpileModule(readFileSync(join(__dirname,'../src/composables/useReferencePicker.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,Error,AbortController,require(id){
@@ -10,7 +10,7 @@ function setup(){
   if(id.includes('stores/auth'))return {useAuthStore:()=>auth}
   return {searchReferences:(...args)=>new Promise((resolve,reject)=>calls.push({args,resolve,reject}))}
  }})
- const scope=vue.effectScope(),state=scope.run(()=>exports.useReferencePicker(()=>project.value,()=>disabled.value))
+ const scope=vue.effectScope(),state=scope.run(()=>exports.useReferencePicker(()=>project.value,()=>disabled.value,undefined,options))
  return {state,calls,hooks,auth,project,disabled,close(){hooks.close();scope.stop()}}
 }
 const row=(id='1',projectId='3')=>({id,projectId,kind:'element',elementRevisionId:'20',assetVersionIds:['11']})
@@ -116,4 +116,17 @@ test('@ 元素搜索切换关键词会取消追加，旧页不混入新结果', 
   assert.deepEqual(Array.from(h.state.rows.value, item => item.id), ['25'])
   assert.equal(h.state.hasMore.value, false)
   h.close()
+})
+test('提示词候选首屏和翻页均排除空元素，普通选择器保留原行为',async()=>{
+ const h=setup({includeEmptyElements:false})
+ h.state.show('element')
+ assert.equal(h.calls[0].args[0].includeEmptyElements,false)
+ h.calls[0].resolve({rows:[row()],total:13});await tick()
+ const pending=h.state.loadMore()
+ assert.equal(h.calls[1].args[0].includeEmptyElements,false)
+ await resolve(h,1,[row('2')]);await pending;h.close()
+ const normal=setup()
+ normal.state.show('element')
+ assert.equal(normal.calls[0].args[0].includeEmptyElements,true)
+ await resolve(normal);normal.close()
 })

@@ -12,7 +12,7 @@ export function useProjectPermissions() {
   )
   return { canCreate }
 }
-export function useProjects(recent = false) {
+export function useProjects(infinite = false) {
   const auth = useAuthStore()
   const updates = useProjectUpdatesStore()
   watch(() => updates.revision, () => { void load() })
@@ -30,19 +30,25 @@ export function useProjects(recent = false) {
     sequence = 0,
     active = false
   let loadedQuery = ''
-  async function load() {
+  const hasMore = ref(false)
+  const appendError = ref('')
+  function load() { return requestPage(false) }
+  function loadMore() {
+    if (infinite && hasMore.value && !loading.value) return requestPage(true)
+  }
+  async function requestPage(append: boolean) {
     if (!active || !auth.token) return
     controller?.abort()
     controller = new AbortController()
     const ticket = ++sequence
-    if (!recent) {
+    if (!append) {
       search.value = typeof route.query.q === 'string' ? route.query.q : ''
       status.value = ['active', 'paused', 'archived', 'pending_delete'].includes(
         String(route.query.status),
       )
         ? (route.query.status as ProjectStatus)
         : ''
-      page.value = Math.max(1, Math.floor(Number(route.query.page) || 1))
+      page.value = infinite ? 1 : Math.max(1, Math.floor(Number(route.query.page) || 1))
       hidden.value = route.query.hidden === 'true'
       pinned.value = route.query.pinned === 'true'
       // 集合分组暂不开放，旧链接中的集合条件不再限制可见列表。
@@ -50,13 +56,23 @@ export function useProjects(recent = false) {
     }
     loading.value = true
     error.value = ''
-    const query = JSON.stringify([page.value, search.value, status.value, hidden.value, pinned.value, collectionId.value])
+    appendError.value = ''
+    const nextPage = append ? page.value + 1 : page.value
+    // 翻页使用已提交的关键词，避免输入中的文字混入旧列表。
+    const keyword = typeof route.query.q === 'string' ? route.query.q : ''
+    const query = JSON.stringify([infinite ? 1 : nextPage, keyword, status.value, hidden.value, pinned.value])
+    if (query !== loadedQuery) {
+      rows.value = []
+      total.value = 0
+      hasMore.value = false
+    }
     try {
       const result = await getProjects(
         {
-          pageNum: recent ? 1 : page.value,
-          pageSize: recent ? 4 : 20,
-          q: search.value || undefined,
+          pageNum: nextPage,
+          pageSize: 20,
+          q: keyword || undefined,
+          archivedLast: true,
           status: status.value || undefined,
           // 后端优先采用个人拖动顺序，同序时与侧栏统一按名称排列。
           sort: 'name_asc',
@@ -68,17 +84,29 @@ export function useProjects(recent = false) {
       )
       if (ticket === sequence) {
         const lastPage = Math.max(1, Math.ceil(result.total / 20))
-        if (!recent && page.value > lastPage) {
+        if (!infinite && page.value > lastPage) {
           rows.value = []; total.value = result.total
           applyFilters(lastPage)
           return
         }
-        rows.value = result.rows
+        if (append) {
+          const existing = new Set(rows.value.map(project => project.id))
+          rows.value.push(...result.rows.filter(project => !existing.has(project.id)))
+        } else {
+          rows.value = result.rows
+        }
+        page.value = nextPage
+        hasMore.value = result.rows.length > 0 && nextPage < lastPage
         loadedQuery = query
         total.value = result.total
       }
     } catch (cause) {
       if (ticket === sequence && !controller.signal.aborted) {
+        if (append && canRetainList(cause)) {
+          appendError.value = cause instanceof Error ? cause.message : '加载更多项目失败'
+          return
+        }
+        hasMore.value = false
         if (query !== loadedQuery || !canRetainList(cause)) { rows.value = []; total.value = 0 }
         error.value = cause instanceof Error ? cause.message : '项目加载失败'
       }
@@ -90,17 +118,17 @@ export function useProjects(recent = false) {
     const query = {
       q: search.value.trim() || undefined,
       status: status.value || undefined,
-      page: String(nextPage),
+      page: infinite ? undefined : String(nextPage),
       hidden: hidden.value ? 'true' : undefined,
       pinned: pinned.value ? 'true' : undefined,
       collectionId: collectionId.value || undefined,
     }
-    void router.replace({ path: '/projects', query })
+    void router.replace({ path: infinite ? '/home' : '/projects', query })
   }
   watch(
     () => route.query,
     () => {
-      if (active && !recent) void load()
+      if (active && route.path === (infinite ? '/home' : '/projects')) void load()
     },
   )
   onActivated(() => {
@@ -115,6 +143,7 @@ export function useProjects(recent = false) {
   watch(() => [auth.token, auth.user?.permissions.join('|')], () => {
     sequence++
     controller?.abort()
+    hasMore.value = false; appendError.value = ''
     rows.value = []; total.value = 0; error.value = ''; loading.value = false
     if (active && auth.token) void load()
   }, { flush: 'sync' })
@@ -132,6 +161,9 @@ export function useProjects(recent = false) {
     collectionId,
     load,
     applyFilters,
+    hasMore,
+    appendError,
+    loadMore,
     ...useProjectPermissions(),
   }
 }

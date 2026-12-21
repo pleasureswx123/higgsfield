@@ -67,10 +67,13 @@ class ProjectDao:
             'created_asc': (HfProject.create_time.asc(), HfProject.project_id.asc()),
             'name_asc': (HfProject.project_name.asc(), HfProject.project_id.asc()),
         }
+        # 工作台在各置顶分组内将归档项目后置，侧栏仍按个人顺序展示。
+        priority = [func.coalesce(preference.is_pinned, 'N').desc()]
+        if query.archived_last:
+            priority.append((HfProject.status == STATUS_CODES['archived']).asc())
         rows = (
             await db.execute(
-                statement.order_by(func.coalesce(preference.is_pinned, 'N').desc(),
-                                   func.coalesce(preference.order_num, 0), *ordering[query.sort])
+                statement.order_by(*priority, func.coalesce(preference.order_num, 0), *ordering[query.sort])
                 .offset((query.page_num - 1) * query.page_size)
                 .limit(query.page_size)
             )

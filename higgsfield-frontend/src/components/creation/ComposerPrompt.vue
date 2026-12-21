@@ -163,7 +163,7 @@ defineExpose({ referenceLimit: computed(() => referenceLimitNotice(error.value))
               allow-original
             />
             <span class="mention-option-copy"
-              ><strong>{{ row.candidate.displayName }}</strong
+              ><strong>{{ row.candidate.kind === 'element' && row.candidate.alias || row.candidate.displayName }}</strong
               ><small v-if="row.disabled">{{ row.issue }}</small></span
             >
             <IconCheck v-if="row.selected" :size="16" class="mention-check" aria-label="已在提示词中引用" />

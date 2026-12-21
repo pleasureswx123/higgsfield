@@ -14,13 +14,13 @@ import { generationRequestPreview, guidedFrames } from '@/utils/generationReques
 import GenerationFeedbackCard from './GenerationFeedbackCard.vue'
 import StudioPagination from '@/components/ui/StudioPagination.vue'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { IconX, IconHistory, IconCode, IconChevronDown, IconSparkles } from '@tabler/icons-vue'
+import { IconX, IconHistory, IconCode, IconArrowsDiagonal, IconArrowsDiagonalMinimize, IconChevronDown, IconSparkles } from '@tabler/icons-vue'
 import { ElForm, ElFormItem } from 'element-plus'
 
 import { supportsAssetReference, supportsImageEdit, supportsVideoAsset, type UsePreviewAsset } from '@/composables/useVideoAssetMenu'
 import { useMaterialReferenceCheck } from '@/composables/useMaterialReferenceCheck'
 import { useReferencePreparation } from '@/composables/useReferencePreparation'
-import { usePreparedReferencePreview } from '@/composables/usePreparedReferencePreview'
+import { identifyReference, usePreparedReferencePreview } from '@/composables/usePreparedReferencePreview'
 import { selectCandidate, seedanceDurationIssue } from '@/utils/draftReferences'
 import EstimateDetails from '../creation/EstimateDetails.vue'
 import CreationComposer from '@/components/creation/CreationComposer.vue'
@@ -81,6 +81,8 @@ function showReferenceElement(id: string, version: string) {
   detailElement.value = { id, projectId: props.projectId, version }
 }
 const dockControls = ref<HTMLElement>()
+const largeDock = ref(false)
+const resizeLabel = computed(() => largeDock.value ? '恢复默认大小' : '放大创作栏')
 const { dockFrame, compact, reservedHeight, expand, collapse } = useCreationDock(
   () => !!props.dock, () => props.currentFolder, () => !!activePanel.value || !!detailElement.value || !!editElement.value,
 )
@@ -89,7 +91,7 @@ async function toggleDock() {
   if (compact.value) expand()
   else collapse()
   await nextTick()
-  dockControls.value?.querySelector('button')?.focus({ preventScroll: true })
+  dockControls.value?.querySelector<HTMLButtonElement>('.dock-collapse, .dock-summary')?.focus({ preventScroll: true })
 }
 const promptField = ref<InstanceType<typeof ElFormItem>>()
 const promptEditor = ref<InstanceType<typeof ComposerPrompt>>()
@@ -283,7 +285,7 @@ watch(() => route.query.tab === 'creation' || (route.query.tab === 'folders' && 
 })
 const referenceCheck = useVideoReferenceCheck(() => kind.value === 'video' ? referenceInput.value : undefined)
 const preparation = useReferencePreparation(() => referenceInput.value)
-const { rows: previewRows, status: materialStatus, refresh: recheckMaterials, label: materialLabel, retryable: retryMaterial } =
+const { rows: previewRows, status: rawMaterialStatus, confirmed: materialsConfirmed, recheckStatus, refresh: recheckMaterials, label: materialLabel, retryable: retryMaterial } =
   usePreparedReferencePreview(
     () => referenceInput.value,
     () => preparation.preparing.value,
@@ -469,14 +471,20 @@ const generation = useGenerationSubmit(() =>
       }
     : undefined,
   () => props.projectId,
-  recheckMaterials,
+  recheckStatus,
 )
 // 校验报价期间若地址失效或切换通道，取消本轮预检，不能在恢复后自动提交。
-watch(materialStatus, status => {
+watch(rawMaterialStatus, status => {
   if (status && !generation.submitting.value) generation.invalidate()
 }, { flush: 'sync' })
 const elementIds = ref(new Map<string, string>())
 const elementLabels = ref(new Map<string, string>())
+const materialStatus = computed(() => identifyReference(rawMaterialStatus.value, references.value, elementLabels.value, mediaCheck.names.value))
+const materialNotice = computed(() => retryMaterial.value ? materialStatus.value :
+  identifyReference(generation.referenceError.value, references.value, elementLabels.value, mediaCheck.names.value))
+watch([materialsConfirmed, () => JSON.stringify(referenceInput.value)], ([confirmed, signature], [, previous]) => {
+  if (confirmed || signature !== previous) generation.referenceError.value = ''
+}, { flush: 'sync' })
 const elementIssue = ref('')
 const elementSync = useReferenceUpdates(
   () => props.projectId, references,
@@ -651,7 +659,7 @@ watch(notice, value => {
 </script>
 
 <template>
-  <section class="creation-panel" :class="{ 'creation-dock': dock, 'is-folded': compact, 'creation-landing': landing, 'creation-folder-landing': emptyFolder }">
+  <section class="creation-panel" :class="{ 'creation-dock': dock, 'is-enlarged': dock && largeDock && !compact, 'is-folded': compact, 'creation-landing': landing, 'creation-folder-landing': emptyFolder }">
     <header v-if="landing" class="creation-welcome">
       <span class="creation-eyebrow">创作空间</span>
       <h1>{{ emptyFolder ? '在这里开始新的创作' : '让灵感成为画面' }}</h1>
@@ -703,6 +711,11 @@ watch(notice, value => {
       @refresh="progress.reload()" @detail="taskId = $event" />
     <div ref="composerArea" class="creation-composer-area">
     <div v-if="dock" ref="dockControls" class="dock-controls">
+      <Button v-if="!compact" type="button" variant="ghost" class="dock-resize"
+        :aria-label="resizeLabel" :data-studio-hint="resizeLabel" @click="largeDock = !largeDock">
+        <IconArrowsDiagonalMinimize v-if="largeDock" :size="17" />
+        <IconArrowsDiagonal v-else :size="17" />
+      </Button>
       <Button v-if="!compact" type="button" variant="ghost" class="dock-collapse" aria-label="收起创作栏"
         data-studio-hint="收起创作栏" aria-expanded="true" @click="toggleDock"><IconChevronDown :size="17" /></Button>
       <Button v-else type="button" variant="ghost" class="dock-summary" aria-label="展开创作栏"
@@ -775,7 +788,8 @@ watch(notice, value => {
           <button type="button" :disabled="elementSync.loading.value" @click="retryElement">{{ elementSync.loading.value ? '检查中…' : '重新检查' }}</button>
         </p>
         <p v-if="promptIssue || promptField?.validateState === 'error'" class="compact-notice project-error" role="alert">{{ promptIssue || promptField?.validateMessage }}</p>
-        <section v-if="otherQuoteIssues.length || submitError || generation.uncertain.value || generation.acceptedId.value && (generation.error.value || quoteIssues.length)" class="generation-submit">
+        <p v-if="materialNotice" class="compact-notice project-error reference-notice" role="alert">{{ materialNotice }}</p>
+        <section v-if="otherQuoteIssues.length || submitError || generation.uncertain.value" class="generation-submit">
           <p v-if="submitError" class="project-error" role="alert">
             {{ submitError }}
           </p>
@@ -790,15 +804,6 @@ watch(notice, value => {
               generation.submitting.value ? '正在确认…' : '确认原请求结果'
             }}</Button>
           </template>
-          <p v-if="generation.acceptedId.value" role="status">
-            任务已受理：{{ generation.acceptedId.value }}，后续结果请查看任务详情。
-          </p>
-          <Button
-            v-if="generation.acceptedId.value"
-            variant="ghost"
-            @click="taskId = generation.acceptedId.value"
-            >查看任务详情</Button
-          >
         </section>
         <p v-for="message in materialLimits" :key="message" class="compact-notice project-error reference-notice" role="alert">{{ message }}</p>
         <p v-if="!elementNotice && referenceNotice && !materialLimits.includes(referenceNotice) && !referenceLimitNotice(referenceNotice)" class="compact-notice project-error" role="alert">
@@ -923,6 +928,11 @@ watch(notice, value => {
 .compact-notice.project-error { padding:0; text-align:start; color:var(--destructive); }
 /* 不使用 transform 居中，避免后代固定弹层被限制在创作栏内。 */
 .creation-dock { position:sticky; z-index:20; bottom:50px; width:min(100%, 1000px); margin:16px auto 0 !important; overflow:visible; }
+.creation-dock.is-enlarged { width:100%; max-width:1500px; }
+.creation-dock.is-enlarged :deep(.tiptap) {
+  height:clamp(110px, min(54dvh, 100dvh - 310px), 760px);
+  max-height:none;
+}
 .creation-composer-area { position:relative; }
 .request-preview { display:flex; flex-direction:column; }
 .request-preview header { flex:none; display:flex; align-items:center; justify-content:space-between; }
@@ -934,7 +944,7 @@ watch(notice, value => {
   margin-bottom:calc(var(--composer-top) - var(--panel-room) - 12px);
   overflow:auto; overscroll-behavior:contain; padding:12px; font-size:12px; border:1px solid var(--border); border-radius:16px; background:var(--background); box-shadow:0 -12px 40px #0002; }
 .creation-dock :deep(.creation-composer-bar) { padding:5px; }
-.creation-dock :deep(.composer-main-panel > .composer-tool-strip) { padding-right:36px; }
+.creation-dock :deep(.composer-main-panel > .composer-tool-strip) { padding-right:72px; }
 /* 编辑区保持原宽度，外框从底部中心收放，避免长提示词在动画中反复换行。 */
 .creation-dock .dock-frame {
   --dock-motion: 310ms cubic-bezier(.22,.72,.22,1);
@@ -974,13 +984,14 @@ watch(notice, value => {
   transition:opacity 105ms ease, visibility 0s 105ms;
 }
 .dock-controls .ui-button { position:absolute; z-index:3; pointer-events:auto; color:var(--foreground); }
-.dock-controls .dock-collapse {
+.dock-controls :is(.dock-collapse, .dock-resize) {
   top:9px; right:13px; width:28px; height:28px; min-height:0; padding:0;
   background:var(--surface-raised); border:1px solid var(--border); border-radius:9px;
   animation:dock-appear 145ms ease 135ms backwards;
 }
-.creation-composer-area:not(:has(.composer-selected-images)) .dock-collapse { top:-12px; right:24px; }
-.creation-dock:not(:has(.composer-selected-images)) .creation-save-location { padding-right:64px; }
+.dock-controls .dock-resize { transform:translateX(-34px); }
+.creation-composer-area:not(:has(.composer-selected-images)) :is(.dock-collapse, .dock-resize) { top:-12px; right:24px; }
+.creation-dock:not(:has(.composer-selected-images)) .creation-save-location { padding-right:98px; }
 .dock-controls .dock-summary {
   inset:3px; height:auto; min-height:0; min-width:0; padding:4px 5px 4px 12px; gap:10px;
   background:var(--surface-raised); border-radius:12px; text-align:left;

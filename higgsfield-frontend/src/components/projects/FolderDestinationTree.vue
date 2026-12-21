@@ -14,7 +14,7 @@ const sorts = [
   ['nameAsc', '名称升序'], ['nameDesc', '名称降序'], ['updatedDesc', '最近更新'],
   ['createdDesc', '最新创建'], ['createdAsc', '最早创建'],
 ] as const
-const props = withDefaults(defineProps<{ projectId: string; kind?: FolderKind; path: Folder[]; disabled?: boolean; excludeId?: string; operation?: 'move' | 'copy' }>(), { kind: 'media', operation: 'move' })
+const props = withDefaults(defineProps<{ projectId: string; kind?: FolderKind; path: Folder[]; checkingPermissions?: boolean; disabled?: boolean; excludeId?: string; operation?: 'move' | 'copy' }>(), { kind: 'media', operation: 'move' })
 const emit = defineEmits<{ select: [path: Folder[]]; busy: [value: boolean] }>()
 const { query, sort, searching, busy, error, results, treeKey, load, search, choose, reload, reveal, expanded } = useDestinationTree(props.projectId, props.kind, () => props.excludeId, () => !!props.disabled, path => emit('select', path))
 watch(busy, value => emit('busy', value))
@@ -81,7 +81,12 @@ const treeProps = { label: 'name', children: 'children', isLeaf: 'leaf', disable
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-    <p class="destination-help" role="status">{{ busy ? '正在读取目录…' : searching ? '结果保留完整层级，清空搜索恢复目录树。' : '箭头展开目录，点击名称选择目标。' }}</p>
+    <p class="destination-help" role="status">
+      <template v-if="checkingPermissions">正在检查文件夹权限…</template>
+      <template v-else-if="busy">正在读取目录…</template>
+      <template v-else-if="searching">结果保留完整层级，清空搜索恢复目录树。</template>
+      <template v-else>箭头展开目录，点击名称选择目标。</template>
+    </p>
     <div v-if="error" role="alert" class="project-error">{{ error }} <Button variant="ghost" :disabled="disabled || busy" @click="reload">重新加载</Button></div>
     <div ref="scrollArea" class="destination-tree" :class="{ locked: disabled || busy }" :inert="disabled || busy">
       <ElTree ref="tree" v-show="!searching" :key="treeKey" :props="treeProps" node-key="id" lazy :load="loadBranch" :default-expanded-keys="expanded" :current-node-key="selected" highlight-current :expand-on-click-node="false" @node-click="selectNode">

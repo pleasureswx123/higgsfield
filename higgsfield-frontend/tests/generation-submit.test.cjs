@@ -441,6 +441,8 @@ test('提交时素材失效只触发素材复核，不重放生成请求', async
     h.calls[1].reject(Object.assign(new Error('请重新检查素材'), { code: 601, errorCode }))
     await submit
     assert.equal(refreshed, 1)
+    assert.equal(h.state.referenceError.value, '请重新检查素材')
+    assert.equal(h.state.error.value, '')
     assert.equal(h.state.uncertain.value, false)
     assert.equal(h.state.quote.value, undefined)
     assert.deepEqual(h.calls.map(call => call.type), ['validate', 'submit'])

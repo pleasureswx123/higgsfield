@@ -70,6 +70,7 @@ class ProjectQuery(BaseModel):
     q: str = Field(default='', max_length=200)
     status: Literal['active', 'paused', 'archived', 'pending_delete'] | None = None
     sort: Literal['created_desc', 'created_asc', 'name_asc'] = 'created_desc'
+    archived_last: bool = False
     hidden: bool = False
     pinned: bool | None = None
     collection_id: BigId | None = None

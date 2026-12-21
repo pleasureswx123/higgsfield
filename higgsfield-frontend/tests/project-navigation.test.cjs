@@ -12,9 +12,10 @@ class ApiError extends Error {
     this.errorCode = errorCode
   }
 }
-function setup(getProjects, getProject) {
+function setup(getProjects, getProject, home = false) {
   const exports = {}, hooks = {}, auth = vue.reactive({ token: 'one', user: { permissions: ['project:read'] } })
   const route = vue.reactive({ query: { hidden: 'true', pinned: 'true', collectionId: '9007199254740993', page: '2' } })
+  if (home) Object.assign(route, { path: '/home', query: {} })
   let replaced
   if (getProject) Object.assign(route, { name: 'project-detail', params: { id: '7' }, query: { tab: 'generations' } })
   runInNewContext(ts.transpileModule(readFileSync(join(__dirname, '../src/composables/useProjects.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
@@ -28,7 +29,7 @@ function setup(getProjects, getProject) {
       return { getProjects, getProject }
     },
   })
-  const scope = vue.effectScope(), state = scope.run(() => getProject ? exports.useProjectDetail() : exports.useProjects())
+  const scope = vue.effectScope(), state = scope.run(() => getProject ? exports.useProjectDetail() : exports.useProjects(home))
   return { state, hooks, auth, route, replaced: () => replaced, close: () => { hooks.unmount(); scope.stop() } }
 }
 test('无权访问或已删除的项目链接替换为首页，清除已缓存项目', async () => {
@@ -104,5 +105,49 @@ test('隐藏最后一项导致页码越界时保留筛选并回到最后有效�
   assert.equal(c.replaced().query.collectionId, undefined)
   assert.equal(c.state.total.value, 20)
   assert.equal(c.state.rows.value.length, 0)
+  c.close()
+})
+
+test('首页按 20 条追加，失败保留原列表并在重试时去重', async () => {
+  const queries = []
+  const c = setup(async query => {
+    queries.push(query)
+    if (queries.length === 2) throw new ApiError(503)
+    return { rows: query.pageNum === 1 ? [{ id: '1' }] : [{ id: '1' }, { id: '2' }], total: 22 }
+  }, null, true)
+  c.hooks.activate(); await tick()
+  assert.equal(queries[0].pageSize, 20)
+  assert.equal(queries[0].archivedLast, true)
+  c.state.search.value = '未提交'
+  await c.state.loadMore()
+  assert.equal(c.state.rows.value.length, 1)
+  assert.ok(c.state.appendError.value)
+  await Promise.all([c.state.loadMore(), c.state.loadMore()])
+  assert.deepEqual(queries.map(q => q.pageNum), [1, 2, 2])
+  assert.equal(queries[2].q, undefined)
+  assert.equal(c.state.rows.value.length, 2)
+  assert.equal(c.state.hasMore.value, false)
+  c.close()
+})
+
+test('首页筛选保持在首页并丢弃迟到的下一页', async () => {
+  let finish
+  const c = setup(async query => {
+    if (query.pageNum === 2) return new Promise(resolve => { finish = resolve })
+    return { rows: [{ id: query.q || '1' }], total: query.q ? 1 : 30 }
+  }, null, true)
+  c.hooks.activate(); await tick()
+  const pending = c.state.loadMore()
+  c.state.search.value = ' 新项目 '
+  c.state.pinned.value = true
+  c.state.applyFilters()
+  assert.equal(c.replaced().path, '/home')
+  assert.equal(c.replaced().query.pinned, 'true')
+  c.route.query = c.replaced().query
+  await tick()
+  finish({ rows: [{ id: '旧项目' }], total: 30 }); await pending
+  assert.equal(c.state.rows.value.length, 1)
+  assert.equal(c.state.rows.value[0].id, '新项目')
+  assert.equal(c.state.page.value, 1)
   c.close()
 })

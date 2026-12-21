@@ -5,11 +5,31 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
+from module_higgsfield.dao.project_dao import ProjectDao
+from module_higgsfield.entity.vo.project_vo import ProjectQuery
 from module_higgsfield.entity.vo.project_preference_vo import ProjectOrderUpdate
 from module_higgsfield.service.project_preference_service import PreferenceService
 
 
 class ProjectOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workspace_order_before_pagination(self):
+        for options in ({}, {'archivedLast': True}):
+            query = ProjectQuery(pageNum=2, pageSize=20, sort='name_asc', **options)
+            db = SimpleNamespace(scalar=AsyncMock(return_value=35),
+                                 execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])))
+            await ProjectDao.list_projects(db, 9, query)
+            statement = db.execute.call_args.args[0]
+            sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={'literal_binds': True}))
+            order = sql.split('ORDER BY ')[-1]
+            keys = ['is_pinned', 'order_num', 'project_name', 'project_id', 'LIMIT 20', 'OFFSET 20']
+            if options:
+                keys.insert(1, "status = '2'")
+            else:
+                self.assertNotIn('status', order)
+            positions = [order.index(key) for key in keys]
+            self.assertEqual(positions, sorted(positions))
+
     def test_duplicate_project_rejected(self):
         with self.assertRaises(ValidationError):
             ProjectOrderUpdate(items=[{'projectId': '1', 'revision': '0'}] * 2)

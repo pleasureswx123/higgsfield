@@ -43,6 +43,8 @@ export function usePromptEditor(
   const picker = useReferencePicker(
     () => state().projectId,
     () => !!state().disabled,
+    undefined,
+    { includeEmptyElements: false },
   )
   const localCandidates = computed<ReferenceCandidate[]>(() => {
     const labels = referenceNumberLabels(state().references)

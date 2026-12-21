@@ -3,7 +3,7 @@ import { searchReferences, type ReferenceCandidate } from '@/api/references'
 import { useAuthStore } from '@/stores/auth'
 import { listElements, readElement } from '@/api/elements'
 
-export function useReferencePicker(projectId: () => string, disabled: () => boolean, folderId: () => string | null = () => null) {
+export function useReferencePicker(projectId: () => string, disabled: () => boolean, folderId: () => string | null = () => null, { includeEmptyElements = true } = {}) {
   const auth = useAuthStore(), contextRevision = ref(0)
   const open = ref(false),
     q = ref(''),
@@ -64,7 +64,7 @@ export function useReferencePicker(projectId: () => string, disabled: () => bool
         return
       }
       const result = await searchReferences(
-        { projectId: projectId(), q: q.value, kind: kind.value || undefined, pageNum: requestedPage, pageSize: 12, mediaType: mediaType.value || undefined, category: kind.value === 'element' ? category.value || undefined : undefined, source: kind.value === 'element' ? undefined : source.value || undefined, recent: recent.value, sort: sort.value, includeEmptyElements: kind.value === 'element', elementScope: elementScope.value === 'folder' ? 'folder' : 'project', folderId: elementScope.value === 'folder' ? folderId() || undefined : undefined },
+        { projectId: projectId(), q: q.value, kind: kind.value || undefined, pageNum: requestedPage, pageSize: 12, mediaType: mediaType.value || undefined, category: kind.value === 'element' ? category.value || undefined : undefined, source: kind.value === 'element' ? undefined : source.value || undefined, recent: recent.value, sort: sort.value, includeEmptyElements: includeEmptyElements && kind.value === 'element', elementScope: elementScope.value === 'folder' ? 'folder' : 'project', folderId: elementScope.value === 'folder' ? folderId() || undefined : undefined },
         controller.signal,
       )
       if (!alive || ticket !== sequence) return

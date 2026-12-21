@@ -219,6 +219,19 @@ class ProjectDatabaseTests(unittest.IsolatedAsyncioTestCase):
             second = await ProjectService.list_projects(db, self.owner, ProjectQuery(pageSize=1, pageNum=2))
             self.assertNotEqual(first.rows[0].id, second.rows[0].id)
 
+    async def test_archived_last_across_pages(self):
+        archived, _ = await self.create(name='A 归档项目')
+        active, _ = await self.create(name='B 进行中项目')
+        async with self.sessions() as db:
+            await db.execute(text("UPDATE hf_project SET status='2', archived_time=now() WHERE project_id=:id"),
+                             {'id': int(archived['data']['id'])})
+            for page, expected in [(1, active), (2, archived)]:
+                result = await ProjectService.list_projects(db, self.owner, ProjectQuery(
+                    sort='name_asc', archivedLast=True, pageSize=1, pageNum=page))
+                self.assertEqual(result.rows[0].id, expected['data']['id'])
+            sidebar = await ProjectService.list_projects(db, self.owner, ProjectQuery(sort='name_asc'))
+            self.assertEqual(sidebar.rows[0].id, archived['data']['id'])
+
     async def test_concurrent_request_lock(self):
         key = str(uuid4())
         async with self.sessions() as db:

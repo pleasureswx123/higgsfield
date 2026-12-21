@@ -72,6 +72,19 @@ class ProviderUploadDao:
         return pending
 
     @staticmethod
+    async def latest_unknown(db, asset_version_id, account_id, credential_version_id, *, rendition=None):
+        # 只看同一副本最近一次上传，旧的未知记录不能遮蔽后续明确结果。
+        state = await db.scalar(select(HfProviderUpload.state).join(
+            HfProviderCall, HfProviderCall.call_id == HfProviderUpload.provider_call_id,
+        ).where(
+            HfProviderUpload.asset_version_id == asset_version_id,
+            HfProviderUpload.account_id == account_id,
+            HfProviderUpload.credential_version_id == credential_version_id,
+            HfProviderCall.request_metadata['rendition'].astext == rendition,
+        ).order_by(HfProviderUpload.provider_upload_id.desc()).limit(1))
+        return state == '3'
+
+    @staticmethod
     async def lock_scope(db: AsyncSession, asset_version_id: int, account_id: int, credential_version_id: int) -> None:
         identity = f'hf:provider-upload:{asset_version_id}:{account_id}:{credential_version_id}'.encode('ascii')
         lock_id = int.from_bytes(hashlib.sha256(identity).digest()[:8], 'big', signed=True)

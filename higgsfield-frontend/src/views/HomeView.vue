@@ -16,7 +16,7 @@ const nickname = computed(() => auth.user?.user.nickName?.trim() || '')
       </div>
       <div class="welcome-decoration" aria-hidden="true"></div>
     </header>
-    <RecentProjects />
+    <RecentProjects home />
   </div>
 </template>
 

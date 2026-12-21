@@ -441,11 +441,10 @@ const rules: FormRules = {
       <AssetProjectTarget v-if="active && destinationOpen" :source="projectId" :target="destinationProject"
         :operation="destinationMode" :kind="destinationSource?.folderKind" :disabled="pending || transferUncertain || dialog"
         :allow-transfer="canCross" @choose="chooseDestinationProject" @browsing="browsing = $event" />
-      <p v-if="treeChecking" class="muted" role="status">正在检查文件夹及内部内容的权限…</p>
-      <p v-else-if="treeError" role="alert" class="project-error">{{ treeError }}</p>
+      <p v-if="treeError" role="alert" class="project-error">{{ treeError }}</p>
       <p v-else-if="treeAllowed && !sameProject && reuseNotice" role="status" class="muted">{{ reuseNotice }}</p>
       <p v-if="!sameProject && destinationMode === 'move'" class="muted">移动成功后，原文件夹及内部内容将移入来源项目回收站。</p>
-      <FolderDestinationTree v-if="active && destinationOpen" :key="destinationProject.id" :project-id="destinationProject.id" :kind="destinationSource?.folderKind || 'media'" :path="destinationCrumbs" :operation="destinationMode" :exclude-id="destinationSource?.id" :disabled="pending" @select="chooseDestination" @busy="destinationTreeBusy = $event" />
+      <FolderDestinationTree v-if="active && destinationOpen" :checking-permissions="treeChecking" :key="destinationProject.id" :project-id="destinationProject.id" :kind="destinationSource?.folderKind || 'media'" :path="destinationCrumbs" :operation="destinationMode" :exclude-id="destinationSource?.id" :disabled="pending" @select="chooseDestination" @busy="destinationTreeBusy = $event" />
       <Button v-if="canWrite" variant="ghost" class="destination-create-link" :disabled="pending || browsing || destinationLoading || destinationTreeBusy" @click="startDestinationCreate">＋ 新建文件夹</Button>
       <p v-if="sameProject && destinationMode === 'move' && (destinationCrumbs.at(-1)?.id ?? null) === destinationSource?.parentId" class="muted">此文件夹已在所选位置。</p>
       <p v-if="transferUncertain" role="status">目录移动或复制结果尚未确认，请重试原请求；确认前暂不能更换目标或关闭。</p>
