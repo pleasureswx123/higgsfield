@@ -7,6 +7,7 @@ from common.annotation.log_annotation import Log
 from common.annotation.rate_limit_annotation import ApiRateLimit, ApiRateLimitPreset
 from common.enums import BusinessType
 from common.router import APIRouterPro
+from common.vo import DataResponseModel
 from module_higgsfield.controller.project_workspace_controller import Db, Key, ProjectId, User, mutation_response
 from module_higgsfield.entity.vo.asset_vo import (
     AssetCreate,
@@ -20,7 +21,9 @@ from module_higgsfield.entity.vo.asset_vo import (
     UploadComplete,
     UploadCreate,
 )
+from module_higgsfield.entity.vo.nas_path_vo import NasPathQuery, NasPathResult
 from module_higgsfield.service.asset_service import AssetService
+from module_higgsfield.service.nas_path_service import NasPathService
 from module_higgsfield.service.asset_lifecycle_service import AssetLifecycleService
 from module_higgsfield.service.upload_service import UploadService
 from utils.response_util import ResponseUtil
@@ -28,6 +31,22 @@ from utils.response_util import ResponseUtil
 asset_controller = APIRouterPro(
     prefix='/api/v1', tags=['制作平台-上传与素材'], order_num=83, dependencies=[PreAuthDependency()]
 )
+
+
+@asset_controller.get(
+    '/nas-paths',
+    summary='按素材或元素 ID 查询 NAS 完整路径',
+    description=(
+        '三种方式任选一种，其余留空：① assetId；② elementId；③ elementAlias 和 projectId。'
+        '需要项目访问和素材读取、下载权限，查询元素还需元素读取权限。'
+        '结果按元素素材顺序排列。nasPath 含文件名，directoryPath 为目录。'
+        '历史版本没有独立可见路径时，请通过 downloadUrl 下载固定版本。'
+    ),
+    response_model=DataResponseModel[NasPathResult],
+)
+async def nas_paths(request: Request, query: Annotated[NasPathQuery, Query()], db: Db, user: User) -> Response:
+    result = await NasPathService.lookup(db, user, query)
+    return ResponseUtil.success(data=result, headers={'Cache-Control': 'no-store'})
 
 
 @asset_controller.get('/projects/{project_id}/library', summary='分页读取当前目录素材')

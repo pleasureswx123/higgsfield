@@ -9,7 +9,7 @@ import subprocess
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from PIL import Image
 from pillow_heif import register_heif_opener
@@ -103,24 +103,42 @@ class StorageService:
             ):
                 self.unavailable()
         else:
-            resolved = str(root.resolve())
-            mounts = []
-            try:
-                for line in Path('/proc/self/mountinfo').read_text().splitlines():
-                    before, after = line.split(' - ', 1)
-                    fields, details = before.split(), after.split()
-                    mount = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4])
-                    if resolved == mount or resolved.startswith(mount.rstrip('/') + '/'):
-                        mounts.append((len(mount), details[0], details[1], fields[2]))
-                _, filesystem, source, device = max(mounts)
-                actual = root.stat().st_dev
-                if filesystem not in ('cifs', 'nfs', 'nfs4') or source != self.policy.source:
-                    self.unavailable()
-                if f'{os.major(actual)}:{os.minor(actual)}' != device:
-                    self.unavailable()
-            except (OSError, ValueError):
-                self.unavailable()
+            self._linux_mount(root)
         return root
+
+    def _linux_mount(self, root: Path) -> tuple[str, str, Path]:
+        """校验实际挂载设备，同时保留容器绑定的共享子目录。"""
+        resolved = str(root.resolve())
+        mounts = []
+        try:
+            for line in Path('/proc/self/mountinfo').read_text().splitlines():
+                before, after = line.split(' - ', 1)
+                fields, details = before.split(), after.split()
+                mount = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4])
+                if resolved == mount or resolved.startswith(mount.rstrip('/') + '/'):
+                    mounts.append((len(mount), details[0], details[1], fields[2], fields[3], mount))
+            _, filesystem, source, device, subtree, mount = max(mounts)
+            actual = root.stat().st_dev
+            if filesystem not in ('cifs', 'nfs', 'nfs4') or source != self.policy.source:
+                self.unavailable()
+            if f'{os.major(actual)}:{os.minor(actual)}' != device:
+                self.unavailable()
+            subtree = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), subtree)
+            return filesystem, subtree, Path(resolved).relative_to(mount)
+        except (OSError, ValueError, IndexError):
+            self.unavailable()
+
+    def unc_directory(self, root: Path) -> PureWindowsPath:
+        """将已核验的 NAS 目录转换为 Windows 共享路径，不暴露容器路径。"""
+        if self.policy.mode != 'nas':
+            self.unavailable()
+        if os.name == 'nt':
+            return PureWindowsPath(root)
+        filesystem, subtree, relative = self._linux_mount(root)
+        share = PureWindowsPath(self.policy.source)
+        if filesystem != 'cifs' or not share.drive.startswith('\\\\'):
+            self.unavailable()
+        return share.joinpath(subtree.lstrip('/'), *relative.parts)
 
     @contextmanager
     def open_key(self, key, write=False):

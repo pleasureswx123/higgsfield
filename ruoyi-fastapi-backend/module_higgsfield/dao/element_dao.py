@@ -1,6 +1,7 @@
 from module_higgsfield.entity.do.project_permission_do import HfProjectPermissionConfig
 from module_higgsfield.entity.do.project_do import HfProjectRole
 from sqlalchemy import case, func, select, or_
+from sqlalchemy.ext.asyncio import AsyncSession
 from module_higgsfield.dao.project_dao import ProjectDao
 from module_higgsfield.entity.do.folder_do import HfRecycleEntry
 from module_higgsfield.entity.do.favorite_do import HfFavorite
@@ -223,6 +224,17 @@ class ElementDao:
             select(HfAssetSpace.project_id)
             .join(HfElement, HfElement.space_id == HfAssetSpace.space_id)
             .where(HfElement.element_id == element_id, HfAssetSpace.kind == 'project')
+        )
+
+    @staticmethod
+    async def id_by_alias(db: AsyncSession, project_id: int, alias: str) -> int | None:
+        return await db.scalar(
+            select(HfElement.element_id)
+            .join(HfAssetSpace, HfAssetSpace.space_id == HfElement.space_id)
+            .where(
+                HfAssetSpace.project_id == project_id, HfAssetSpace.kind == 'project',
+                HfElement.alias == alias, HfElement.del_flag == '0',
+            )
         )
 
     @staticmethod
