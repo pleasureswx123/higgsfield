@@ -98,9 +98,20 @@ class VideoPlusRequestTests(unittest.TestCase):
         for resolution in ('720p', '1080p', '4k'):
             with self.assertRaises(ValueError):
                 GenerationInput(**request, videoStage='sample', parameters={'resolution': resolution})
-        for parameters in ({'resolution': '720p'}, {'resolution': '1080p', 'duration': 5}):
+        for parameters in ({'resolution': '720p'}, {'resolution': '1080p', 'duration': 5},
+                           {'output_format': 'mp4'}, {'resolution': '4k', 'output_format': 'avi'},
+                           {'resolution': '1080p', 'output_format': None}):
             with self.assertRaises(ValueError):
                 GenerationInput(**request, videoStage='final', sourceJobId='1', parameters=parameters)
+        for alias in ('mm-eva-sd-2.5', 'mm-nova-sd-2.5'):
+            for resolution in ('1080p', '4k'):
+                for fmt in ('mp4', 'mov'):
+                    params = {'resolution': resolution, 'output_format': fmt}
+                    final = GenerationInput(**request, videoStage='final', sourceJobId='1', parameters=params)
+                    snapshot = {**final.model_dump(by_alias=True), 'sampleReferenceId': 'sample-id'}
+                    self.assertEqual(VideoPlusRequestService.video(alias, capability(), snapshot, native=True),
+                                     {'model': alias, 'content': [{'type': 'draft_task', 'draft_task': {'id': 'sample-id'}}],
+                                      **params})
         now = datetime.now(timezone.utc)
         for response in ({'id': 'query-only'}, {'cgtid': 'one', 'draft_task_id': 'two'}, {'cgtid': 'https://invalid'}):
             self.assertIsNone(SampleVideoService.reference(response, now))

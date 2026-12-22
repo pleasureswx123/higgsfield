@@ -40,9 +40,11 @@ class GenerationInput(ReferenceInput):
             raise ValueError('样片只能生成 480p')
         if self.video_stage == 'final' and (
             not self.source_job_id or self.references or self.prompt.content or self.draft_id
-            or set(self.parameters) != {'resolution'} or self.parameters['resolution'] not in ('1080p', '4k')
+            or set(self.parameters) - {'resolution', 'output_format'}
+            or self.parameters.get('resolution') not in ('1080p', '4k')
+            or self.parameters.get('output_format', 'mp4') not in ('mp4', 'mov')
         ):
-            raise ValueError('请从样片选择 1080p 或 4K，原始输入由系统沿用')
+            raise ValueError('请选择 1080p 或 4K 和 MP4 或 MOV 格式，其他输入沿用样片设置')
         if self.target_element_id is not None and self.kind != 'image':
             raise ValueError('目标元素仅支持图片生成')
         if (self.draft_id is None) != (self.draft_revision is None):

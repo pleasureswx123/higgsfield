@@ -13,7 +13,7 @@ def generation_content(snapshot):
 
 
 async def previous_unknown(db, user, payload, prepared):
-    # 样片转成片沿用专用的同样片同清晰度幂等机制。
+    # 样片转成片按样片、清晰度和格式复用受理回执。
     if payload.video_stage == 'final':
         return None
     rows = await GenerationAcceptDao.unresolved_inputs(

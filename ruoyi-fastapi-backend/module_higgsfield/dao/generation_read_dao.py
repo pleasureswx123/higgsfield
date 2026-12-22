@@ -55,15 +55,16 @@ class GenerationReadDao:
     async def sample_finals(db, job, actor_id):
         rows = await db.execute(select(
             HfCreationJob.job_id, HfCreationJob.input_snapshot['parameters']['resolution'].astext,
+            HfCreationJob.input_snapshot['parameters']['output_format'].astext,
             HfCreationJob.upstream_state, GenerationReadDao.category_condition('active'),
             GenerationReadDao.video_version(HfCreationJob.job_id).correlate(HfCreationJob).scalar_subquery()
         ).where(HfCreationJob.project_id == job.project_id, HfCreationJob.actor_id == actor_id,
                 HfCreationJob.input_snapshot['videoStage'].astext == 'final',
                 HfCreationJob.input_snapshot['sourceJobId'].astext == str(job.job_id)
         ).order_by(HfCreationJob.job_id.desc()))
-        return [{'id': str(identity), 'resolution': resolution, 'failed': state == '4',
+        return [{'id': str(identity), 'resolution': resolution, 'outputFormat': output_format or 'mp4', 'failed': state == '4',
                  'inProgress': active, 'assetVersionId': str(version) if version else None}
-                for identity, resolution, state, active, version in rows]
+                for identity, resolution, output_format, state, active, version in rows]
 
     @staticmethod
     def category_condition(category):

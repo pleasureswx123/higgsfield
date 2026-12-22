@@ -7,7 +7,7 @@ import os
 import shutil
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import httpx
 from dataclasses import replace
 from decimal import Decimal
@@ -123,7 +123,8 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sample_to_both_final_resolutions(self):
         """两条线路分别走真实受理、回环提交和查询、归档预览、关联成片和结算。"""
-        from module_higgsfield.entity.vo.generation_input_vo import GenerationInput
+        from module_higgsfield.entity.vo.generation_input_vo import GenerationInput, VideoReferenceCheck
+        from module_higgsfield.service.reference_preparation_service import ReferencePreparationService
         from module_higgsfield.service.generation_accept_service import GenerationAcceptService
         from module_higgsfield.service.output_read_service import OutputReadService
         from module_higgsfield.dao.generation_read_dao import GenerationReadDao
@@ -141,6 +142,12 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                 '-preset', 'ultrafast', '-threads', '2', '-pix_fmt', 'yuv420p', str(path)],
                 check=True, capture_output=True, timeout=30)
             clips[resolution] = path.read_bytes()
+            if resolution != '480p':
+                mov = path.with_suffix('.mov')
+                await asyncio.to_thread(subprocess.run, ['ffmpeg', '-nostdin', '-v', 'error', '-i',
+                    str(path), '-c:v', 'libx264', '-pix_fmt', 'yuv444p', '-threads', '2', '-preset', 'ultrafast',
+                    str(mov)], check=True, capture_output=True, timeout=30)
+                clips[resolution + '.mov'] = mov.read_bytes()
         async with self.sessions() as db:
             base = await db.scalar(text('SELECT base_url FROM hf_provider_connection_version LIMIT 1'))
             cap = await db.scalar(text('SELECT capabilities FROM hf_model_profile_version LIMIT 1'))
@@ -167,6 +174,7 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                 [('reference_audio', 'audio'), ('first_frame', 'image'), ('last_frame', 'image'), ('reference_video', 'video')]
             }}
             cap['parametersSchema']['properties'].update({
+                'output_format': {'type': 'string', 'enum': ['mp4', 'mov']},
                 'duration': {'type': 'integer', 'enum': [-1, 4]},
                 'ratio': {'type': 'string', 'enum': ['adaptive']},
                 'omni_reference_task_type': {'type': 'string', 'enum': ['edit', 'extend']},
@@ -183,7 +191,8 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
 
         async def complete(payload, key):
             resolution = payload.parameters['resolution']
-            self.video_bytes = clips[resolution]
+            is_mov = payload.parameters.get('output_format') == 'mov'
+            self.video_bytes = clips[resolution + '.mov' if is_mov else resolution]
             async with self.sessions() as db:
                 options = dict(currencies=self.policy.currencies(), missing_budget_policy='reject')
                 receipt, replay = await GenerationAcceptService.accept(db, self.owner, payload, key, **options)
@@ -206,8 +215,16 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                     'JOIN hf_stored_file f ON f.file_id=o.file_id WHERE o.output_id=:id'), {'id': output})).one()
                 self.assertEqual(tuple(dimensions), sizes[resolution])
                 stream, _, mime, status = await OutputReadService.media(db, self.owner, output, range_header='bytes=0-15', storage=self.storage)
-                self.assertEqual(b''.join([part async for part in stream]), self.video_bytes[:16])
+                preview = b''.join([part async for part in stream])
                 self.assertEqual((mime, status), ('video/mp4', 206))
+                if is_mov:
+                    self.assertIn(b'ftyp', preview)
+                    stream, _, mime, status = await OutputReadService.media(
+                        db, self.owner, output, download=True, storage=self.storage)
+                    self.assertEqual((mime, status), ('video/quicktime', 200))
+                    self.assertEqual(b''.join([part async for part in stream]), self.video_bytes)
+                else:
+                    self.assertEqual(preview, self.video_bytes[:16])
                 if payload.video_stage == 'sample':
                     stream, _, mime, status = await OutputReadService.media(db, self.owner, output, storage=self.storage)
                     self.assertEqual((mime, status), ('video/mp4', 200))
@@ -215,6 +232,11 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
             return str(identity)
 
         self.worker.handlers['prepare'].media_resolver.policies = None
+        # 素材预检和工作器共用隔离测试的凭据与存储。
+        self.enterContext(patch('module_higgsfield.service.reference_preparation_service.CredentialCryptoService',
+                                return_value=self.crypto))
+        self.enterContext(patch('module_higgsfield.service.reference_preparation_service.StorageService',
+                                return_value=self.storage))
         transport = httpx.AsyncHTTPTransport
         with patch('module_higgsfield.service.gateway_image_test.BASE', base.rstrip('/')), patch(
             'httpx.AsyncHTTPTransport', side_effect=lambda **kw: transport(verify=self.client_context, **kw)
@@ -224,9 +246,9 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                     await db.execute(text('UPDATE hf_model_profile_version SET gateway_alias=:alias'), {'alias': alias})
                     await db.commit()
                 for method, direction, inputs, prompt in (
+                    ('free', None, [], '街灯照亮路面'),
                     ('audio', None, [('reference_audio', audio_version)], '跟随音乐节奏'),
                     ('mixed', None, [('reference_video', video_version), ('reference_audio', audio_version)], '跟随音乐节奏'),
-                    ('free', None, [], '街灯照亮路面'),
                     ('frames', None, [('first_frame', str(self.asset_version_id)), ('last_frame', tail_version)], '从蓝色过渡到红色'),
                     ('edit', None, [('reference_video', video_version)], '编辑视频 1。'),
                     ('extend', 'after', [('reference_video', video_version)], '向后延长视频 1。'),
@@ -244,6 +266,10 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                         prompt={'content': [{'content': [{'type': 'text', 'text': prompt if method not in ('edit', 'extend') else '画面逐渐变暖'}]}]},
                         references=[dict(referenceKey=str(i + 1), assetVersionId=version, ordinal=i, mediaRole=role)
                                     for i, (role, version) in enumerate(inputs)])
+                    if inputs:
+                        check = VideoReferenceCheck(projectId=sample.project_id, modelVersionId=sample.model_version_id,
+                            references=sample.references, taskType=params.get('omni_reference_task_type'), extendDirection=direction)
+                        await ReferencePreparationService.run(self.engine, self.owner, check, AsyncMock(return_value=False))
                     source = await complete(sample, key + '-sample')
                     self.assertTrue(self.sample_requests[-1]['draft'])
                     self.assertEqual(self.sample_requests[-1]['resolution'], '480p')
@@ -254,16 +280,23 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(request['duration'], params['duration'])
                     self.assertIn(prompt, request['content'][0]['text'])
                     ref_id = 'reference-' + str(len(self.sample_requests))
-                    for resolution in ('1080p', '4k'):
+                    # 自由生成覆盖四种组合，其余模式保留旧客户端仅传清晰度的用例。
+                    formats = ('mp4', 'mov') if method == 'free' else ('mp4',)
+                    specs = {(quality, fmt) for quality in ('1080p', '4k') for fmt in formats}
+                    for resolution, fmt in sorted(specs):
+                        parameters = {'resolution': resolution}
+                        if method == 'free':
+                            parameters['output_format'] = fmt
                         final = GenerationInput(projectId=str(self.project_id), kind='video', modelVersionId=self.model_version_id,
-                            sourceJobId=source, videoStage='final', parameters={'resolution': resolution}, prompt={}, references=[])
-                        await complete(final, key + '-' + resolution)
-                        self.assertEqual(self.sample_requests[-1], {'model': alias, 'resolution': resolution,
+                            sourceJobId=source, videoStage='final', parameters=parameters, prompt={}, references=[])
+                        await complete(final, f'{key}-{resolution}-{fmt}')
+                        self.assertEqual(self.sample_requests[-1], {'model': alias, 'resolution': resolution, 'output_format': fmt,
                             'content': [{'type': 'draft_task', 'draft_task': {'id': ref_id}}]})
                     async with self.sessions() as db:
                         job = await GenerationReadDao.job(db, int(source))
                         finals = await GenerationReadDao.sample_finals(db, job, self.owner.user.user_id)
-                        self.assertEqual({row['resolution'] for row in finals}, {'1080p', '4k'})
+                        self.assertEqual({(row['resolution'], row['outputFormat']) for row in finals}, specs)
+                        self.assertEqual(len(finals), len(specs))
                         self.assertTrue(all(row['assetVersionId'] and not row['inProgress'] for row in finals))
                         await db.execute(text("UPDATE hf_generated_output SET archive_state='3',file_id=NULL WHERE job_id=:job"),
                                          {'job': int(finals[0]['id'])})
@@ -271,8 +304,8 @@ class VideoBillingFlowTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(interrupted['inProgress'])
                         self.assertFalse(interrupted['failed'])
                         self.assertIsNone(interrupted['assetVersionId'])
-        self.assertEqual(len(self.sample_requests), 42)
-        self.assertEqual(len(self.downloads), 42)
+        self.assertEqual(len(self.sample_requests), 46)
+        self.assertEqual(len(self.downloads), 46)
         self.assertEqual(self.errors, [])
 
     async def check_video_flow(self, paths, expected_mime='video/mp4'):

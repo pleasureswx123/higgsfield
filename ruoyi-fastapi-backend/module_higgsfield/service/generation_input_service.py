@@ -128,6 +128,9 @@ class GenerationInputService:
                 WorkspaceService.conflict('SAMPLE_UNAVAILABLE', '请选择同一模型已成功生成的样片')
             reference = await SampleVideoService.require_reference(db, source)
         supplied = {**original.get('parameters', {}), **payload.parameters}
+        if final and 'output_format' in capabilities.parameters_schema.properties:
+            # 成片格式独立于样片。旧客户端未指定时也按 MP4 生成。
+            supplied['output_format'] = payload.parameters.get('output_format', 'mp4')
         if row[1].gateway_alias in SEEDANCE_25:
             supplied.pop('bitrate_mode', None)
         parameters = ModelCapabilityService.parameters(capabilities, supplied)

@@ -159,6 +159,7 @@ export const updateOutputStatus = (
   url: `/api/v1/outputs/${encodeURIComponent(id)}/work-status`, method: 'post', data, signal,
   headers: { 'Idempotency-Key': key },
 })
+export type SampleFinalFormat = 'mp4' | 'mov'
 export interface SampleFinalSource {
   sampleEstimate?: {
     ratio: string | null
@@ -169,7 +170,14 @@ export interface SampleFinalSource {
   projectId: string
   model: { versionId: string }
   sampleExpiresAt?: string | null
-  sampleFinals?: { id: string; resolution: string; failed: boolean; inProgress?: boolean; assetVersionId?: string | null }[]
+  sampleFinals?: {
+    id: string
+    resolution: string
+    outputFormat?: SampleFinalFormat
+    failed: boolean
+    inProgress?: boolean
+    assetVersionId?: string | null
+  }[]
 }
 export interface GenerationSnapshot extends GenerationSummary {
   sampleEstimate?: SampleFinalSource['sampleEstimate']

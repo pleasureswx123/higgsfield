@@ -10,7 +10,7 @@ import Button from '@/components/ui/Button.vue'
 
 const props = withDefaults(defineProps<{ sample: SampleFinalSource; canGenerate?: boolean }>(), { canGenerate: true })
 const emit = defineEmits<{ accepted: [id: string]; play: [versionId: string] }>()
-const { resolution, busy, error, previous, finalFor, submit } = useSampleFinal(() => props.sample, id => emit('accepted', id))
+const { resolution, outputFormat, busy, error, previous, finalFor, submit } = useSampleFinal(() => props.sample, id => emit('accepted', id))
 const qualities = ['1080p', '4k'] as const
 function statusLabel(quality: typeof qualities[number]) {
   const final = finalFor(quality)
@@ -35,6 +35,14 @@ function activate() {
       <strong>样片转成片</strong>
       <span>480p 样片</span>
     </div>
+    <div class="sample-format">
+      <span>视频格式</span>
+      <ElRadioGroup v-model="outputFormat" class="studio-brand-radio" size="small" aria-label="视频格式" :disabled="busy">
+        <ElRadioButton value="mp4">MP4</ElRadioButton>
+        <ElRadioButton value="mov">MOV</ElRadioButton>
+      </ElRadioGroup>
+      <small>{{ outputFormat === 'mov' ? '适合后期制作' : '适合日常播放' }}</small>
+    </div>
     <div class="sample-actions">
       <ElRadioGroup v-model="resolution" class="studio-brand-radio" size="small" aria-label="成片清晰度" :disabled="busy">
         <ElRadioButton v-for="quality in qualities" :key="quality" :value="quality">
@@ -42,19 +50,22 @@ function activate() {
         </ElRadioButton>
       </ElRadioGroup>
       <div class="final-action">
-        <Button type="button" :class="{ 'with-price': !existing && ready && canGenerate && !busy }"
+        <Button
+          type="button" :class="{ 'with-price': !existing && ready && canGenerate && !busy }"
           :disabled="busy || (!existing && (!ready || !canGenerate))" @click="activate"><span>{{
           busy ? '正在提交…' : existing?.assetVersionId ? '播放' :
           existing?.inProgress === false ? '查看详情' : existing ? '查看进度' : previous?.failed ? '重试' : '生成'
         }}</span><span v-if="!existing && ready && canGenerate && !busy">{{ quote.label }}</span></Button>
-        <EstimateDetails v-if="!existing && ready && canGenerate && !busy && model" :model="model" :models="models"
+        <EstimateDetails
+          v-if="!existing && ready && canGenerate && !busy && model" :model="model" :models="models"
           :amount="quote.label" :steps="quote.steps" :materials="quote.materials" />
       </div>
     </div>
     <div v-if="canGenerate && quote.label && existing" class="final-estimate">
       <span>同规格成片参考价 · 播放和查看免费</span>
       <strong>{{ quote.label }}</strong>
-      <EstimateDetails v-if="model" :model="model" :models="models" :amount="quote.label"
+      <EstimateDetails
+        v-if="model" :model="model" :models="models" :amount="quote.label"
         :steps="quote.steps" :materials="quote.materials" reference-only />
     </div>
     <small v-if="!existing && (!canGenerate || !ready)">{{ !canGenerate ? '当前没有生成权限。' : sample.sampleExpiresAt ? '样片引用已过期，可重新制作样片。' : '缺少样片引用，请联系管理员核查。' }}</small>
@@ -73,7 +84,7 @@ function activate() {
   border-radius: 14px;
   background: var(--surface-raised);
 }
-.sample-heading, .sample-actions {
+.sample-heading, .sample-actions, .sample-format {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -81,6 +92,7 @@ function activate() {
   gap: 6px 8px;
 }
 .sample-heading strong { font-size: 12px; line-height: 18px; }
+.sample-format { justify-content: flex-start; }
 .sample-heading span {
   padding: 2px 8px;
   border-radius: 999px;
